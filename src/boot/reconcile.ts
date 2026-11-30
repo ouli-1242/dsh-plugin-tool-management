@@ -142,15 +142,20 @@ export async function reconcileMcpRestart(deps: McpRestartRecoveryDeps): Promise
     return 'read-failed'
   }
   // ③ 已经不是「强制停用」那个值了 → 有人动过（用户显式改 / 上一次收尾已成功）。只清标记。
+  // 与阶段 2 的并发护栏同一条：只把服务器恢复成启用，绝不把当前启用的一台再关回去。
   if (!current) { await clearMcpRestartMarker(); return 'already-changed' }
-  // ④ 从备份反推重启前的状态。
-  const backups = listPatchBackups(deps.backupDir(), level)
-  let beforeDisabled: boolean | null = null
-  for (const backup of backups) {
-    try {
-      beforeDisabled = deps.effectiveDisabledIn(await deps.readBackup(backup.abs), marker.server)
-    } catch { beforeDisabled = null }
-    if (beforeDisabled !== null) break
+  // ④ 重启前的值：新标记在阶段 1 之前就记下了，直接用；老标记没有这一栏，退回按备份反推。
+  let beforeDisabled: boolean | null
+  if (typeof marker.wasDisabled === 'boolean') {
+    beforeDisabled = marker.wasDisabled
+  } else {
+    beforeDisabled = null
+    for (const backup of listPatchBackups(deps.backupDir(), level)) {
+      try {
+        beforeDisabled = deps.effectiveDisabledIn(await deps.readBackup(backup.abs), marker.server)
+      } catch { beforeDisabled = null }
+      if (beforeDisabled !== null) break
+    }
   }
   if (beforeDisabled === null) {
     console.warn(

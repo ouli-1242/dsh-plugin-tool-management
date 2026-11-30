@@ -6,16 +6,19 @@
 // 里被杀（崩溃 / 断电 / 用户手动重启 DSH），那个服务器就永远停在停用态，而没有任何代码、
 // 任何界面能把它与「用户自己关的」区分开 —— 用户看到的是「重启了一下，服务器再也回不来」。
 //
-// 标记只回答一个问题：**这次重启有没有干完**。它记 server/level/phase/at/pid/bootId 六个字段：
-//   · server / level  哪个 id、哪张补丁（恢复只需要这两个 + 重新算有效状态）
+// 标记只回答一个问题：**这次重启有没有干完**。它记 server/level/phase/at/pid/bootId
+// 与 wasDisabled：
+//   · server / level  哪个 id、哪张补丁
 //   · phase   1 = 已强制停用、等 loader；2 = 正在写回；3 = 已写回
 //   · at      哪个时刻
 //   · pid     写下这个标记的进程 —— 它**还活着就什么都不做**（重启可能还在正常跑）
 //   · bootId  插件的本次启动 id，用于识别「同一轮启动内的重放」
+//   · wasDisabled  强制停用**之前**的生效值 —— 收尾只需要把这一个布尔写回去
 //
-// 刻意**不存**重启前的完整有效状态：那要求在阶段 1 之前把两张补丁全读一遍并存档，而恢复时
-// 一样要重新读一遍才敢写（磁盘上可能已经变了）。存快照只会多一处会过期的真相源 ——
-// 所以恢复走「重新算」（见 boot/reconcile.ts 的 reconcileMcpRestart）。
+// 为什么只存这一个布尔、不存完整状态：恢复要动的是"这台服务器重启前是开是关"，
+// 而这正是阶段 1 唯一抹掉的信息。从补丁备份反推会在「阶段 1 没写成 / 备份停在更早状态」
+// 时读到错误的旧值（用户主动停用的服务器被恢复成启用）；阶段 1 之前记下这一个值，
+// 收尾就有确定答案，不再依赖备份的时间顺序。其余状态照旧重新读。
 
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rm } from 'node:fs/promises'
@@ -43,6 +46,8 @@ export interface McpRestartMarker {
   pid: number
   /** 插件本次启动的 id（同 index.ts 的 BOOT_ID）。 */
   bootId: string
+  /** 强制停用之前的生效停用值；老标记没有这一栏，收尾退回按补丁备份反推。 */
+  wasDisabled?: boolean
 }
 
 /** 标记文件绝对路径。 */
@@ -51,11 +56,12 @@ export function mcpRestartMarkerPath(): string {
 }
 
 /**
- * 写标记（**原子写**，best-effort）。
+ * 写标记（**原子写**）。返回是否写成。
  *
- * 失败不改变重启本身是否进行 —— 它只是"崩溃后没有人来收尾"的保险。所以 catch 后只 warn。
+ * 阶段 1 之前写失败必须让调用方**取消重启**：没有标记，阶段 1 留下的强制停用与
+ * 用户主动停用完全同形，崩溃后没人能收尾。阶段 2 的标记只是进度更新，写失败只 warn。
  */
-export async function writeMcpRestartMarker(marker: Omit<McpRestartMarker, 'v' | 'at'>): Promise<void> {
+export async function writeMcpRestartMarker(marker: Omit<McpRestartMarker, 'v' | 'at'>): Promise<boolean> {
   try {
     const path = mcpRestartMarkerPath()
     await mkdir(dirname(path), { recursive: true })
@@ -63,11 +69,13 @@ export async function writeMcpRestartMarker(marker: Omit<McpRestartMarker, 'v' |
       path,
       JSON.stringify({ v: 1, at: Date.now(), ...marker } satisfies McpRestartMarker, null, 2),
     )
+    return true
   } catch (e) {
     console.warn(
       `[dsh-plugin-tool-management] MCP 重启标记写入失败（进程若中断将无法自动收尾）：`
       + `${String((e as Error)?.message ?? e)}`,
     )
+    return false
   }
 }
 
@@ -87,6 +95,7 @@ export async function readMcpRestartMarker(): Promise<McpRestartMarker | null> {
       at: Number.isFinite(obj.at) ? Number(obj.at) : 0,
       pid: Number.isFinite(obj.pid) ? Number(obj.pid) : 0,
       bootId: typeof obj.bootId === 'string' ? obj.bootId : '',
+      ...(typeof obj.wasDisabled === 'boolean' ? { wasDisabled: obj.wasDisabled } : {}),
     }
   } catch { return null }
 }

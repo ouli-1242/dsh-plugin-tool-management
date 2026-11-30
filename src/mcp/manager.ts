@@ -1743,13 +1743,16 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     return row ? !!row.disabled : false
   }
 
-  /** 补丁行实际生效的停用态（插入行的 flag 与覆盖块合并后的结果）。 */
+  /**
+   * 补丁行实际生效的停用态（插入行的 flag 与覆盖块合并后的结果）。
+   *
+   * 读不出来就抛：重启与启动收尾必须能区分「启用」与「读失败」—— 把读失败当成启用
+   * 会让收尾误判「已被别人改过」而清掉标记，放弃恢复。
+   */
   async function isRowDisabled(id: string, level: string): Promise<boolean> {
     const p = await ensurePaths()
     const abs = level === 'global' ? p.globalPatch : p.projectPatch
-    try {
-      return effectiveDisabledIn(await readPatch(abs), id)
-    } catch (e) { return false }
+    return effectiveDisabledIn(await readPatch(abs), id)
   }
 
   // 重启等 loader 反映新状态的上限与轮询间隔。改上限时告警文案会跟着变（文案用
@@ -1765,13 +1768,26 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     const abs = level === 'global' ? p.globalPatch : p.projectPatch
     // 重启只负责重连，**不得**改启停状态。收尾写回若把所有 disable 覆盖一并摘掉，
     // 会把用户有意停用的服务器悄悄重新启用 —— 所以先拍下重启前的状态，事后原样恢复。
-    const wasDisabled = await isRowDisabled(id, level)
+    // 先把"重启前是开是关"读成一个确定值：读失败就取消重启，补丁一个字都不动 ——
+    // 拿 fail-soft 的 false 当基线，会把用户主动停用的服务器在收尾时恢复成启用。
+    let wasDisabled: boolean
+    try {
+      wasDisabled = await isRowDisabled(id, level)
+    } catch (e) {
+      return { ok: false, error: '读不到该服务器当前的启停状态，已取消重启（补丁未改动）：' + message(e) }
+    }
     const warnings: string[] = []
-    // 先落"重启进行中"标记。它存在的唯一理由是给**崩溃后**的收尾留线索 ——
+    // 落"重启进行中"标记。它存在的唯一理由是给**崩溃后**的收尾留线索 ——
     // 补丁里阶段 1 留下的 disabled:true 与「用户主动停用」完全同形，没有这个标记就再也
     // 分不出来（进程在 ~11s 等待窗口里被杀 → 服务器永久停在停用态、无任何界面能解释）。
-    // best-effort：写失败只 warn，重启照常进行。
-    await writeMcpRestartMarker({ server: id, level, phase: 1, pid: process.pid, bootId: deps.bootId() })
+    // 标记里带上 wasDisabled，收尾不需要再从备份反推。写不下标记就不重启：没有它，
+    // 阶段 1 之后崩溃等于把服务器永久留在停用态。
+    const marked = await writeMcpRestartMarker({
+      server: id, level, phase: 1, pid: process.pid, bootId: deps.bootId(), wasDisabled,
+    })
+    if (!marked) {
+      return { ok: false, error: '无法写下重启收尾标记（hub 目录不可写），已取消重启：补丁未改动' }
+    }
     // 阶段 1 写（短锁）：强制停用。先清掉旧的 disable 覆盖，避免块越积越多。
     await withWriteLock(async () => {
       let c = await readPatch(abs)
@@ -1795,7 +1811,9 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     } finally {
       // 阶段 2 也标一下：收尾方（启动对账）据此知道"写回走到一半"，恢复时要重新读有效状态
       // 而不是照抄快照。与阶段 1 同一个理由：这段时间里被杀同样看不出状态。
-      await writeMcpRestartMarker({ server: id, level, phase: 2, pid: process.pid, bootId: deps.bootId() })
+      await writeMcpRestartMarker({
+        server: id, level, phase: 2, pid: process.pid, bootId: deps.bootId(), wasDisabled,
+      })
       // 阶段 2 写（短锁）：恢复重启前的状态。轮询等待**刻意放在写锁之外** ——
       // 把全局写锁按住约 11s 会卡死其他所有写操作。
       await withWriteLock(async () => {
@@ -1804,8 +1822,11 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         // 警告，绝不按重启前快照把用户的显式选择改回去。其余情形按 wasDisabled 原样恢复。
         // （已知残留：窗口内被「停用」与阶段 1 的写不可区分，仍按快照恢复 —— 重启语义
         // 本就是「状态与重启前一致」，方向性无害。）
-        const currentDisabled = await isRowDisabled(id, level)
-        if (!currentDisabled && wasDisabled) {
+        let currentDisabled: boolean | null = null
+        try {
+          currentDisabled = await isRowDisabled(id, level)
+        } catch { /* 读不到就按重启前的状态恢复，不让一次读失败把强制停用留在盘上 */ }
+        if (currentDisabled === false && wasDisabled) {
           warnings.push('重启等待窗口内该服务被重新启用：已保留启用状态，未按重启前状态恢复')
           return
         }
