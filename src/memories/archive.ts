@@ -187,6 +187,62 @@ export function normalizeMcpNotes(raw: unknown): Record<string, string> {
   return out
 }
 
+/** 合并两条场景 MCP 勾选：`'*'` 压过清单；两份清单取并集。 */
+function mergeMcpSpec(a: '*' | string[] | undefined, b: '*' | string[]): '*' | string[] {
+  if (a === '*' || b === '*') return '*'
+  const list = Array.isArray(a) ? [...a] : []
+  for (const item of b) if (list.indexOf(item) < 0) list.push(item)
+  return list
+}
+
+/**
+ * 把场景档案里按 serverName 键的 MCP 引用迁到新名字（服务器改名时调用）。
+ *
+ * `mcp` 的值是 `'*'` 或工具清单：新名下已有值时合并，不能直接覆盖 —— 改名不该丢掉
+ * 任何一边已经勾过的工具。`mcpNotes` 以被改名的这一份为准（目标名下的旧备注属于
+ * 更早一个同名服务器，改名后的这台才是当前事实）。
+ *
+ * 被锁定的场景在 `skipScenes` 里原样保留，由调用方上报；不绕过场景锁写档案。
+ *
+ * @returns 变更后的整张档案表与改动 / 跳过的场景名；没有变化时返回原引用。
+ */
+export function renameMcpServerInArchives(
+  archives: Record<string, SceneArchive>,
+  from: string,
+  to: string,
+  skipScenes: ReadonlySet<string> = new Set(),
+): { archives: Record<string, SceneArchive>; changed: string[]; skipped: string[] } {
+  if (from === '' || to === '' || from === to) return { archives, changed: [], skipped: [] }
+  const next: Record<string, SceneArchive> = {}
+  const changed: string[] = []
+  const skipped: string[] = []
+  for (const [scene, archive] of Object.entries(archives)) {
+    const a: SceneArchive = archive ?? {}
+    const hasMcp = !!(a.mcp && Object.prototype.hasOwnProperty.call(a.mcp, from))
+    const hasNote = !!(a.mcpNotes && Object.prototype.hasOwnProperty.call(a.mcpNotes, from))
+    if (!hasMcp && !hasNote) { next[scene] = archive; continue }
+    if (skipScenes.has(scene)) { next[scene] = archive; skipped.push(scene); continue }
+    const copy: SceneArchive = { ...a }
+    if (hasMcp) {
+      const mcp = { ...(a.mcp as Record<string, '*' | string[]>) }
+      const moving = mcp[from] as '*' | string[]
+      delete mcp[from]
+      mcp[to] = mergeMcpSpec(mcp[to], moving)
+      copy.mcp = mcp
+    }
+    if (hasNote) {
+      const notes = { ...(a.mcpNotes as Record<string, string>) }
+      const moving = notes[from] as string
+      delete notes[from]
+      notes[to] = moving
+      copy.mcpNotes = notes
+    }
+    next[scene] = copy
+    changed.push(scene)
+  }
+  return { archives: changed.length > 0 ? next : archives, changed, skipped }
+}
+
 /** 'mcp'/'skills'/'subagents'/'memories' 键存在且值非 null 才视为"段已定义"——存在性独立于集合空否（null/缺失 = 未定义）。 */
 export function normalizeArchive(raw: unknown): SceneArchive {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>

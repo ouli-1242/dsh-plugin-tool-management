@@ -124,12 +124,14 @@ import { isWorkspaceScopeKey, scopeKeyLabel, workspaceCwdOfScopeKey, workspaceSc
 import { createIntentStore } from './scope/intent-store.js'
 import {
   effectiveLayerOf,
+  forgetServerInIntent,
   intentOf,
   isIntentDomain,
   leaseSessionDetails,
   leaseSourceDetails,
   planReconcile,
   pruneIntentKeys,
+  renameServerInIntent,
   resolveResource,
   scanSessionClaims,
   withIntent,
@@ -143,6 +145,7 @@ import {
 import {
   SCOPE_FLAG_DOMAINS,
   clampPromptBaseline,
+  forgetServerInScope,
   hasPromptOverride,
   layeredFlag,
   mcpToolServerSegments,
@@ -150,6 +153,7 @@ import {
   promptOverrideOf,
   removeSceneInScope,
   renameSceneInScope,
+  renameServerInScope,
   sceneFlagOf,
   sessionScenePinOf,
   sessionSceneOf,
@@ -574,6 +578,31 @@ export default {
     // 状态 = 为了租约此刻在跑什么」分开记，对账器把后者维持成 `意图 ∪ 租约`（见 scope/intent.ts）。
     const intentStore = createIntentStore({ withWriteLock, message })
     void intentStore.read().catch(() => { /* 读不到 = 没有意见，对账从运行态反推 */ })
+    /**
+     * MCP 服务器改名：把按 serverName 键的会话 / 工作区覆盖与全局意图迁到新名字。
+     *
+     * 补丁、停用表与场景档案由 MCP 域自己改；这两份侧车归作用域域，收成一个动作给
+     * `mcpm-edit` 调用。写锁可重入，MCP 的改名本来就在锁内。
+     */
+    async function renameScopedServer(from: string, to: string): Promise<void> {
+      const scope = await scopeStore.mutateAll((current) => renameServerInScope(current, from, to))
+      if (!scope.ok) throw new Error(scope.error)
+      const intent = await intentStore.mutate((current) => {
+        const next = renameServerInIntent(current, from, to)
+        return next === current ? undefined : next
+      })
+      if (!intent.ok) throw new Error(intent.error)
+    }
+    /** MCP 服务器删台：清掉按 serverName 键的会话 / 工作区覆盖与全局意图。 */
+    async function forgetScopedServer(serverName: string): Promise<void> {
+      const scope = await scopeStore.mutateAll((current) => forgetServerInScope(current, serverName))
+      if (!scope.ok) throw new Error(scope.error)
+      const intent = await intentStore.mutate((current) => {
+        const next = forgetServerInIntent(current, serverName)
+        return next === current ? undefined : next
+      })
+      if (!intent.ok) throw new Error(intent.error)
+    }
     // 租约的**同步视图**（对账器每次跑完刷新）：注入 / 守卫 / 全局场景应用都要在热路径上
     // 回答"这一台现在有谁在认领"，不能每次都去算一遍全集。空表 = 还没对账过（按无租约处理）。
     let mcpLeasesSync = new Map<string, string[]>()
@@ -3821,6 +3850,8 @@ export default {
       readPatch,
       writePatch,
       memoriesService,
+      renameScopedServer,
+      forgetScopedServer,
       wait,
       // 兼容页「模型工具表」关掉的工具与 MCP 停用工具**合并成一次 restrict**：官方
       // `tools.restrict()` 是"每个 scope 一层限制"，两边各调一次会互相覆盖（后一层赢）。

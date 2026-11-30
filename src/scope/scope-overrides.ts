@@ -757,6 +757,144 @@ export function sameToolNameList(a: readonly string[] | undefined, b: readonly s
   return b.every((name) => set.has(name))
 }
 
+/** `mcpTools` 里属于某台服务器的键：`<server>/<tool>`；服务器名本身不含 `/`。 */
+function renameServerToolKeys(
+  map: Record<string, boolean> | undefined,
+  from: string,
+  to: string,
+): Record<string, boolean> | undefined {
+  if (map === undefined) return map
+  const prefix = from + '/'
+  if (!Object.keys(map).some((key) => key.startsWith(prefix))) return map
+  const next: Record<string, boolean> = {}
+  for (const [key, value] of Object.entries(map)) {
+    if (key.startsWith(prefix)) next[to + '/' + key.slice(prefix.length)] = value
+    else next[key] = value
+  }
+  return next
+}
+
+function forgetServerToolKeys(
+  map: Record<string, boolean> | undefined,
+  server: string,
+): Record<string, boolean> | undefined {
+  if (map === undefined) return map
+  const prefix = server + '/'
+  if (!Object.keys(map).some((key) => key.startsWith(prefix))) return map
+  const next: Record<string, boolean> = {}
+  for (const [key, value] of Object.entries(map)) {
+    if (!key.startsWith(prefix)) next[key] = value
+  }
+  return next
+}
+
+/** 基线 flags 里的同名迁移：`mcp` 按整名、`mcpTools` 按 `<server>/` 前缀。 */
+function renameServerInFlags(
+  flags: Record<string, Record<string, boolean>>,
+  from: string,
+  to: string,
+): Record<string, Record<string, boolean>> {
+  let changed = false
+  const next: Record<string, Record<string, boolean>> = {}
+  for (const [domain, map] of Object.entries(flags)) {
+    let moved = map
+    if (domain === 'mcp' && Object.prototype.hasOwnProperty.call(map, from)) {
+      moved = { ...map }
+      const value = moved[from] as boolean
+      delete moved[from]
+      moved[to] = value
+      changed = true
+    } else if (domain === 'mcpTools') {
+      const renamed = renameServerToolKeys(map, from, to)
+      if (renamed !== map) { moved = renamed as Record<string, boolean>; changed = true }
+    }
+    next[domain] = moved
+  }
+  return changed ? next : flags
+}
+
+function forgetServerInFlags(
+  flags: Record<string, Record<string, boolean>>,
+  server: string,
+): Record<string, Record<string, boolean>> {
+  let changed = false
+  const next: Record<string, Record<string, boolean>> = {}
+  for (const [domain, map] of Object.entries(flags)) {
+    let moved = map
+    if (domain === 'mcp' && Object.prototype.hasOwnProperty.call(map, server)) {
+      moved = { ...map }
+      delete moved[server]
+      changed = true
+    } else if (domain === 'mcpTools') {
+      const cleaned = forgetServerToolKeys(map, server)
+      if (cleaned !== map) { moved = cleaned as Record<string, boolean>; changed = true }
+    }
+    next[domain] = moved
+  }
+  return changed ? next : flags
+}
+
+/**
+ * MCP 服务器改名：把会话 / 工作区覆盖里按 serverName 键的三处一起挪到新名字 ——
+ * `mcp` 的整名键、`mcpTools` 的 `<server>/` 前缀、以及基线 flags 里的同形键。
+ *
+ * 同一格新旧都有值时以**旧名**为准：旧名代表被改名的这台服务器的当前设置，
+ * 新名下的残留只可能来自更早一个同名服务器。
+ *
+ * @returns 新的 scope；没有任何键命中时返回原引用（`mutateAll` 据此跳过写盘）。
+ */
+export function renameServerInScope(scope: SessionScope | undefined, from: string, to: string): SessionScope | undefined {
+  if (scope === undefined || from === '' || to === '' || from === to) return scope
+  let changed = false
+  const out: SessionScope = { ...scope }
+  if (scope.mcp !== undefined && Object.prototype.hasOwnProperty.call(scope.mcp, from)) {
+    const mcp = { ...scope.mcp }
+    const value = mcp[from] as boolean
+    delete mcp[from]
+    mcp[to] = value
+    out.mcp = mcp
+    changed = true
+  }
+  const tools = renameServerToolKeys(scope.mcpTools, from, to)
+  if (tools !== scope.mcpTools) { out.mcpTools = tools; changed = true }
+  if (scope.baseline !== undefined) {
+    const flags = renameServerInFlags(scope.baseline.flags, from, to)
+    if (flags !== scope.baseline.flags) {
+      out.baseline = { ...scope.baseline, flags }
+      changed = true
+    }
+  }
+  return changed ? out : scope
+}
+
+/**
+ * MCP 服务器删台：清掉会话 / 工作区覆盖里按 serverName 键的三处引用，避免同名重建时
+ * 继承旧对话的隐藏 / 显示设置。
+ *
+ * @returns 新的 scope；没有命中时返回原引用。
+ */
+export function forgetServerInScope(scope: SessionScope | undefined, server: string): SessionScope | undefined {
+  if (scope === undefined || server === '') return scope
+  let changed = false
+  const out: SessionScope = { ...scope }
+  if (scope.mcp !== undefined && Object.prototype.hasOwnProperty.call(scope.mcp, server)) {
+    const mcp = { ...scope.mcp }
+    delete mcp[server]
+    out.mcp = mcp
+    changed = true
+  }
+  const tools = forgetServerToolKeys(scope.mcpTools, server)
+  if (tools !== scope.mcpTools) { out.mcpTools = tools; changed = true }
+  if (scope.baseline !== undefined) {
+    const flags = forgetServerInFlags(scope.baseline.flags, server)
+    if (flags !== scope.baseline.flags) {
+      out.baseline = { ...scope.baseline, flags }
+      changed = true
+    }
+  }
+  return changed ? out : scope
+}
+
 /** 把 `key → boolean` 表里 `from/` 开头的键换成 `to/`；没换返回原对象（调用方据此判 changed）。 */
 function renameKeyPrefix(map: Record<string, boolean>, from: string, to: string): Record<string, boolean> {
   const prefix = from + '/'

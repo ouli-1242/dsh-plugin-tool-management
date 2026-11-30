@@ -131,6 +131,34 @@ export function pruneIntentKeys(intent: ScopeIntent, domain: IntentDomain, keep:
 }
 
 /**
+ * MCP 服务器改名：意图表按 serverName 键，跟着挪到新名字（返回新对象，不改入参）。
+ *
+ * 新名下已有意图时以旧名为准 —— 旧名代表被改名的这台服务器的当前决定；新名下的
+ * 残留只可能来自更早一个同名服务器。没有任何命中时返回原引用，调用方据此跳过写盘。
+ */
+export function renameServerInIntent(intent: ScopeIntent, from: string, to: string): ScopeIntent {
+  if (!validKey(from) || !validKey(to) || from === to) return intent
+  if (!Object.prototype.hasOwnProperty.call(intent.mcp, from)) return intent
+  const mcp: Record<string, IntentState> = Object.assign(Object.create(null), intent.mcp)
+  mcp[to] = mcp[from] as IntentState
+  delete mcp[from]
+  return { ...intent, mcp }
+}
+
+/**
+ * MCP 服务器删台：清掉它的意图记录（返回新对象，不改入参）。
+ *
+ * 不清理时同名重建会继承旧的 `on`，下一次非采纳对账会把新服务器直接拉起来，
+ * 即使创建时写的是停用。没有任何命中时返回原引用。
+ */
+export function forgetServerInIntent(intent: ScopeIntent, server: string): ScopeIntent {
+  if (!validKey(server) || !Object.prototype.hasOwnProperty.call(intent.mcp, server)) return intent
+  const mcp: Record<string, IntentState> = Object.assign(Object.create(null), intent.mcp)
+  delete mcp[server]
+  return { ...intent, mcp }
+}
+
+/**
  * 某一格在这个会话里的解析结果。
  *
  * `visible` 是**界面 / 注入 / 工具表 / 执行守卫**四处共用的那一个答案：

@@ -23,6 +23,7 @@ import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MCP_CLIENT_MODULE, MCP_TOOL_PREFIX, ambiguousServerNames, looksLikeMcpPrefixDrift, serverNameCandidates, splitMcpToolName } from '../host-names.js'
 import { hubPath } from '../hub.js'
+import { renameMcpServerInArchives } from '../memories/archive.js'
 import type { CatalogCaps } from '../context-inject.js'
 import { stampConflict, stampOfText } from '../stale-write.js'
 import {
@@ -141,6 +142,13 @@ export interface McpManagerDeps {
     /** 场景锁定态（场景名 → 是否被锁）；缺席（旧装配）时按"没有场景被锁"处理。 */
     sceneLocks?(): Promise<Record<string, boolean>>
   }
+  /**
+   * 改名成功后迁移按 serverName 键的会话 / 工作区覆盖与全局意图（侧车归 scope 域）。
+   * 缺席时只迁移补丁、停用表与场景档案（旧装配）。
+   */
+  renameScopedServer?(from: string, to: string): Promise<void>
+  /** 删台成功后清掉按 serverName 键的会话 / 工作区覆盖与全局意图。 */
+  forgetScopedServer?(serverName: string): Promise<void>
   /** 本次插件启动的 id（BOOT_ID）。重启标记用它区分「同一轮启动的重放」与「上一个进程」。 */
   bootId(): string
 }
@@ -1499,12 +1507,27 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
           }
         }
       }
-      // 运行时快照的 mcp 停用表同样按 serverName 键 —— 改名不跟着改，退出场景整体回写时
-      // 旧键成死键、新名工具的停用状态丢失（回到全启用）。同样先算、后写。
+      // 场景侧有两份按 serverName 键的状态：运行时快照的 mcp 停用表与各场景档案的
+      // mcp / mcpNotes。改名不跟着改，旧键成死键 —— 退出场景回写时停用状态丢失，
+      // 档案保存时被当成 stale 删掉，该场景对这台服务器的整台停用 / 工具收窄静默失效。
+      // 两份都在补丁落盘后、同一把写锁内迁移；场景锁定的档案原样保留并上报。
       let sceneNext: any = null
+      let archiveNext: Record<string, any> | null = null
       if (renaming) {
         try {
           const slice: any = await memoriesService.readArchiveSlice()
+          const locked = new Set<string>()
+          try {
+            if (typeof memoriesService.sceneLocks === 'function') {
+              const locks = (await memoriesService.sceneLocks()) || {}
+              for (const [name, isLocked] of Object.entries(locks)) if (isLocked === true) locked.add(name)
+            }
+          } catch { /* 锁态读不到时按未锁处理，与删台路径同口径 */ }
+          const archiveRename = renameMcpServerInArchives(slice.archives || {}, cur.serverName, serverName, locked)
+          if (archiveRename.changed.length > 0) archiveNext = archiveRename.archives
+          if (archiveRename.skipped.length > 0) {
+            guardNotes.push(`场景 ${archiveRename.skipped.join('、')} 已锁定，档案里的服务器名保留未改（解锁后重新保存档案即可对齐）`)
+          }
           const mode: any = slice && slice.mode
           const mcpMap: any = mode && mode.snapshot && mode.snapshot.mcp
           if (mcpMap && Object.prototype.hasOwnProperty.call(mcpMap, cur.serverName)) {
@@ -1518,7 +1541,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
             ]))
             sceneNext = { ...mode, snapshot: { ...mode.snapshot, mcp: next } }
           }
-        } catch { /* 快照同步失败不阻断改名本身；残留与修复前一致 */ }
+        } catch { /* 场景同步失败不阻断改名本身；残留与修复前一致 */ }
       }
 
       // 补丁是事实源：先写它，并留下能把两份文件都还原的回滚闭包。
@@ -1601,10 +1624,13 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         setDisabledToolsCache(toolMapNext)
       }
 
-      // 运行时快照迁移最后写：失败时把停用表与补丁一起还原。
-      if (sceneNext) {
+      // 场景侧迁移最后写：失败时把停用表与补丁一起还原。
+      if (sceneNext || archiveNext) {
         try {
-          await memoriesService.patchIndex({ mode: sceneNext })
+          await memoriesService.patchIndex({
+            ...(sceneNext ? { mode: sceneNext } : {}),
+            ...(archiveNext ? { archives: archiveNext } : {}),
+          })
         } catch (e) {
           const errors: string[] = []
           if (toolMapNext && toolMapBefore) {
@@ -1618,10 +1644,20 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
           const patchError = await rollbackPatch()
           return {
             ok: false,
-            error: '运行时快照迁移失败（改名已回滚）：' + message(e)
+            error: '场景档案 / 运行时快照迁移失败（改名已回滚）：' + message(e)
               + (errors.length ? '；' + errors.join('；') : '')
               + (patchError ? '；补丁回滚也失败：' + patchError : ''),
           }
+        }
+      }
+      // 会话 / 工作区覆盖与全局意图也按 serverName 键：补丁与场景侧都落盘后再迁移。
+      // 失败只告警不回滚 —— 补丁已是新名字，回滚会把已经一致的几份侧车再拆开；
+      // 残留的旧键在下一次面板刷新 / 进出场景时按新名重新对齐。
+      if (renaming && deps.renameScopedServer) {
+        try {
+          await deps.renameScopedServer(cur.serverName, serverName)
+        } catch (e) {
+          guardNotes.push('会话覆盖 / 全局意图未迁移：' + message(e))
         }
       }
       return { ok: true, ...(guardNotes.length ? { warning: guardNotes.join('；') } : {}) }
@@ -1897,6 +1933,13 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
           // 备注按 loader id 键：条目删了备注就该走（writeNoteUnderLock 约定在写锁内调用）。
           await writeNoteUnderLock(id, '')
         } catch { /* non-fatal */ }
+        // 会话 / 工作区覆盖与全局意图同样按 serverName 键：不清掉的话，同名重建的服务器
+        // 会继承旧对话的隐藏设置与旧的 on 意图，下一次非采纳对账直接把它拉起来。
+        try {
+          await deps.forgetScopedServer?.(serverName)
+        } catch (e) {
+          cleanupWarnings.push('作用域覆盖 / 全局意图清理失败：' + message(e))
+        }
       }
     })
     // 等 loader 把条目摘掉。等待放在**写锁外**（同 mcpm-restart：锁内等待会卡住其他写）。
