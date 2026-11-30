@@ -152,7 +152,7 @@ export interface GateInput {
   key?: string
   /**
    * 模型声称的「用户原话」。**它是一份待核对的声明，不是一个证据档位** ——
-   * 系统拿它跟本会话真实的用户消息做子串核对，核不上直接拒。
+   * 系统拿它跟本会话真实的用户消息做子串核对，核不上降级为推断（不整条拒）。
    *
    * 不再有 `source` 参数：来源由这份核对的结果决定（命中 → `user_explicit`，
    * 没给 → `model_inference`，卡片批准 → `user_approved`）。

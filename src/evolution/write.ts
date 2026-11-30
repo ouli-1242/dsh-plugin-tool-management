@@ -67,7 +67,7 @@ export interface LearnRequest {
   key?: string
   /**
    * 模型声称的用户原话。门禁会拿它跟本会话真实的用户消息做子串核对：
-   * 命中即 `user_explicit` 证据，核不上直接拒，不给就按推断记。
+   * 命中即 `user_explicit` 证据；核不上降级为推断（照常保存），不给就按推断记。
    *
    * 这里**没有 `source`**：证据来源是系统判定的结果，不是可传的参数。
    */
@@ -1603,7 +1603,12 @@ export function createLearner(deps: LearnDeps) {
       // 只改类型时允许正文留空（调用方不必回传正文）；正文为空且没给 kind 才是错误。
       const body = String(text ?? '').trim()
       if (body === '' && kind === undefined) return { ok: false, code: 'empty', error: 'the note body cannot be empty' }
-      if (body.length > 4000) return { ok: false, code: 'too-long', error: 'the note body is limited to 4000 characters' }
+      // 与 learn 同一口径（显示宽度，而不是字符数）：编辑过的正文同样整条注入，
+      // 不能比学习路径宽松一截 —— 否则中文能写进两倍于上限的内容。
+      const bodyWidth = textWidthOf(body)
+      if (bodyWidth > MAX_AUTO_TEXT_WIDTH) {
+        return { ok: false, code: 'too-long', error: `refused: this note is ${bodyWidth} width units; the limit is ${MAX_AUTO_TEXT_WIDTH} (about 1200 Chinese chars or 2400 letters). Shorten it, or split it into two notes.` }
+      }
       const docPath = join(notesRoot, split.group, split.name + '.md')
       let raw: string
       try {
@@ -2038,8 +2043,6 @@ function collectEvidence(
     at: nowIso,
   }]
 }
-
-const harmfulOf = (prev: { counters?: { harmful?: number } } | undefined): number => prev?.counters?.harmful ?? 0
 
 /**
  * 学习日志的一行。

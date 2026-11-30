@@ -48,7 +48,7 @@ export interface ReviewItem {
   kind?: 'preference' | 'fact' | 'correction' | 'procedure'
   /**
    * 复习模型声称的用户原话。**不是证据档位**：写入管线会拿它做逐字核对，
-   * 核不上直接拒。`source` 字段已删除 —— 来源由核对结果决定。
+   * 核不上降级为推断。`source` 字段已删除 —— 来源由核对结果决定。
    */
   quote?: string
   key?: string
