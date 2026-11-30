@@ -149,6 +149,36 @@ function notifyChatCatalog(ctx: any, invalidateSkills: () => void): void {
  */
 const PLUGIN_WRITABLE_ROOTS: ReadonlySet<string> = new Set(['hub', 'dsh'])
 
+/**
+ * 导入回执里的技能名。`imported` 是 `{ name, overwritten, warnings }` 对象数组
+ * （`upload-pipeline.ts` 的 `ImportImported`）；直接 `String()` 会得到
+ * `"[object Object]"`，默认停用因此从未落到真实名字上。
+ */
+export function importedSkillNames(imported: unknown): string[] {
+  const list = Array.isArray(imported) ? imported : []
+  const names: string[] = []
+  for (const item of list) {
+    const name = typeof item === 'string'
+      ? item
+      : (item && typeof (item as { name?: unknown }).name === 'string' ? (item as { name: string }).name : '')
+    if (name !== '' && names.indexOf(name) < 0) names.push(name)
+  }
+  return names
+}
+
+/**
+ * 回收站恢复回执里的来源键。`restoreTrash` 返回的是来源元数据对象（`{ key, ... }`），
+ * 旧形状可能是字符串；`String(对象)` 会把来源写成 `"[object Object]"`，恢复的技能
+ * 因此不会被默认停用。
+ */
+export function restoredRootKey(root: unknown): string {
+  if (typeof root === 'string') return root
+  if (root && typeof root === 'object' && typeof (root as { key?: unknown }).key === 'string') {
+    return (root as { key: string }).key
+  }
+  return ''
+}
+
 /** 技能服务的对外面：来源、条目、导入导出与回收站。 */
 export interface SkillsService {
   ops: Record<string, (args: any) => Promise<any>>
@@ -582,8 +612,8 @@ export function createSkillsService(ctx: any, deps: { sessionViewOf?: SkillProvi
           dryRun: args.dryRun === true,
         })
         // 导入的技能默认停用；部分成功也对 imported 逐条停用。
-        const names = res && Array.isArray(res.imported) ? res.imported : []
-        return disableNewSkills(names.map((n: unknown) => ({ root: 'hub', name: String(n) })), res)
+        const names = importedSkillNames(res && res.imported)
+        return disableNewSkills(names.map((name) => ({ root: 'hub', name })), res)
       }),
       afterWrite,
     ),
@@ -597,8 +627,10 @@ export function createSkillsService(ctx: any, deps: { sessionViewOf?: SkillProvi
           dedupe: true,
         })
         // 上传/导入同口径：默认停用。
-        const names = res && Array.isArray(res.imported) ? res.imported : (res && res.name ? [res.name] : [])
-        return disableNewSkills(names.map((n: unknown) => ({ root: 'hub', name: String(n) })), res)
+        const names = importedSkillNames(
+          res && Array.isArray(res.imported) ? res.imported : (res && typeof res.name === 'string' ? [res.name] : []),
+        )
+        return disableNewSkills(names.map((name) => ({ root: 'hub', name })), res)
       }),
       afterWrite,
     ),
@@ -617,7 +649,12 @@ export function createSkillsService(ctx: any, deps: { sessionViewOf?: SkillProvi
         // 恢复的技能默认停用（新建 / 导入 / 恢复一律不启动，手动开启）。
         // `res.name` 是**最终落盘的名字**（退号恢复时不是回收站里的原名），启停状态必须按它写。
         if (res && res.ok !== false && res.name) {
-          return disableNewSkills([{ root: String(res.root || 'hub'), name: String(res.name) }], res)
+          const rootKey = restoredRootKey(res.root)
+          // 取不到来源键时不能猜：写进错误的来源等于仍然启用，还会留下一条无主停用记录。
+          if (rootKey === '') {
+            return { ...res, stateSyncError: '恢复回执里没有来源键，「默认停用」未写入' }
+          }
+          return disableNewSkills([{ root: rootKey, name: String(res.name) }], res)
         }
         return res
       }),

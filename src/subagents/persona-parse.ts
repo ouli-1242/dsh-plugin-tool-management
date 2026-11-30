@@ -117,10 +117,13 @@ export function normalizeReasoningEffort(value: unknown): string {
 
 /** 解析人设 `.md`：frontmatter 可选，缺名字时用文件名兜底。 */
 export function parsePersona(raw: string, fallbackName: string): PersonaDoc {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
+  // Windows 编辑器常写 UTF-8 BOM。不剥掉时首行不是 `---`，整段 frontmatter 被当成正文：
+  // tools / toolsDeny / toolsByPreset / continuable / output 全部静默丢失，deny 失效。
+  const src = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(src)
   const data: Record<string, string> = {}
   const outputLines: string[] = []
-  let body = raw
+  let body = src
   let toolsByPreset: Record<string, PresetToolRule> | undefined
   if (m) {
     // 新写入用 `output:` + YAML 序列；旧文件是重复的 `output: 一行`。两种都读。
@@ -154,7 +157,7 @@ export function parsePersona(raw: string, fallbackName: string): PersonaDoc {
       data[key] = decodeYamlScalar(kv[2]).trim()
     }
     toolsByPreset = parsePresetToolRules(m[1])
-    body = raw.slice(m[0].length)
+    body = src.slice(m[0].length)
   }
   const tools = translateToolNameList(listOf(data.tools))
   // 兼容两种写法：`toolsdeny: a, b`（线上格式）与 `toolsDeny: a, b`（键名统一小写后同形）。
