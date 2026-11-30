@@ -30,7 +30,7 @@ import { rewriteFrontmatterFields } from '../skills/frontmatter.js'
 import { textWidthOf, truncateToWidth } from '../text-width.js'
 import type { EffectiveEvolutionConfig } from './config.js'
 import {
-  runGates, tombstoneBlocked, type AutoKind, type ExistingEntry, type GateContext, type GateName, type GateOutcome, type ReviewCode,
+  runGates, sameThingText, tombstoneBlocked, type AutoKind, type ExistingEntry, type GateContext, type GateName, type GateOutcome, type ReviewCode,
 } from './gates.js'
 import { deriveKey } from './gates.js'
 import { draftOrganize, type OrganizeAction, type OrganizeDraft } from './organize.js'
@@ -163,6 +163,11 @@ export interface LearnPreviewSuccess {
   mergeInto?: string
   supersedes: string[]
   note?: string
+  /**
+   * 这条正文命中墓碑（用户删过）。**不是拒绝**：卡片会写明这一点，用户选层后带着
+   * `approved` 写入即可恢复；自动确认与无卡片路径没有这份用户凭据，仍然拒绝。
+   */
+  tombstoned?: { at: string; until: string }
 }
 
 export type LearnPreview = LearnPreviewSuccess | LearnFailure
@@ -300,15 +305,17 @@ export function createLearner(deps: LearnDeps) {
       if (!read.ok) return { ok: false, code: 'state-unreadable', error: read.error }
       const st = read.state
 
-      // 墓碑在本轮门禁之前判：删过的东西连"记不下来"的回执都不该给第二次机会 ——
-      // 直接说"你删过它，30 天内不复活"，用户才知道怎么真的让它消失。
+      // 墓碑在本轮门禁之前判：删过的东西要先说清「你删过它」，用户才知道怎么真的让它消失。
+      //
+      // 唯一的放行凭据是 `approved`（用户在对话卡片上选了层）：那是「用户明确要求」本身。
+      // 自动确认 / 无卡片路径没有这份凭据，仍然拒绝 —— 否则「删了又回来」会从后门发生。
       const keyForTomb = (req.key ?? '').trim() !== '' ? String(req.key).trim() : deriveKey(text)
       const blocked = tombstoneBlocked({ tombstones: st.tombstones } as GateContext, keyForTomb, text)
-      if (blocked) {
+      if (blocked && req.approved !== true) {
         return {
           ok: false,
           code: 'tombstoned',
-          error: `not recorded: this was deleted ${blocked.at.slice(0, 10)} and stays deleted until ${blocked.until.slice(0, 10)}. If it should come back, the user has to say so explicitly.`,
+          error: `not recorded: this was deleted ${blocked.at.slice(0, 10)} and stays deleted until ${blocked.until.slice(0, 10)}. Ask the user whether they want it back — it can only be revived by their explicit confirmation on a memory card, or by restoring it from the recycle bin.`,
           gate: 'conflict',
         }
       }
@@ -365,16 +372,10 @@ export function createLearner(deps: LearnDeps) {
     const read = await state.readFresh({ quarantine: false })
     if (!read.ok) return { ok: false, code: 'state-unreadable', error: read.error }
     const st = read.state
+    // 墓碑不再是预演失败：卡片要能展示「你删过这条」，用户选层后带着 `approved` 写入才会
+    // 真正恢复。这里是只读路径，不提醒就等于用户永远看不到这个选项。
     const keyForTomb = (req.key ?? '').trim() !== '' ? String(req.key).trim() : deriveKey(text)
-    const blocked = tombstoneBlocked({ tombstones: st.tombstones } as GateContext, keyForTomb, text)
-    if (blocked) {
-      return {
-        ok: false,
-        code: 'tombstoned',
-        error: `not recorded: this was deleted ${blocked.at.slice(0, 10)} and stays deleted until ${blocked.until.slice(0, 10)}. If it should come back, the user has to say so explicitly.`,
-        gate: 'conflict',
-      }
-    }
+    const tombstoned = tombstoneBlocked({ tombstones: st.tombstones } as GateContext, keyForTomb, text)
 
     const ctx = await buildGateContext(config, env, st)
     const input = (layer?: MemoryLayer) => ({
@@ -418,6 +419,7 @@ export function createLearner(deps: LearnDeps) {
       ...(chosen.mergeInto !== undefined ? { mergeInto: chosen.mergeInto } : {}),
       supersedes: chosen.supersedes,
       ...(chosen.note !== undefined ? { note: chosen.note } : {}),
+      ...(tombstoned !== undefined ? { tombstoned: { at: tombstoned.at, until: tombstoned.until } } : {}),
     }
   }
 
@@ -518,6 +520,9 @@ export function createLearner(deps: LearnDeps) {
       if (ok) superseded.push(oldId)
     }
     if (superseded.length > 0) await writeIndex(indexDir, index)
+
+    // 用户批准过这条 = 明确要求它回来：清掉命中的墓碑，否则 30 天内同义内容仍会被拦。
+    if (req.approved === true) clearTombstonesFor(st, pass.key, pass.text)
 
     // 卡片批准是用户动作：本会话的自动段要立刻重建（学习写入不加版本号，
     // 因为新学的条目靠对话上下文本身；批准不同，用户期待它马上生效）。
@@ -690,6 +695,7 @@ export function createLearner(deps: LearnDeps) {
       }
       if (superseded.length > 0) await writeIndex(indexDir, index)
     }
+    if (req.approved === true) clearTombstonesFor(st, pass.key, pass.text)
     if ((pass.approved || pass.autoActive) && nextStatus === 'active') bumpRevision(st)
 
     const written = await state.write(st)
@@ -1994,6 +2000,22 @@ function renderBody(text: string, boundary: string | undefined): string {
   const b = String(boundary ?? '').trim()
   if (b !== '') lines.push('', `边界：${b}`)
   return lines.join('\n') + '\n'
+}
+
+/**
+ * 用户明确确认后清掉命中的墓碑。
+ *
+ * 判据与 `tombstoneBlocked` 同一份（key / 正文指纹 / 同义说法）：两处各判一套时，
+ * 「确认后恢复了但学习仍被拦」或反过来都会发生。只给 `approved` 的写入用 ——
+ * 自动路径带不了这份用户凭据。
+ */
+function clearTombstonesFor(st: EvolutionState, key: string, text: string): void {
+  const hash = textHashOf(text)
+  st.tombstones = st.tombstones.filter((t) => !(
+    (key !== '' && t.key === key) ||
+    (hash !== '' && t.textHash === hash) ||
+    (t.text !== '' && sameThingText(t.text, text))
+  ))
 }
 
 function collectEvidence(

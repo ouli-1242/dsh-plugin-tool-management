@@ -37,6 +37,12 @@ export interface ScopeAskRequest {
    * 自己批准的东西会不会过一阵被催着复核。
    */
   kind?: 'preference' | 'fact' | 'correction' | 'procedure'
+  /**
+   * 这条正文命中了墓碑（用户删过它）。卡片要写明：确认后会恢复。
+   *
+   * 不写 `until`：卡片只要回答「你删过」，30 天的具体到期日对决定没有帮助。
+   */
+  tombstoned?: { at: string }
   /** 工具调用的取消信号：用户取消本轮时卡片跟着结束。 */
   signal?: AbortSignal
 }
@@ -61,6 +67,8 @@ interface CardLabels {
   kindNames: Record<'preference' | 'fact' | 'correction' | 'procedure', string>
   kindTtl30: string
   kindTtlForever: string
+  /** `{at}` 换成删除日期。 */
+  tombstoned: string
 }
 
 const LABELS: Record<CardLang, CardLabels> = {
@@ -79,6 +87,7 @@ const LABELS: Record<CardLang, CardLabels> = {
     kindNames: { preference: '偏好', fact: '事实', correction: '纠正', procedure: '做法' },
     kindTtl30: '30 天后提醒复核',
     kindTtlForever: '不会过期',
+    tombstoned: '这条你删过（{at}）；确认后会恢复它。',
   },
   en: {
     header: 'Memory',
@@ -95,6 +104,7 @@ const LABELS: Record<CardLang, CardLabels> = {
     kindNames: { preference: 'preference', fact: 'fact', correction: 'correction', procedure: 'procedure' },
     kindTtl30: 'review reminder after 30 days',
     kindTtlForever: 'no expiry',
+    tombstoned: 'You deleted this before ({at}); confirming will bring it back.',
   },
 }
 
@@ -182,6 +192,9 @@ export function buildScopeQuestion(req: ScopeAskRequest): {
     const open = lang === 'zh' ? '（' : ' ('
     const close = lang === 'zh' ? '）' : ')'
     lines.push('', labels.kindLabel + labels.kindNames[req.kind] + open + ttl + close)
+  }
+  if (req.tombstoned !== undefined) {
+    lines.push('', labels.tombstoned.replace('{at}', req.tombstoned.at.slice(0, 10)))
   }
   if (req.boundary !== undefined && req.boundary !== '') lines.push('', (lang === 'zh' ? '边界：' : 'Boundary: ') + req.boundary)
   if (req.mergeInto !== undefined && req.mergeInto !== '') lines.push('', (lang === 'zh' ? '将合并到已有记忆：' : 'Will merge into: ') + req.mergeInto)

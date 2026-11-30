@@ -1077,7 +1077,8 @@ export function buildMemoryTools(deps: MemoryToolDeps): MemoryToolsHandle {
       const layerProvided = payload.layer === 'global' || payload.layer === 'workspace'
       const layer: ScopeLayer = preview.layer === 'global' ? 'global' : 'workspace'
       // 合并进一条已生效的记忆：层已经定了，结果也仍是 active，不必再问一次。
-      if (typeof preview.mergeInto === 'string' && preview.mergeInto !== '' && preview.status === 'active') {
+      // 命中墓碑的例外：恢复一条删过的记忆必须由用户确认，不能走这条免卡片通道。
+      if (!preview.tombstoned && typeof preview.mergeInto === 'string' && preview.mergeInto !== '' && preview.status === 'active') {
         const r: any = await opOf(noteOps, 'evolution-learn')(payload)
         if (!r || r.ok === false) throw new Error(String((r && r.error) || 'failed to record it'))
         return learnReceipt(r, 'none', payload)
@@ -1097,6 +1098,9 @@ export function buildMemoryTools(deps: MemoryToolDeps): MemoryToolsHandle {
         ...(layerProvided ? { recommended: layer } : {}),
         allowed: allowed.length > 0 ? allowed : [layer],
         ...(typeof preview.mergeInto === 'string' && preview.mergeInto !== '' ? { mergeInto: preview.mergeInto } : {}),
+        ...(preview.tombstoned !== undefined && typeof preview.tombstoned === 'object'
+          ? { tombstoned: { at: String((preview.tombstoned as { at?: unknown }).at ?? '') } }
+          : {}),
         ...(Array.isArray(preview.supersedes) && preview.supersedes.length > 0
           ? { supersedes: (preview.supersedes as unknown[]).filter((x): x is string => typeof x === 'string') }
           : {}),
