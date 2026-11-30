@@ -14,7 +14,7 @@
 // 的覆盖条目 —— 同一套相对缩进逻辑都认。找不到那条行时如实回 `found: false`，由调用方
 // 决定怎么报错；唯一的"新建"路径是 0.1.7 的覆盖条目（buildLoaderOverrideEntry，见下）。
 //
-// 两个**不改写、只拒绝**的形状（审计 T-28）：
+// 两个**不改写、只拒绝**的形状（都会产出重复键）：
 //   - `config:` 写成 flow style（`config: {token: x}`）或缩进不是 6 空格 ⇒ 本模块的
 //     `CONFIG_RE` 认不出来，会以为"没有 config"而在 `- id:` 之后**再插一个 `config:`**；
 //     同一映射里出现重复键，官方解析器 `js-yaml` 是 **throw**（不是 last-wins、没有降级开关），
@@ -83,9 +83,7 @@ export interface LoaderTokenRead {
   disabled: boolean
 }
 
-/** 定位插件 loader 行及其 `config:` 块（找不到行时 `start < 0`）。 */
-function locate(content: string, pluginId: string): {
-  lines: string[]
+interface RowBounds {
   start: number
   end: number
   /** `- id:` 的缩进格数（config 在 +2、键在 +4）。 */
@@ -96,49 +94,72 @@ function locate(content: string, pluginId: string): {
   configUnrecognised: boolean
   /** 该子条目里 `config:` 出现了多于一次 ⇒ 已经是会启动失败的重复键。 */
   configDuplicated: boolean
-} {
-  const lines = content.split(/\r?\n/)
-  let start = -1
-  let indent = 0
-  for (let i = 0; i < lines.length; i++) {
-    const m = ROW_ID_RE.exec(lines[i])
-    if (m && m[2] === pluginId) { start = i; indent = m[1].length; break }
-  }
-  if (start < 0) return { lines, start: -1, end: -1, indent: 0, configAt: -1, configEnd: -1, configUnrecognised: false, configDuplicated: false }
+}
+
+/** 从一条 `- id:` 行起，读出它的块范围与 `config:` 位置。 */
+function boundsOf(lines: string[], start: number): RowBounds {
+  const indent = ROW_ID_RE.exec(lines[start]!)![1]!.length
   // 该子条目块内的行：缩进 ≥ 条目+2（键），或空行/注释（块间空隙，归前一块）。
   const inRowBlock = (line: string): boolean => line.trim() === '' || /^\s*#/.test(line) || new RegExp('^\\s{' + (indent + 2) + ',}\\S').test(line)
   // config 块内的行：缩进 ≥ 条目+4，或空行/注释。
   const inConfigBlock = (line: string): boolean => line.trim() === '' || /^\s*#/.test(line) || new RegExp('^\\s{' + (indent + 4) + ',}\\S').test(line)
   const configRe = new RegExp('^ {' + (indent + 2) + '}config:\\s*$')
   let end = start + 1
-  while (end < lines.length && inRowBlock(lines[end])) end++
+  while (end < lines.length && inRowBlock(lines[end]!)) end++
   let configAt = -1
   let configCount = 0
   let configUnrecognised = false
   for (let i = start + 1; i < end; i++) {
-    if (configRe.test(lines[i])) {
+    if (configRe.test(lines[i]!)) {
       configCount += 1
       if (configAt < 0) configAt = i
       continue
     }
-    if (CONFIG_OTHER_RE.test(lines[i])) { configCount += 1; configUnrecognised = true }
+    if (CONFIG_OTHER_RE.test(lines[i]!)) { configCount += 1; configUnrecognised = true }
   }
   let configEnd = -1
   if (configAt >= 0) {
     configEnd = configAt + 1
-    while (configEnd < end && inConfigBlock(lines[configEnd])) configEnd++
+    while (configEnd < end && inConfigBlock(lines[configEnd]!)) configEnd++
   }
-  return { lines, start, end, indent, configAt, configEnd, configUnrecognised, configDuplicated: configCount > 1 }
+  return { start, end, indent, configAt, configEnd, configUnrecognised, configDuplicated: configCount > 1 }
+}
+
+/**
+ * 定位插件 loader 行的**生效** config（找不到行时 `start < 0`）。
+ *
+ * 同一文件里同 id 可以有多条：insert 子条目与顶层覆盖条目（官方都支持）。官方按文件顺序
+ * 应用，覆盖条目 last-wins、带 `config:` 时整体替换那条 loader 的 config —— 所以生效位置是
+ * **最后一条带 `config:` 的行**。只认第一条会把令牌写进随后被盖掉的 insert config：
+ * 界面显示保存成功，重启后令牌不生效。
+ */
+function locate(content: string, pluginId: string): RowBounds & { lines: string[] } {
+  const lines = content.split(/\r?\n/)
+  const starts: number[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = ROW_ID_RE.exec(lines[i]!)
+    if (m && m[2] === pluginId) starts.push(i)
+  }
+  if (starts.length === 0) {
+    return { lines, start: -1, end: -1, indent: 0, configAt: -1, configEnd: -1, configUnrecognised: false, configDuplicated: false }
+  }
+  let chosen = boundsOf(lines, starts[starts.length - 1]!)
+  for (let k = starts.length - 1; k >= 0; k--) {
+    const candidate = boundsOf(lines, starts[k]!)
+    if (candidate.configAt >= 0) { chosen = candidate; break }
+  }
+  return { lines, ...chosen }
 }
 
 /**
  * 文件里**所有**本插件 loader 行的形状（行号 + 是 insert 子条目还是顶层覆盖条目）。
  *
- * 为什么需要区分：`readLoaderToken` 只认**第一条**（`locate` 的行为），
- * 而「本插件的 loader 行出现在两份补丁里 = 重复挂载 = DSH 起不来」这个判据**只对 insert 条目
- * 成立** —— 覆盖条目（`- id:` 在第 0 列，官方 `applyEntryPatches` 的 id-targeted override）
- * 是官方支持的改法，与 insert 并存是**正常**形状（0.1.7 bundle 挂载下，令牌的写点就是它）。
- * 把覆盖条目也算成"第二份补丁"，会让 bundle 挂载下的令牌操作被**全量拒绝**。
+ * 为什么需要区分：`readLoaderToken` 只认**一条** loader 行的 config（同 id 多行时取最后
+ * 一条带 `config:` 的，见 `locate`），而「本插件的 loader 行出现在两份补丁里 = 重复挂载 =
+ * DSH 起不来」这个判据**只对 insert 条目成立** —— 覆盖条目（`- id:` 在第 0 列，官方
+ * `applyEntryPatches` 的 id-targeted override）是官方支持的改法，与 insert 并存是**正常**
+ * 形状（0.1.7 bundle 挂载下，令牌的写点就是它）。把覆盖条目也算成"第二份补丁"，会让
+ * bundle 挂载下的令牌操作被**全量拒绝**。
  *
  * `- id:` 的缩进就是形状：0 列 = 顶层覆盖条目；> 0 列 = 嵌在 `- insert:` 里的子条目。
  */

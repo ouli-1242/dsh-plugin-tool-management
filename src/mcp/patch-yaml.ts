@@ -253,9 +253,12 @@ export function parseRows(content: string): { rows: ManagedRow[] } {
       //（insert 是插入时立即入索引），命中不到就 warn + skip。所以写在 insert 之前的
       // 覆盖块在宿主侧是 no-op —— 这里同样丢弃，界面才和生效值一致。
       const entry = parseEntry(blockText.split('\n'))
-      if (entry && entry.name === MCP_CLIENT_MODULE && entry.disabled !== undefined) {
+      if (entry && entry.disabled !== undefined) {
         const row = rows.find((r) => r.id === entry.id)
-        if (row) row.disabled = entry.disabled
+        // 官方覆盖按 loader id 生效；`name` 只在**写了**时参与校验（与目标不一致才跳过）。
+        // 要求覆盖块必须带本模块名，会把「不带 name」的合法覆盖当成不存在，界面显示的
+        // 启停态与宿主生效值相反。跨文件覆盖仍不在本函数视野内（它只看一份补丁）。
+        if (row && (entry.name === undefined || entry.name === row.name)) row.disabled = entry.disabled
       }
     }
   }
