@@ -592,11 +592,11 @@ test('approve：候选 → 生效，四处一起改（文件 / state / 索引 / 
     // catalog 不再存 confidence 副本：档位从 state 的证据算，派生数据里没有它。
     assert.equal('confidence' in h.readCatalog().entries[r.id], false)
 
-    // 已归档 / 已取代的不许"确认复活"（那会绕过墓碑）
+    // 已删除的条目不许"确认复活"：正文进了统一回收站、state 条目已删，approve 只能回 missing
     await h.learner.forget(r.id, { actor: 'user' })
     const again = await h.learner.approve(r.id)
     assert.equal(again.ok, false)
-    assert.equal(again.code, 'not-pending')
+    assert.equal(again.code, 'missing')
   } finally { h.done() }
 })
 
@@ -696,7 +696,7 @@ test('用户动作版本号：确认 / 停用 / 删除各 +1，学习写入不 +
   } finally { h.done() }
 })
 
-test('forget：正文交给回收站、条目从 state 消失、索引停用、墓碑落盘', async () => {
+test('forget：正文进统一回收站、条目从 state 消失、索引停用、墓碑落盘', async () => {
   const h = harness()
   try {
     const r = await h.learner.learn(
@@ -706,10 +706,14 @@ test('forget：正文交给回收站、条目从 state 消失、索引停用、�
     )
     assert.equal(r.ok, true, r.error)
 
-    const removed = []
-    const out = await h.learner.forget(r.id, { actor: 'user', remove: async (id) => { removed.push(id); return true } })
+    const out = await h.learner.forget(r.id, { actor: 'user' })
     assert.equal(out.ok, true, out.error)
-    assert.deepEqual(removed, [r.id], '必须走记忆域的删除路径（它才负责进回收站）')
+    assert.deepEqual(h.docs(), [], '正文应移出独立库')
+    const trashDir = join(h.stateDir, 'trash', 'memories-trash')
+    const trashIds = readdirSync(trashDir)
+    assert.equal(trashIds.length, 1, '正文必须进统一回收站，留一条可恢复副本')
+    const manifest = JSON.parse(readFileSync(join(trashDir, trashIds[0], 'manifest.json'), 'utf8'))
+    assert.equal(manifest.autoId, r.id)
 
     assert.equal(h.readState().entries[r.id], undefined, 'state 里不该再有这条')
     assert.equal(h.readIndex().rules[r.id].enabled, false, '索引必须停用：手改正文没改状态时靠这道兜底')
@@ -719,9 +723,9 @@ test('forget：正文交给回收站、条目从 state 消失、索引停用、�
     assert.ok(Date.parse(tomb[0].until) > Date.now() + 20 * 86400_000, '墓碑至少留 20 天以上')
 
     // 最要命的一条：正文如果还写着 active，下一次**全量重建**（启动 / 任何记忆写都会跑）
-    // 就会把它原样复活，用户看到"删了又回来"且没有任何提示。
+    // 就会把它原样复活，用户看到"删了又回来"且没有任何提示。正文已进回收站，重建不得再收它。
     const rebuilt = await buildCatalog(h.memoriesRoot, h.readIndex())
-    assert.equal(rebuilt.entries[r.id].status, 'archived')
+    assert.equal(rebuilt.entries[r.id], undefined)
   } finally { h.done() }
 })
 
@@ -749,9 +753,9 @@ test('墓碑拦截：删过的东西不能被「再说一遍」悄悄复活', as
       envOf(),
     )
     await h.learner.forget(r.id, { actor: 'user' })
-    // 没给 remove 回调时正文故意留着（少删一次好过悄悄真删）—— 记下现状，下面只验"没有新增"。
+    // 正文此时已移进统一回收站；记下现状，下面只验"没有新增"。
     const before = h.docs()
-    assert.deepEqual(before, [r.id])
+    assert.deepEqual(before, [])
 
     const again = await h.learner.learn(
       { text: '提交信息用中文', key: 'commit-lang' },
@@ -860,7 +864,7 @@ test('停用写回收站副本；restoreFromTrash 恢复并删副本；purgeTras
     assert.equal(purged.ok, true, purged.error)
     assert.equal(existsSync(join(h.memoriesRoot, r.id + '.md')), false, '永久删除要连原地正文一起删')
     assert.deepEqual(readdirSync(trashDir), [])
-    assert.equal(h.readCatalog().entries[r.id].status, 'archived')
+    assert.equal(h.readCatalog().entries[r.id], undefined, '永久删除后 catalog 不再保留空壳')
   } finally { h.done() }
 })
 

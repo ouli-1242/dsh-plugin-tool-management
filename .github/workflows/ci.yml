@@ -1,0 +1,58 @@
+# push / pull_request 的最小门禁。
+#
+# 夜间 canary 只对宿主契约取一次样，发现问题时改动早已合入。这里把「构建 + 静态检查 +
+# 全部测试」前移到每次提交：测试文件不再只有夜间那一条契约用例被执行。
+#
+# 跑在 windows-latest：主战场是桌面 Windows，测试里有依赖 Windows 临时目录语义的用例。
+# 与 canary 同一套环境（Git Bash、Node 24），减少两套流水线结果不一致的可能。
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install plugin dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build
+
+      - name: Lint built files
+        run: npm run lint
+
+      - name: i18n check
+        run: npm run check:i18n
+
+      - name: CSS chain check
+        run: npm run check:css
+
+      - name: Client typecheck
+        run: npm run typecheck:client
+
+      - name: Strict check
+        run: npm run check:strict
+
+      - name: All tests
+        run: node --test

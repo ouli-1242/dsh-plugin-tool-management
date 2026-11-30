@@ -48,7 +48,7 @@
     "check:strict": "node scripts/check-strict.mjs",
     "host-deps": "node scripts/host-deps.mjs --fix",
     "doctor": "node scripts/doctor.mjs",
-    "test": "npm run build && npm run check:i18n && npm run typecheck:client && node --test test/contracts.test.mjs test/client-exports.test.mjs",
+    "test": "npm run build && npm run check:i18n && npm run typecheck:client && node --test test/client-exports.test.mjs test/contracts.test.mjs test/evolution-cold.test.mjs test/evolution-maintenance.test.mjs test/evolution-notes.test.mjs test/evolution-organize.test.mjs test/evolution-p1.test.mjs test/evolution-scope-card.test.mjs test/evolution-write.test.mjs test/evolution.test.mjs test/inject-delta.test.mjs test/state-catalog.test.mjs test/tool-visibility-sync.test.mjs",
     "sync:profile": "node scripts/sync-profile.mjs"
   },
   "keywords": [
