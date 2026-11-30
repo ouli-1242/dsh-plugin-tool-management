@@ -198,6 +198,50 @@
             }
             reader.readAsText(file)
           }
+          /**
+           * 拖拽区允许多选，导入就按顺序逐个送：只取第一个会把其余文件静默丢掉，
+           * 用户以为都导入了。失败即停（已导入的保留），回执显示失败那一个的原因。
+           */
+          function doImportFiles(files) {
+            var list = Array.prototype.slice.call(files || []).filter(function (f) { return f && typeof f.name === 'string' })
+            if (!list.length || !imp) return
+            if (list.length === 1) { doImportFile(list[0]); return }
+            var snap = imp
+            var cwd = String(snap.cwd || '').trim()
+            setImp(Object.assign({}, snap, { busy: true, error: null, result: null }))
+            function readOne(file) {
+              return new Promise(function (resolve, reject) {
+                var reader = new FileReader()
+                reader.onload = function () { resolve(String(reader.result || '')) }
+                reader.onerror = function () { reject(reader.error || new Error('read failed')) }
+                reader.readAsText(file)
+              })
+            }
+            function step(index, last) {
+              if (index >= list.length) {
+                setImp(Object.assign({}, snap, { busy: false, result: last }))
+                refresh()
+                return
+              }
+              var file = list[index]
+              readOne(file).then(function (content) {
+                return apiCall('history-import', {
+                  fileName: String(file.name || 'transcript.txt'),
+                  content: content,
+                  cwd: cwd,
+                }).then(function (res) {
+                  if (!res || res.ok === false) {
+                    setImp(Object.assign({}, snap, { busy: false, error: (res && res.error) || t('hist.err.import') }))
+                    return
+                  }
+                  step(index + 1, res)
+                })
+              }).catch(function () {
+                setImp(Object.assign({}, snap, { busy: false, error: t('hist.err.import') }))
+              })
+            }
+            step(0, null)
+          }
           function openImportPicker() {
             setImp({ busy: false, error: null, result: null, cwd: '' })
           }
@@ -513,7 +557,7 @@
                   }),
                   importWsOptions.length ? null : React.createElement('p', { className: 'dsm-help' }, t('hist.import.workspace.none')))),
               onClose: function () { setImp(null) },
-              onSubmit: function (entries, files) { doImportFile(files[0]) },
+              onSubmit: function (entries, files) { doImportFiles(files) },
             }) : null,
             // 导出弹窗（0.18.5）：字段从五行压成三行（格式｜导出内容 一行、会话范围｜工作区
             // 一行），整块包进 .dsm-export-form 让列表吃掉剩下的高度。范围和工作是两个正交

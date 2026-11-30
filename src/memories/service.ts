@@ -1,4 +1,5 @@
 // 域 op（抽出）：24 个 op 按记忆正文 / 回收站 / 场景分域，依赖经显式 ctx 传入。
+import { clearRuntimeNote, noteRuntime } from '../compat/runtime-notes.js'
 import { buildMemoryOps } from '../ops/memory.js'
 import { buildTrashOps } from '../ops/trash.js'
 import { buildSceneRecordOps } from '../ops/scene-records.js'
@@ -859,12 +860,31 @@ export function createMemoriesService(ctx: any, deps: MemoriesDeps): MemoriesSer
    * 某个场景的完整档案（同步）：会话的**场景层**按它实时计算（档案改了，下一个
    * 请求就跟着变）。读不到索引时返回 `undefined`（= 这一层没话说，按全局算）—— 失败的方向
    * 必须是"少过滤"，不能是"把本会话的东西整个关光"。
+   *
+   * 这个失败方向是 fail-open 的：场景层消失期间，本该被场景隐藏的 MCP 服务器 / 技能 /
+   * 工具表选项会短暂重新可见。所以恢复上报记一条运行时降级（兼容页可见），恢复后撤掉；
+   * 只在状态翻转时上报，避免每次渲染都分配一条新记录。
    */
+  let sceneArchiveReadAlerted = false
   const sceneArchiveOf = (scene: string): SceneArchive | undefined => {
     try {
       const archive = readIndexSync(stateDir).archives?.[scene]
+      if (sceneArchiveReadAlerted) {
+        sceneArchiveReadAlerted = false
+        clearRuntimeNote('scene-archive-read')
+      }
       return archive === undefined ? undefined : archive
     } catch {
+      if (!sceneArchiveReadAlerted) {
+        sceneArchiveReadAlerted = true
+        noteRuntime({
+          id: 'scene-archive-read',
+          label: '场景档案读不出',
+          kind: 'read',
+          fallback: 'inform-only',
+          detail: '记忆索引里的场景档案本轮读不出来：场景层暂时按「没有档案」处理，本该被场景隐藏的 MCP 服务器 / 技能 / 工具表选项会短暂重新可见。',
+        })
+      }
       return undefined
     }
   }
