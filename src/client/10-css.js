@@ -315,7 +315,7 @@ button.dsm-qty:disabled{cursor:default}
 .dsm-evo-review-caret{width:12px;height:12px;flex:none;color:var(--dsw-alias-label-primary)}
 .dsm-evo-review-toggle:disabled{cursor:default}
 .dsm-evo-review-head .dsm-help{margin:0;margin-left:auto}
-/* 每会话复习上限：一句话里一个数字框，与「学习频率」那条同一版式。 */
+/* 每会话 24 小时复习上限：一句话里一个数字框，与「学习频率」那条同一版式。 */
 .dsm-evo-review-limit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px}
 /* 框内其余文字也用主色：这些是设置项的当前值，用户要读清楚「现在设的是几」。 */
 .dsm-evo-box .dsm-evo-records-stat{color:var(--dsw-alias-label-primary)}

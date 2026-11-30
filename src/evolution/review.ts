@@ -9,8 +9,9 @@
 // 三条纪律：
 //   1. **严格 JSON**：只接受白名单字段；解析不出来按可恢复失败走退避重试（不占学习名额）。
 //      逐条过九道门，复习器不是后门。
-//   2. **成本上限**：每会话最多 `maxReviewsPerSession` 次**成功**复习。超了直接跳过并在
-//      outbox 记原因 —— 失败 / 超时 / 环境未就绪都不占名额，失控由 outbox 的退避兜住。
+//   2. **成本上限**：每会话在最近 24 小时内最多 `maxReviewsPerSession` 次**成功**复习。
+//      超了直接跳过并在 outbox 记原因 —— 失败 / 超时 / 环境未就绪都不占名额，失控由
+//      outbox 的退避兜住。
 //   3. **失败不阻塞会话**：这里的所有异常都吞掉并写日志。用户不该因为记忆整理失败
 //      看到报错，更不该等它。
 
@@ -227,50 +228,111 @@ export function reviewSystemPromptFor(episode: Episode, cfg: {
   return guide === '' ? base : base + '\nWrite every `text` field in this style: ' + guide
 }
 
-/** 每会话的**成功**复习次数（失败 / 超时 / 坏 JSON 都不计数）。 */
+/**
+ * 每会话的**成功**复习次数（失败 / 超时 / 坏 JSON 都不计数），在 24 小时窗口内计数。
+ *
+ * 为什么是滚动窗口而不是终身计数：长会话压缩十几次很常见，而终身上限意味着从第 N 次
+ * 压缩起全部跳过 —— 被跳过的是会话**后半段**的提炼结果，那恰恰是更近的偏好与纠正。
+ * 24 小时窗口把成本上界压在同一天内，跨天工作的会话第二天自然恢复名额。
+ */
 export interface ReviewBudget {
-  /** 还能复习几次。`max` 给了就按它算（生效配置可能被用户在会话里改过）。 */
+  /** 24 小时窗口内还能复习几次。`max` 给了就按它算（生效配置可能被用户在会话里改过）。 */
   remaining(session: string, max?: number): Promise<number>
   /** 记一次成功（复习真正跑完后才调用）。 */
   spend(session: string): Promise<void>
 }
 
+/** 计入名额的窗口。 */
+const REVIEW_WINDOW_MS = 24 * 3600_000
+/** 单会话保留多少个成功时间戳：窗口内不可能有这么多，只防文件无界增长。 */
+const MAX_TIMES_PER_SESSION = 200
+
+/**
+ * 一条会话的账本。
+ *
+ * 旧格式只有 `count + at`（终身计数）；新格式是 `times`。读取时旧格式按 `count` 份 `at`
+ * 合成时间戳 —— 升级的那一刻已经花掉的名额必须继续被占用，否则一次升级会让每个会话
+ * 白拿一整份配额。
+ */
+interface BudgetRecord {
+  /** 保留期内的成功次数（= `times.length`）；旧格式只有这个字段。 */
+  count?: number
+  /** 成功时间（ISO）。 */
+  times?: string[]
+  /** 最后一次成功时间；旧格式用它判断保留期。 */
+  at?: string
+}
+
 interface BudgetFile {
-  sessions: Record<string, { count: number; at: string }>
+  v?: number
+  sessions: Record<string, BudgetRecord>
 }
 
 /**
- * 预算记录保留多久。
+ * 账本记录保留多久。
  *
- * 这个文件是「每个会话还能复习几次」的账本，键是会话 id —— 而会话本身会不断新建。
- * 不清的话它只增不减：真实环境里十几天就攒了十几个会话，长年使用会到几千条。
+ * 这个文件键是会话 id —— 而会话本身会不断新建。不清的话它只增不减：真实环境里十几天
+ * 就攒了十几个会话，长年使用会到几千条。
  *
- * 30 天足够覆盖任何还在活跃的会话；超期的记录即使留着也没有意义 —— 那个会话的
- * 复习配额早已用不完，而清掉最多让它重新拥有一次配额（多花一次钱，不会少复习）。
+ * 30 天足够覆盖任何还在活跃的会话；超期的记录即使留着也没有意义 —— 它的配额早已用不完，
+ * 而清掉最多让它重新拥有一次配额（多花一次钱，不会少复习）。
  */
 const BUDGET_RETENTION_DAYS = 30
 
+/** 把旧格式的 `count` 合成为时间戳；`at` 读不出来时按「刚花掉」算，不白送配额。 */
+function timesOf(rec: BudgetRecord | undefined, now: number): string[] {
+  if (!rec) return []
+  if (Array.isArray(rec.times)) {
+    return rec.times.filter((t): t is string => typeof t === 'string' && Number.isFinite(Date.parse(t)))
+  }
+  const count = Math.max(0, Math.min(MAX_TIMES_PER_SESSION, Math.floor(Number(rec.count) || 0)))
+  const at = typeof rec.at === 'string' && Number.isFinite(Date.parse(rec.at))
+    ? rec.at
+    : new Date(now).toISOString()
+  return Array.from({ length: count }, () => at)
+}
+
+/** 这条时间戳是否落在 24 小时窗口内。 */
+const inWindow = (iso: string, now: number): boolean => {
+  const at = Date.parse(iso)
+  return Number.isFinite(at) && now - at < REVIEW_WINDOW_MS
+}
+
+/** 会话记录里最新的时间戳；一条都读不出来时返回 NaN（保留，不按超期清掉）。 */
+function newestOf(rec: BudgetRecord): number {
+  let newest = Number.NaN
+  for (const raw of [...(Array.isArray(rec.times) ? rec.times : []), typeof rec.at === 'string' ? rec.at : '']) {
+    const at = Date.parse(raw)
+    if (Number.isFinite(at)) newest = Number.isFinite(newest) ? Math.max(newest, at) : at
+  }
+  return newest
+}
+
 /** 丢掉超期的会话记录；返回清理后的账本（没有变化时原样返回同一个对象）。 */
 function pruneBudget(file: BudgetFile, now = Date.now()): BudgetFile {
-  const keys = Object.keys(file.sessions)
   const kept: BudgetFile['sessions'] = {}
   let dropped = 0
-  for (const key of keys) {
-    const at = Date.parse(String(file.sessions[key]?.at ?? ''))
+  for (const [key, rec] of Object.entries(file.sessions)) {
+    if (!rec || typeof rec !== 'object') continue
+    const newest = newestOf(rec)
     // 时间戳读不出来时**保留**：删掉一条活会话的记录会让它重新拥有整份配额。
-    if (Number.isFinite(at) && now - at > BUDGET_RETENTION_DAYS * 86400_000) { dropped++; continue }
-    kept[key] = file.sessions[key]!
+    if (Number.isFinite(newest) && now - newest > BUDGET_RETENTION_DAYS * 86400_000) { dropped++; continue }
+    kept[key] = rec
   }
-  return dropped === 0 ? file : { sessions: kept }
+  return dropped === 0 ? file : { ...file, sessions: kept }
 }
 
 /** 读一次预算文件；读不到 / 坏了都按空库（计数丢失只会多花一次钱，不会少复习）。 */
 async function readBudget(path: string): Promise<BudgetFile> {
   try {
     const raw = JSON.parse(await readFile(path, 'utf8')) as BudgetFile
-    return raw && typeof raw === 'object' && raw.sessions && typeof raw.sessions === 'object'
-      ? { sessions: raw.sessions }
-      : { sessions: {} }
+    if (!raw || typeof raw !== 'object' || !raw.sessions || typeof raw.sessions !== 'object') return { sessions: {} }
+    const sessions: Record<string, BudgetRecord> = {}
+    for (const [sid, rec] of Object.entries(raw.sessions)) {
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue
+      sessions[sid] = rec as BudgetRecord
+    }
+    return { ...(typeof raw.v === 'number' ? { v: raw.v } : {}), sessions }
   } catch {
     return { sessions: {} }
   }
@@ -303,8 +365,8 @@ export function createReviewBudget(deps: { path: string; max: number; message(e:
   return {
     async remaining(session, max) {
       const file = await load()
-      const hit = file.sessions[session]
-      const used = hit ? Math.max(0, Number(hit.count) || 0) : 0
+      const now = Date.now()
+      const used = timesOf(file.sessions[session], now).filter((t) => inWindow(t, now)).length
       // 0 是合法值（用户把每会话次数设成 0 = 不复习），不再夹到至少 1 次。
       const cap = Math.max(0, Math.round(max ?? deps.max))
       return Math.max(0, cap - used)
@@ -313,20 +375,25 @@ export function createReviewBudget(deps: { path: string; max: number; message(e:
       // **每次都以磁盘为准**，不要用 `load()` 的内存缓存做读-改-写。
       //
       // 预算是"这次还能不能花钱"的唯一闸门：缓存 + 整份写回会在两个会话并发复习时互相
-      // 覆盖计数，实际花费能超过 `maxReviewsPerSession`。这里重新读一次文件再写，把窗口
-      // 从"整个进程生命周期"压到"一次读+一次写"。
+      // 覆盖计数，实际花费能超过上限。这里重新读一次文件再写，把窗口从"整个进程生命周期"
+      // 压到"一次读+一次写"。
       //
       // 不引入跨进程文件锁：漏计一次最多多花一次钱，而锁本身在热路径上失败会让复习
       // 整体停摆 —— 代价不对等。
       const fresh = await readBudget(deps.path)
-      const hit = fresh.sessions[session]
       const now = Date.now()
       // 顺手清掉超期会话：这个文件只增不减，而键是不断新建的会话 id。
       const pruned = pruneBudget(fresh, now)
+      // 只保留期内的旧时间戳：账本不该跟着时间无限长（`timesOf` 对旧格式返回的是合成值，
+      // 不会写回成 `times`，所以这里只处理已经是新格式的记录）。
+      const cutoff = now - BUDGET_RETENTION_DAYS * 86400_000
+      const times = [...timesOf(pruned.sessions[session], now).filter((t) => Date.parse(t) >= cutoff), new Date(now).toISOString()]
+        .slice(-MAX_TIMES_PER_SESSION)
       const next: BudgetFile = {
+        v: 2,
         sessions: {
           ...pruned.sessions,
-          [session]: { count: (hit ? Math.max(0, Number(hit.count) || 0) : 0) + 1, at: new Date(now).toISOString() },
+          [session]: { count: times.length, times, at: new Date(now).toISOString() },
         },
       }
       await save(next)

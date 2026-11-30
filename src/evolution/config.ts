@@ -199,6 +199,11 @@ export interface EvolutionOverrides {
    * 与「没卡片时仍待确认」的承诺冲突（判定见 `review.ts` 的 `autoActive` 一处）。
    */
   autoConfirm?: boolean
+  /**
+   * 每会话在最近 24 小时内最多成功复习几次；0 = 不复习。
+   *
+   * 失败 / 超时 / 坏 JSON 不占名额（由 outbox 的退避兜住），只有真正跑完的复习计数。
+   */
   maxReviewsPerSession?: number
   /**
    * 学习频率的窗口长度（分钟）。全局 / 工作区共用；
