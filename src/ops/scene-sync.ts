@@ -71,6 +71,12 @@ export interface SceneSyncOpsDeps {
    */
   onToolTablePresetChanged?(scene: string, value: string): Promise<void>
   /**
+   * 场景当前绑定的工具表方案（`''` = 未绑定）。保存面板每次都会带上 `toolTablePreset`，
+   * 绑定没变时下发会把停在该场景的会话里手动调过的名单整份覆盖掉 —— 先比一次，没变就不发。
+   * 缺席（旧装配）时按"每次都变"处理，保持旧行为。
+   */
+  currentToolTablePreset?(scene: string): Promise<string>
+  /**
    * 快捷提示词勾选集落在**当前启用场景**时的即时生效：与「改档案 = 立刻生效」
    * 同一条路（走 `scene-archive-save`，含 stale 清理与快照并入）。`null` = 解绑 = 这一域
    * 回到"保持现状"，运行时不回滚（进场景前那批开关仍在快照里，退出照常还原）。
@@ -129,7 +135,17 @@ export function buildSceneSyncOps(deps: SceneSyncOpsDeps): Record<string, (args:
       // 工具表方案绑定改动：改的是**当前启用场景**且这次真的带了这一参数时即时生效；
       // 改名在场景处于模式中时会被拦（rulesUpdateScene 的 sceneInMode），所以这里 finalName 就是生效场景的名字。
       if (res && res.ok !== false && deps.onToolTablePresetChanged && args && args.toolTablePreset !== undefined) {
-        try { await deps.onToolTablePresetChanged(finalName, String(args.toolTablePreset)) } catch { /* 即时生效失败不拦保存；下次进/退场景会对齐 */ }
+        const nextPreset = String(args.toolTablePreset)
+        // 面板编辑态的 payload 恒定携带这个字段，即使这次只改了描述。绑定没变时下发会把
+        // 停在场景里的会话中手动调过的名单整份换掉 —— 与模型侧 `scene-archive-save` 的
+        // `nextPreset !== prevPreset` 同口径。读不到旧绑定时按"变了"处理，保持旧行为。
+        let prevPreset: string | null = null
+        if (deps.currentToolTablePreset) {
+          try { prevPreset = await deps.currentToolTablePreset(finalName) } catch { prevPreset = null }
+        }
+        if (prevPreset === null || nextPreset !== prevPreset) {
+          try { await deps.onToolTablePresetChanged(finalName, nextPreset) } catch { /* 即时生效失败不拦保存；下次进/退场景会对齐 */ }
+        }
       }
       // 快捷提示词勾选集同理：只有这次真的带了这一参数才动（不传 = 不碰这一域）。
       if (res && res.ok !== false && deps.onQuickPromptsChanged && args && args.quickPrompts !== undefined) {

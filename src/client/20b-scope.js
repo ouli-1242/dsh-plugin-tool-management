@@ -502,6 +502,9 @@
       return listCall.then(function (listRes) {
         if (seq !== scopeRefreshSeq) return
         var listOk = listRes && listRes.ok !== false
+        // 清单读到后顺手排一次写侧维护（剪枝 + 不采纳对账）。独立 op：清单接口是只读的，
+        // 写盘副作用不能挂在那里。失败不影响下拉框，下一次刷新再试。
+        if (listOk) apiCall('scope-sessions-sync', {}).catch(function () {})
         var mode = listOk
           ? (listRes.mode === 'workspace' ? 'workspace' : listRes.mode === 'global' ? 'global' : 'session')
           : scopeState.mode

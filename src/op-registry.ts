@@ -376,6 +376,9 @@ export const OP_REGISTRY: Readonly<Record<string, OpClass>> = Object.freeze({
   // 会话锁是另一把锁，判据在 ops/scope.ts 里，只挡 scope-set / scope-clear。
   'scope-get': { readonly: true },
   'scope-sessions-list': { readonly: true },
+  // 面板加载清单后触发的维护写：剪枝 + 一轮不采纳对账。不能挂在上面那条只读 op 上 ——
+  // 那条免令牌、也不进写门禁，在它里面写宿主配置会让 readonly 登记变成假的。
+  'scope-sessions-sync': { write: true },
   // 隔离粒度：会话 / 工作区。它改的是"以后按哪把键查"，不写任何管理域
   // 因此按写门禁但**不冻结**（与其余 scope-* 同一条：场景锁保护的是管理数据，不是层选择）。
   'scope-mode-set': { write: true },

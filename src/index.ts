@@ -5609,6 +5609,10 @@ export default {
           return slice.mode && slice.mode.scene ? slice.mode.scene : null
         },
         sceneModeSet: (args: any) => archiveService.ops['scene-mode-set'](args),
+        // 保存前比一次旧绑定：面板每次都带 toolTablePreset，没变就不要重发。
+        currentToolTablePreset: async (scene: string) => {
+          try { return String(memoriesService.sceneArchiveOf(scene)?.toolTablePreset || '') } catch { return '' }
+        },
         // 会话同步：改名 / 删除发生在场景层，停在里面（或引用它）的会话要跟着走。
         onSceneRenamed: (from, to) => syncSessionsForSceneRename(from, to),
         onSceneRemoved: (name) => syncSessionsForSceneRemoval(name),

@@ -749,6 +749,20 @@ export function buildScopeOps(deps: ScopeOpsDeps): Record<string, (args: any) =>
       }
       return { ok: true, sessionId, domain, ...(key === '' ? {} : { key }), scope: res.scope ?? {} }
     },
+    // 面板加载清单后顺手触发的**写** op：剪掉宿主已不认识的会话覆盖，并排一轮不采纳的对账
+    // （删除 / 归档 / 恢复 / 重启都不经过插件的写 op，这里是它们唯一的落点）。对账幂等、
+    // 无差异不写盘；单独成 op 是为了让只读的 `scope-sessions-list` 真正无副作用。
+    'scope-sessions-sync': async () => {
+      const pruned = await deps.store.pruneDeletedSessions().catch(() => null)
+      const report = deps.reconcile === undefined
+        ? undefined
+        : await deps.reconcile({ adoptExternal: false }).catch(() => undefined)
+      return {
+        ok: true,
+        ...(pruned && pruned.ok ? { pruned: pruned.pruned } : {}),
+        ...(report === undefined ? {} : { failed: report.failed.length }),
+      }
+    },
     // 列**当前会话区里的未归档会话**（用户 ：按工作区分组，像来源目录那样）——
     // 只列有覆盖的那些会让用户找不到还没动过的对话；归档、未挂回工作区的孤儿，以及
     // 从没发过消息的空壳都不列（覆盖留着，恢复后自然回来）。空壳判定见下面的 summaryOf：
@@ -759,16 +773,8 @@ export function buildScopeOps(deps: ScopeOpsDeps): Record<string, (args: any) =>
       try {
         const [overrides, rows] = await Promise.all([deps.store.read(), deps.sessions()])
         const mode = overrides.mode
-        // 侧车 GC：剪掉宿主**已不认识**的会话条目。判据由 store 自己取
-        // （宿主已知的全部会话，含归档与未挂回工作区的孤儿）—— 这里手头这份 `rows` 是
-        // 展示口径（按当前会话区成员过滤过），拿它当判据会把孤儿会话的覆盖一并抹掉。
-        // 不 await：剪枝失败不该让下拉框空掉，下一轮会再剪。
-        void deps.store.pruneDeletedSessions().catch(() => { /* 下一轮再剪 */ })
-        // 运行态自愈：面板每次挂载 / 会话清单变化都会拉这一条，
-        // 顺手排一轮**不采纳**的对账 —— 删除 / 归档 / 恢复 / 重启都不走插件的写 op，
-        // 没有任何触发点可挂，这里是它们唯一的落点。对账幂等、无差异不写盘，
-        // 读的成本与 `scope-get` 同量级。不 await：回执照旧，对账失败也不该让下拉框空掉。
-        void deps.reconcile?.({ adoptExternal: false }).catch(() => { /* 下一轮面板刷新还会再对 */ })
+        // 侧车 GC 与运行态对账不在这里做：本 op 登记为只读、免令牌，写宿主配置的副作用
+        // 会让那条登记变成假的。它们由面板随后显式调用的 `scope-sessions-sync` 承担。
         // 全局粒度：没有"每个会话一格"这回事，下拉框该整块消失而不是列出 N 个都指向全局的
         // 条目。这里如实返回空表 + 当前 mode —— 界面据此隐藏整个作用域栏。
         if (mode === 'global') return { ok: true, mode, currentKey: '', sessions: [], workspaces: [] }
