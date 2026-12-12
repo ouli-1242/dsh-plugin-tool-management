@@ -131,10 +131,10 @@ export { EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } from './host-ranges.js'
  * 手写正则只认 `-rc.N`，遇到 `-alpha.N` 会漏掉预发布段，退化成整代版本号。
  *
  * 它取的是范围的**下界**，与 `VERIFIED_HOST_VERSION`（最后验证过的那一版）不是同一件事：
- * 下界是「这一代里最早能装的一版」，基准是「最近一次对着验证的一版」。同一代内追加 alpha / rc 时
- * 基准前移、范围不动 —— 因为预发布只在同元组内比较，追加的预发布本来就落在范围里
+ * 下界是「最早能装的一版」，基准是「最近一次对着验证的一版」。同一代内追加 alpha / rc 时
+ * 基准前移、安装范围不动 —— 因为预发布只在同元组内比较，追加的预发布本来就落在范围里
  * （见 `docs/HOST-ADAPT.md` §2.2 与 §3.4）。保留这个导出是因为它进了 `compat-status`
- * 的载荷，doctor 与外部脚本可能仍在读；语义仍是"最早支持哪一代"。
+ * 的载荷，doctor 与外部脚本可能仍在读；语义仍是"最早支持的宿主版本"。
  */
 export const EXPECTED_MIN_HOST_VERSION =
   semver.minVersion(EXPECTED_PEER_RANGE)?.version ?? VERIFIED_HOST_VERSION

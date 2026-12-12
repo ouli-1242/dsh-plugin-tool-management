@@ -320,7 +320,9 @@ export const OP_REGISTRY: Readonly<Record<string, OpClass>> = Object.freeze({
   //   （`scene-trash-delete` 是唯一没标冻结的那条，属既有不一致，不在本次范围。）
   'trash-retention-set': { write: true, frozen: true },
 
-  // ── 兼容 / 注入 / 备份 / 流水 / 迁移快照（11）────────────────────────────────
+  // ── 兼容 / 注入 / 备份 / 流水 / 迁移快照（12）────────────────────────────────
+  // 面板挂载前的模式判定：纯本地版本比较，不带 I/O 副作用。
+  'host-mode': { readonly: true },
   'compat-status': { readonly: true },
   // 「最近改动」流水的读侧：只读 hub 里的 `audit.jsonl`（内容只有对象名，见 audit-log.ts 第 ① 条）。
   'audit-list': { readonly: true },

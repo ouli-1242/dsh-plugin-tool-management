@@ -123,6 +123,8 @@ export function applyUpdateOnly(options: UpdateOnlySurfaceOptions): void {
 
   const handlers: Record<string, (args: any) => Promise<any>> = {
     'plugin-version': async () => ({ ok: true, version }),
+    // 面板挂载前的模式判定：只读本地结果，不触发更新检查网络请求。
+    'host-mode': async () => ({ ok: true, ...modeFields }),
     // 与完整模式同一个响应形状；只多带模式字段。网络失败也返回 ok:true + status:'unknown'。
     'update-status': async (args: any) => {
       try {

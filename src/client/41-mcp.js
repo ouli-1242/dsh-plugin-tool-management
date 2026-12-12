@@ -2577,15 +2577,10 @@
           React.useEffect(function () {
             if (hostModeProbe.mode !== null) return undefined
             var alive = true
-            apiCall('update-status', {}).then(function (r) {
+            apiCall('host-mode', {}).then(function (r) {
               var mode = r && r.ok && r.mode === 'update-only' ? 'update-only' : 'full'
               hostModeProbe.mode = mode
-              // 顺手把这次读数交给右上角的更新键，避免它为同一份结论再请求一次。
-              if (r && r.ok) {
-                hostModeProbe.info = r
-                updateProbe.info = r
-                updateProbe.asked = true
-              }
+              if (r && r.ok) hostModeProbe.info = r
               if (alive) setHostMode(mode)
             }).catch(function () {
               // 路由读不到时退回完整模式：此时完整面板也会各自报错，但不会把正常宿主误锁成只读。

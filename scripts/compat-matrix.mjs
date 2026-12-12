@@ -169,9 +169,12 @@ async function probeMain(hostRoot, outFile) {
   writeFileSync(outFile, JSON.stringify({
     root: hostRoot,
     version,
-    // 安装期门槛用的是 npm 的默认 semver 语义（不带 includePrerelease）。两个范围分开判定：
-    // inRange = 可挂载；supported = 允许完整功能（装配管理写入）。
-    inRange: semver.satisfies(version, EXPECTED_PEER_RANGE),
+    // 两个范围分开判定：
+    //   inRange = 可挂载。判据跟官方 dsh-app-boot 的门槛一致，带 includePrerelease：未来
+    //     预发布（如 0.4.0-rc.1）在宿主侧是能挂上的，静态表不能说「装不上」。
+    //   supported = 允许完整功能。用 npm 默认语义，跨元组预发布（如 0.3.1-alpha.1）不匹配，
+    //     与 host-mode.ts 的运行时判定同源。
+    inRange: semver.satisfies(version, EXPECTED_PEER_RANGE, { includePrerelease: true }),
     supported: semver.satisfies(version, SUPPORTED_HOST_RANGE),
     verified: version === VERIFIED_HOST_VERSION,
     rows,

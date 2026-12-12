@@ -121,6 +121,18 @@ const CONTRACT_CAPABILITY_IDS: Record<string, string> = {
 /** 兼容页的 op：宿主能力状态、诊断包、更新检查与运行期降级清单。 */
 export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) => Promise<any>> {
   return {
+    // 面板挂载前先问模式：只读本地判定，不触发网络更新检查。更新检查另走 update-status。
+    'host-mode': async () => {
+      const info = hostModeInfo()
+      return {
+        ok: true,
+        mode: info.mode,
+        hostVersion: info.hostVersion,
+        verifiedVersion: info.verifiedVersion,
+        supportedHostRange: info.supportedRange,
+        installHostRange: info.installRange,
+      }
+    },
     'compat-status': async (args: any) => {
       const force = Boolean(args && args.refresh)
       try {
