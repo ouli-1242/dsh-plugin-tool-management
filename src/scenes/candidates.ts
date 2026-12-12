@@ -16,7 +16,7 @@
 
 import type { McpManager } from '../mcp/manager.js'
 import type { ToolsService } from '../mcp/manager.js'
-import { MCP_TOOL_PREFIX } from '../host-names.js'
+import { MCP_TOOL_PREFIX, toolSchemasOf } from '../host-names.js'
 import { serverNameCandidates, type McpToolNameParts } from '../host-names.js'
 import { presetRosterOf } from '../compat/preset-reach.js'
 import { combinePresence, injectionFactsOf, readCompositionFacts, readCompositionText, readPatchCarrierPresence } from '../compat/preset-reach.js'
@@ -169,7 +169,7 @@ export function createCandidates(deps: CandidateDeps): Candidates {
     const disabled = read.status === 'ok' ? read.value : {}
     const states: Record<string, boolean> = {}
     let schemas: any[] = []
-    try { schemas = await tools.schemas() } catch { /* 无 live 工具 → 仅启停表 */ }
+    try { schemas = await toolSchemasOf(tools) } catch { /* 无 live 工具 → 仅启停表 */ }
     // 切分的候选 serverName 集合必须与 `serverKnownTools`（index.ts）同源 —— 同一批来源、
     // 同一个 builder，否则「服务器名含 `__`」时两处会把同一个全名切成不同的 (server, tool)
     // 。三个来源里补丁那份是唯一与切分结果无关的（另两份是插件自己
@@ -433,7 +433,7 @@ export function createCandidates(deps: CandidateDeps): Candidates {
     // 宿主平面：一次读、所有预设共用。读不到 → 空集，于是 Δ = P，全部落「其他」而不是误判成官方。
     const hostNames = new Set<string>()
     try {
-      for (const s of (await tools.schemas()) || []) {
+      for (const s of await toolSchemasOf(tools)) {
         const name = String((s as any)?.name || '')
         if (name) hostNames.add(name)
       }
@@ -452,8 +452,8 @@ export function createCandidates(deps: CandidateDeps): Candidates {
       let lease: any
       try {
         lease = await agentPresets.acquireScope(id)
-        names = ((await tools.schemas(lease && lease.key)) || [])
-          .map((s: any) => String(s?.name || ''))
+        names = (await toolSchemasOf(tools, lease && lease.key))
+          .map((s) => String(s?.name || ''))
           .filter(Boolean)
       } catch { names = [] } finally {
         // 还租约。dispose 自己幂等且吞异常，这里再包一层只为不让"还租约"失败盖掉真正的读失败。

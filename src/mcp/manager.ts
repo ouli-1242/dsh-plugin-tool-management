@@ -21,7 +21,7 @@ import { clearRuntimeNote, noteRuntime } from '../compat/runtime-notes.js'
 
 import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { MCP_CLIENT_MODULE, MCP_TOOL_PREFIX, ambiguousServerNames, looksLikeMcpPrefixDrift, serverNameCandidates, splitMcpToolName } from '../host-names.js'
+import { MCP_CLIENT_MODULE, MCP_TOOL_PREFIX, ambiguousServerNames, looksLikeMcpPrefixDrift, serverNameCandidates, splitMcpToolName, toolSchemasOf } from '../host-names.js'
 import { hubPath } from '../hub.js'
 import { renameMcpServerInArchives } from '../memories/archive.js'
 import type { CatalogCaps } from '../context-inject.js'
@@ -248,7 +248,9 @@ export interface McpManager {
 /** 宿主工具服务的最小面：注册、枚举、可见性摘除、执行前守卫。 */
 export interface ToolsService {
   register(definition: unknown): () => void
-  schemas(scope?: unknown): Array<{ name: string; description?: string }>
+  getAll(scope?: unknown): readonly { name: string; description?: string }[]
+  /** 旧版枚举入口：0.3.0 已移除，保留给测试替身。 */
+  schemas?(scope?: unknown): Array<{ name: string; description?: string }> | Promise<Array<{ name: string; description?: string }>>
   /**
    * 可选（dsh-tools）：把全局工具名从每个作用域对模型可见的 schema 列表里摘掉。
    * 名字未注册会抛错，调用方必须先与 `schemas()` 求交。
@@ -717,7 +719,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
    */
   async function liveSchemasOf(serverName: string): Promise<any[]> {
     const prefix = MCP_TOOL_PREFIX + serverName + '__'
-    const schemas = await tools.schemas()
+    const schemas = await toolSchemasOf(tools)
     return (schemas || []).filter((s: any) => String(s && s.name || '').startsWith(prefix))
   }
   /** live schema → 「已知工具」侧车那一行的形状（名字 + 描述；按名字排序，与侧车格式一致）。 */
@@ -1114,7 +1116,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     const liveEnabledToolNames: Record<string, string[]> = {}
     const knownToolCounts: Record<string, number> = {}
     try {
-      const schemas = await tools.schemas()
+      const schemas = await toolSchemasOf(tools)
       const knownCache = await readKnownMcpTools()
       // unknown → 按"整台停用"扣减：真实可调用数为 0（执行守卫会拒绝每一个 mcp__*），
       // 但工具**名字**仍如实列出（它们只是此刻调不到，不是不存在）。

@@ -583,21 +583,21 @@ export const CAPABILITY_SPECS: readonly CapabilitySpec[] = [
   },
   {
     id: 'tools.schema-list',
-    label: '工具清单读取（schemas）',
+    label: '工具清单读取（getAll）',
     kind: 'read',
     owner: 'tools',
     fallback: 'inform-only',
-    methods: ['schemas'],
-    // 工具名从 `schemas()` 的元素上读；元素形状一变，MCP 工具计数会恒为 0，
+    methods: ['getAll'],
+    // 工具名从 `getAll()` 的元素上读；元素形状一变，MCP 工具计数会恒为 0，
     // 可见性摘除的名单也会跟着变空 —— 两处都静默。只查方法存在不够。
     probe: (t) => {
-      const schemas = (t as { schemas?: () => unknown }).schemas
-      if (typeof schemas !== 'function') return '宿主工具服务缺少 schemas()'
+      const getAll = (t as { getAll?: () => unknown }).getAll
+      if (typeof getAll !== 'function') return '宿主工具服务缺少 getAll()'
       let list: unknown
-      try { list = schemas.call(t) } catch (error) { return `schemas() 抛错：${String((error as Error)?.message ?? error)}` }
-      if (!Array.isArray(list)) return 'schemas() 没有返回数组：工具计数与可见性名单无法生成'
+      try { list = getAll.call(t) } catch (error) { return `getAll() 抛错：${String((error as Error)?.message ?? error)}` }
+      if (!Array.isArray(list)) return 'getAll() 没有返回数组：工具计数与可见性名单无法生成'
       const invalid = list.find((item) => item === null || typeof item !== 'object' || typeof (item as { name?: unknown }).name !== 'string')
-      return invalid === undefined ? undefined : 'schemas() 的元素缺少字符串 name：工具名读不出来'
+      return invalid === undefined ? undefined : 'getAll() 的元素缺少字符串 name：工具名读不出来'
     },
   },
   // ---- 其余宿主服务的公开面：缺了不会让插件挂不上，但对应功能会静默少一块 ----

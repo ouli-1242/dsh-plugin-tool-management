@@ -17,7 +17,7 @@
 // 语义刷新 `{at, value}` 那份缓存）与 disabledToolsSnapshot（同步读，无 I/O —— 工具门禁在
 // 热路径上）。其余名字块外零引用，跟着走就行。
 import { copyFile, stat } from 'node:fs/promises'
-import { MCP_TOOL_PREFIX } from '../host-names.js'
+import { MCP_TOOL_PREFIX, toolSchemasOf } from '../host-names.js'
 import { clearRuntimeNote, noteRuntime } from '../compat/runtime-notes.js'
 import {
   classifyDisabledTools,
@@ -761,7 +761,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
       let registered = registeredNames
       if (registered === null) {
         try {
-          registered = new Set((await deps.tools.schemas()).map((schema) => String(schema.name)))
+          registered = new Set((await toolSchemasOf(deps.tools)).map((schema) => String(schema.name)))
           registeredNames = registered
         } catch { registered = new Set() }
       }
@@ -799,7 +799,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
     const map = read.status === 'ok' ? read.value : emptyDisabledTools()
     let registered: Set<string>
     try {
-      registered = new Set((await deps.tools.schemas()).map((schema) => String(schema.name)))
+      registered = new Set((await toolSchemasOf(deps.tools)).map((schema) => String(schema.name)))
       registeredNames = registered
       // 枚举成功 = 上一轮「schemas 失败」已恢复；no-restrict 也在前面那道检查里确认过。
       // 逐 agent 的 partial 若仍成立，restrictAgent 会在下面重新上报。

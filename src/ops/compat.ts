@@ -21,7 +21,7 @@ import {
   type RouteDecision,
 } from '../compat/probe.js'
 import { INJECT_DOMAIN_KEYS } from '../context-inject.js'
-import { MCP_TOOL_PREFIX } from '../host-names.js'
+import { MCP_TOOL_PREFIX, toolSchemasOf } from '../host-names.js'
 import { assessPresetReach, readPatchCarrierPresence, type PresetRosterLike, type ReachContext } from '../compat/preset-reach.js'
 import { runtimeNotes, type RuntimeNote } from '../compat/runtime-notes.js'
 import { AGENTS_MD_REFRESH_PACKAGE } from '../compat/host-contracts.js'
@@ -49,10 +49,10 @@ export interface CompatOpsDeps {
   /** 归档/历史注册表；未挂载时 undefined（compat-status 据此报「探测不可用」）。 */
   getSessionsRegistry(): CompatRegistryLike | undefined  /**
    * 宿主 tools 服务：preset-reach 用它数出当前 MCP 工具数。
-   * `schemas()` 在宿主上是**同步**返回 `ToolSchema[]` 的（官方 dsh-tools 契约），这里不写死
-   * 那个类型——本插件只需要"能 await 出一份带 name 的清单"，写宽一点免得官方换签名就红。
+   * 0.3.0 起枚举入口是同步的 `getAll()`；旧 `schemas()` 只留给测试替身。这里不写死完整
+   * 类型——本插件只需要"能 await 出一份带 name 的清单"。
    */
-  tools: { schemas(): unknown }
+  tools: { getAll?(scope?: unknown): readonly { name?: unknown }[]; schemas?(): unknown }
   readInjectSettings(force?: boolean): Promise<InjectSettings>
   injectSettingsOp(args: any): Promise<any>
   /** 斜杠命令入口的开关（侧车 `slash-settings.json`；功能总览那一行用）。 */
@@ -218,7 +218,7 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
         // 矩阵那一格显示"判断不了"而不是猜。
         let mcpTools: number | undefined
         try {
-          const schemas = (await deps.tools.schemas()) as Array<{ name?: string }>
+          const schemas = await toolSchemasOf(deps.tools)
           mcpTools = schemas.filter((s: any) => String(s && s.name || '').startsWith(MCP_TOOL_PREFIX)).length
         } catch { mcpTools = undefined }
         const settings = await deps.readInjectSettings()

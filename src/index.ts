@@ -23,7 +23,7 @@ import { createPromptsService } from './prompts/service.js'
 import { createQuickPromptsService } from './prompts/quick-service.js'
 import { isValidPresetId } from './prompts/preset-id.js'
 import { isInsideRoot, isInsideRootResolved } from './paths.js'
-import { DEFAULT_PROFILE_NAME, MCP_CLIENT_MODULE, MCP_RESOURCE_TOOL_NAMES, MCP_TOOL_PREFIX, PROFILE_CANDIDATES, isMcpResourceTool, serverNameCandidates, splitMcpToolName, type McpToolNameParts } from './host-names.js'
+import { DEFAULT_PROFILE_NAME, MCP_CLIENT_MODULE, MCP_RESOURCE_TOOL_NAMES, MCP_TOOL_PREFIX, PROFILE_CANDIDATES, isMcpResourceTool, serverNameCandidates, splitMcpToolName, toolSchemasOf, type McpToolNameParts } from './host-names.js'
 import { createMemoriesService, planMemoryExport } from './memories/service.js'
 import { createArchiveEngine } from './memories/archive-engine.js'
 import { createSnapshotOps } from './ops/snapshot.js'
@@ -1206,7 +1206,7 @@ export default {
      */
     async function rosterMissesRunningServer(names: Set<string>): Promise<boolean> {
       try {
-        const schemas = await tools.schemas()
+        const schemas = await toolSchemasOf(tools)
         for (const s of schemas) {
           const full = String((s && s.name) || '')
           if (!full.startsWith(MCP_TOOL_PREFIX)) continue
@@ -1802,7 +1802,7 @@ export default {
       try { configured = await mcp.configuredServerNames() } catch { /* 补丁读不到 → 退化为另两份 */ }
       const serverNames = serverNameCandidates(configured, raw, known)
       let schemas: any[] = []
-      try { schemas = await tools.schemas() } catch { /* 无 live 工具 → 仅停用表 + 缓存 */ }
+      try { schemas = await toolSchemasOf(tools) } catch { /* 无 live 工具 → 仅停用表 + 缓存 */ }
       for (const s of schemas) {
         const p = toolKeyParts(String((s && s.name) || ''), serverNames)
         if (!p) continue
@@ -3957,7 +3957,7 @@ export default {
     async function subagentToolFilterFor(persona: any, agentCtx: unknown): Promise<ToolFilterDecision> {
       let hostNames: string[] = []
       try {
-        hostNames = ((await tools.schemas()) || []).map((s: any) => String(s.name)).filter(Boolean)
+        hostNames = (await toolSchemasOf(tools)).map((s) => String(s.name)).filter(Boolean)
       } catch { hostNames = [] }
       const mcp = hostNames.filter((name) => name.startsWith(MCP_TOOL_PREFIX))
       const known = new Set<string>(hostNames)

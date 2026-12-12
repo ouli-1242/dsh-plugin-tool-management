@@ -16,13 +16,44 @@ export const MCP_CLIENT_MODULE = '@deepseek-ai/dsh-mcp-client'
  * 工具计数会一起**静默**失明（守卫以为"这工具不在我的表里"于是放行）。
  *
  * 前向兼容的诚实边界：这个契约**没有能力探测可做** ——
- * `tools.schemas()` 只回 `name`/`description`（官方源码明确它「NEVER sent to the model」
- * 的其余字段不暴露），拿不到"这条工具属于哪个模块"，所以无法独立判定一条 schema 是不是
- * MCP 工具。唯一的可用线索是"工具名以 `mcp` 开头但不是本前缀"（官方改前缀多半会保留
- * `mcp` 词根），据此在 `mcpmListView` 里做一次 inform-only 上报；换成完全不同的词根就
- * 只能靠宿主升级清单人工核对。真要靠探测兜住，得先有官方暴露工具归属的接口。
+ * `tools.getAll()` 回的是完整定义，但没有任何字段说明"这条工具属于哪个模块"，
+ * 所以无法独立判定一条工具是不是 MCP 工具。唯一的可用线索是"工具名以 `mcp` 开头但不是
+ * 本前缀"（官方改前缀多半会保留 `mcp` 词根），据此在 `mcpmListView` 里做一次 inform-only
+ * 上报；换成完全不同的词根就只能靠宿主升级清单人工核对。真要靠探测兜住，得先有官方暴露
+ * 工具归属的接口。
  */
 export const MCP_TOOL_PREFIX = 'mcp__'
+
+/** 宿主工具枚举的最小形状：0.3.0 起是 `getAll()`，旧版是 `schemas()`。 */
+export interface ToolEnumeration {
+  getAll?: (scope?: any) => readonly { readonly name?: unknown; readonly description?: unknown }[]
+  schemas?: (scope?: any) => unknown
+}
+
+/**
+ * 枚举宿主工具。
+ *
+ * `@deepseek-ai/dsh-tools` 0.3.0 移除了 `schemas()`，只保留 `getAll()`（同步，返回当前
+ * 作用域可见的完整定义）。旧入口留作测试替身与旧宿主形状的兜底；生产路径走 `getAll`。
+ * 枚举失败向上抛，调用方原有的 try/catch 继续有效。
+ *
+ * @param tools 宿主工具服务（或它的最小替身）
+ * @param scope 可选的查看作用域（场景候选按预设租约读取时传）
+ * @returns 工具定义清单；服务缺失时为空数组
+ */
+export async function toolSchemasOf(tools: unknown, scope?: unknown): Promise<Array<{ name?: unknown; description?: unknown }>> {
+  const t = tools as ToolEnumeration | undefined
+  if (!t) return []
+  if (typeof t.getAll === 'function') {
+    const list = t.getAll(scope)
+    return Array.isArray(list) ? [...list] : []
+  }
+  if (typeof t.schemas === 'function') {
+    const list = await t.schemas(scope)
+    return Array.isArray(list) ? list as Array<{ name?: unknown; description?: unknown }> : []
+  }
+  return []
+}
 
 /**
  * 官方**共享资源工具**的三个名字（`@deepseek-ai/dsh-mcp-resources` 注册）。

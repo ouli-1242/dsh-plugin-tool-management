@@ -221,7 +221,7 @@ export const HOST_BEHAVIOR_CONTRACTS: readonly HostModuleContract[] = [
     impact: '人设工具限制、MCP 工具计数与停用拦截会失效',
     markers: [
       { needle: 'restrict', why: '工具限制施加入口（人设 tools / toolsDeny 与逐会话可见性）' },
-      { needle: 'schemas', why: '工具清单读取入口（MCP 工具计数）' },
+      { needle: 'getAll', why: '工具清单读取入口（MCP 工具计数）' },
       { needle: 'checkGuards', why: '执行守卫分发入口（停用工具与逐会话开关的执行侧拦截）' },
       { needle: 'tools/change', why: '工具表变化事件（可见性重排的触发点）' },
       { needle: 'tools/pre-execute', why: '工具执行前 waterfall（三个确认门与停用裁决）', file: 'lib/pipeline.js' },
