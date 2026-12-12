@@ -2096,7 +2096,7 @@
           var modeSceneLocked = !!(modeSceneObj && modeSceneObj.locked === true)
           var modeSummary = modeScene ? archiveSummary(data.archives[modeScene], modeScene) : ''
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头只常驻「新建场景」；提醒开关、回收站与全部关闭收进「更多」。
+            // 页头一行化：新建场景 · 开启提醒 · 回收站；统计内联。
             React.createElement(PageHead, {
               key: 'head',
               title: t('scenes.title'),
@@ -2108,23 +2108,12 @@
               ],
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy, onClick: openCreateScene }, t('memory.btn.newScene')),
-                // 提醒开关、回收站与「全部关闭」都是低频动作，收进同一颗「更多」。
-                React.createElement(RowMenu, {
-                  key: 'more',
-                  label: t('more.actions'),
-                  items: [
-                    {
-                      key: 'preview',
-                      label: enterPreview ? t('scenes.preview.toggle.off') : t('scenes.preview.toggle.on'),
-                      title: t('scenes.preview.toggle.title'),
-                      onClick: function () { saveEnterPreview(!enterPreview) },
-                    },
-                    { key: 'trash', label: t('trash.btn.open'), onClick: function () { setTrash(true) } },
-                    ...(scopeSceneLeaseCount() > 0
-                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy || sceneStats.locked > 0, onClick: stopAllScenes }]
-                      : []),
-                  ],
-                }),
+                React.createElement('button', {
+                  key: 'preview', type: 'button', className: 'dsm-btn dsm-btn-secondary', title: t('scenes.preview.toggle.title'),
+                  onClick: function () { saveEnterPreview(!enterPreview) },
+                }, enterPreview ? t('scenes.preview.toggle.off') : t('scenes.preview.toggle.on')),
+                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: function () { setTrash(true) } }, t('trash.btn.open')),
+                scopeSceneLeaseCount() > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy || sceneStats.locked > 0, onClick: stopAllScenes }, t('scope.stopAll')) : null,
               ],
             }),
             // 列表工具条（REDESIGN §3.3，切片四）：搜索住 children；场景页没有批量动作与筛选下拉。

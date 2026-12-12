@@ -882,7 +882,7 @@
       }
       var bulkAll = bulkState();
       var stopAllLeaseCount = scopeLeaseKeys('skills').length + scopeLeaseKeys('skillSources').length;
-      // 页头只常驻主操作与导入；导出 / 添加目录 / 全部启用停用 / 回收站 / 全部关闭收进「更多」，
+      // 页头一行化：新增 · 导入 · 导出 · 添加目录 · 全部启用停用 · 回收站；
       // 统计内联进页头（tabular-nums）。
       var content = [h("style", { key: "css" }, CSS),
       h(PageHead, { key: "head", title: t("title"), desc: t("desc"),
@@ -896,13 +896,11 @@
         actions: [
           h("button", { key: "new", type: "button", className: "dsm-btn", disabled: anyLocked, onClick: openCreate }, t("btn.create")),
           h("button", { key: "import", type: "button", className: "dsm-btn dsm-btn-secondary", disabled: anyLocked, onClick: function () { setResult(null); setUpload(null); setModal("import"); } }, t("btn.import")),
-          h(RowMenu, { key: "more", label: t("more.actions"), items: [
-            { key: "export", label: t("export.skills"), disabled: busy, onClick: function () { setResult(null); setModal("export"); } },
-            { key: "custom", label: t("btn.custom.add"), disabled: busy, onClick: function () { setResult(null); setCustomForm({ path: "", label: "" }); setModal("custom-add"); } },
-            { key: "bulk", label: bulkAll.on ? t("bulk.disableAll") : t("bulk.enableAll"), title: t("bulk.head.title"), disabled: busy || scopeWriteLocked(anyLocked) || !bulkAll.targets.length, onClick: function () { submitBulk(bulkAll.targets, !bulkAll.on, null); } },
-            { key: "trash", label: t("trash.btn.open"), onClick: function () { setModal("trash"); } },
-            ...(stopAllLeaseCount > 0 ? [{ key: "stopall", label: t("scope.stopAll"), danger: true, disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllLeases }] : []),
-          ] }),
+          h("button", { key: "export", type: "button", className: "dsm-btn dsm-btn-secondary", disabled: busy, onClick: function () { setResult(null); setModal("export"); } }, t("export.skills")),
+          h("button", { key: "custom", type: "button", className: "dsm-btn dsm-btn-secondary", disabled: busy, onClick: function () { setResult(null); setCustomForm({ path: "", label: "" }); setModal("custom-add"); } }, t("btn.custom.add")),
+          h("button", { key: "bulk", type: "button", className: "dsm-btn dsm-btn-secondary dsm-btn-bulk", disabled: busy || scopeWriteLocked(anyLocked) || !bulkAll.targets.length, title: t("bulk.head.title"), onClick: function () { submitBulk(bulkAll.targets, !bulkAll.on, null); } }, bulkPair(bulkAll.on ? t("bulk.disableAll") : t("bulk.enableAll"), bulkAll.on ? t("bulk.enableAll") : t("bulk.disableAll"))),
+          h("button", { key: "trash", type: "button", className: "dsm-btn dsm-btn-secondary", onClick: function () { setModal("trash"); } }, t("trash.btn.open")),
+          stopAllLeaseCount > 0 ? h("button", { key: "stopall", type: "button", className: "dsm-btn dsm-btn-danger-outline", disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllLeases }, t("scope.stopAll")) : null,
         ] }),
       h(Toolbar, { key: "filters" }, h("input", { className: "dsm-control dsm-search", value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function (e) { setQuery(e.target.value); } }), h("div", { className: "dsm-source-filter" }, h(SourceSelect, { value: activeSource, options: options, onChange: setSource }))), undo && undo.scope == null ? h(UndoBar, { key: "undo", undo: undo, busy: busy, t: t, onUndo: undoBulk, onClose: dismissUndo }) : null, result && modal !== "import" ? h(Notice, { key: "result", kind: result.warning ? "warn" : result.ok ? "ok" : "err", text: result.text }) : null].concat((data.warnings || []).map(function (warning, index) { return h(Notice, { key: "warning-" + index, kind: "warn", text: translateError(t, warning) }); }), [snapshot.error ? h(Notice, { key: "error", kind: "err", text: snapshot.error }) : null,
       // 列表四态（REDESIGN §12.2，切片四）：加载 / 失败（EmptyState + 重试，只在完全没有

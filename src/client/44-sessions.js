@@ -461,7 +461,7 @@
 
           return React.createElement('section', { className: 'dsm-section' },
             // 页头一行化（REDESIGN §3 + §6）：导入 · 导出 · 全选 —— 会话没有创建语义，
-            // 页头只常驻「导入」；导出与全选收进「更多」。勾选后出现的批量键
+            // 页头常驻导入 / 导出 / 全选；勾选后出现的批量键
             //（恢复所选 / 删除所选）仍常驻在页头右侧，没选中时不显示。
             React.createElement(PageHead, {
               title: t('tabs.sessions'),
@@ -476,14 +476,8 @@
               ],
               actions: [
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: openImportPicker }, t('hist.btn.import')),
-                React.createElement(RowMenu, {
-                  key: 'more',
-                  label: t('more.actions'),
-                  items: [
-                    { key: 'export', label: t('hist.btn.export'), onClick: openExportPicker },
-                    { key: 'all', label: allVisible ? t('hist.deselectAll') : t('hist.selectAll'), disabled: !filtered.length, onClick: function () { toggleAllVisible(visibleIds) } },
-                  ],
-                }),
+                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: openExportPicker }, t('hist.btn.export')),
+                React.createElement('button', { key: 'all', type: 'button', className: 'dsm-btn dsm-btn-secondary dsm-btn-bulk', disabled: !filtered.length, onClick: function () { toggleAllVisible(visibleIds) } }, bulkPair(allVisible ? t('hist.deselectAll') : t('hist.selectAll'), allVisible ? t('hist.selectAll') : t('hist.deselectAll'))),
               ].concat(batchActions),
             }),
             // 工具条（REDESIGN §3.3，切片四换共享 Toolbar）：搜索 + 保留期住 children。

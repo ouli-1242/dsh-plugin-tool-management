@@ -2440,7 +2440,7 @@
             .concat(wsCard ? [wsCard] : [])
             .concat(tail)
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头只常驻「新增 / 导入 / 自主记忆」；导出、全选、回收站与全部关闭收进「更多」。
+            // 页头一行化：新增 · 导入 · 导出 · 全部启用停用 · 自主记忆 · 回收站；统计内联。
             React.createElement(PageHead, {
               title: t('memory.title'),
               desc: t('memory.desc'),
@@ -2472,7 +2472,8 @@
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy || anyLocked, onClick: function () { openCreate(sceneFilter || '') } }, t('memory.btn.new')),
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || anyLocked, onClick: function () { setResult(null); setImportScene('global'); setModal({ type: 'import' }) } }, t('memory.import')),
-                // 自主记忆是这一页的独立入口，保留常驻；导出 / 全部启用停用 / 回收站 / 全部关闭收进「更多」。
+                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || !exportableRules.length, onClick: function () { setResult(null); setExportState({ busy: false, result: null }) } }, t('export.memories')),
+                React.createElement('button', { key: 'bulk', type: 'button', className: 'dsm-btn dsm-btn-secondary dsm-btn-bulk', disabled: busy || scopeWriteLocked(anyLocked) || !bulkIds.length, onClick: function () { setMemories(bulkIds, !bulkAllOn, null) } }, bulkPair(bulkAllOn ? t('bulk.disableAll') : t('bulk.enableAll'), bulkAllOn ? t('bulk.enableAll') : t('bulk.disableAll'))),
                 React.createElement('button', {
                   key: 'evo', type: 'button', className: 'dsm-btn dsm-btn-secondary' + (evoOn ? ' dsm-evo-head-on' : '') + (evoPending > 0 ? ' dsm-evo-head-pending' : ''),
                   // 有待确认时只换颜色、不再挂数字（用户 2026-11-11）：按钮上的角标会和
@@ -2480,24 +2481,14 @@
                   title: evoPending > 0 ? t('evo.pending.short', { count: evoPending }) : t('evo.title'),
                   onClick: function () { setResult(null); setEvoOpen(true) },
                 }, t('evo.title')),
-                React.createElement(RowMenu, {
-                  key: 'more',
-                  label: t('more.actions'),
-                  items: [
-                    { key: 'export', label: t('export.memories'), disabled: busy || !exportableRules.length, onClick: function () { setResult(null); setExportState({ busy: false, result: null }) } },
-                    { key: 'bulk', label: bulkAllOn ? t('bulk.disableAll') : t('bulk.enableAll'), disabled: busy || scopeWriteLocked(anyLocked) || !bulkIds.length, onClick: function () { setMemories(bulkIds, !bulkAllOn, null) } },
-                    { key: 'trash', label: t('memory.trash.open'), disabled: busy, onClick: openTrash },
-                    ...(scopeLeaseKeys('memory').length > 0
-                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllMemories }]
-                      : []),
-                  ],
-                }),
+                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy, onClick: openTrash }, t('memory.trash.open')),
+                scopeLeaseKeys('memory').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllMemories }, t('scope.stopAll')) : null,
               ],
             }),
             anyLocked && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('lock.banner')) : null,
             // 自主记忆已从本页移走：页头一颗按钮 → 弹窗（见下方 evoOpen）。
             // 工具条（REDESIGN §3.3 + §6 备注，切片四换共享 Toolbar）：搜索 + 场景筛选住 children。
-            // batch 槽已空 —— 「全部启用 / 全部停用」收进页头「更多」，预算上移统计格；空槽不传，
+            // batch 槽已空 —— 批量键在页头，预算上移统计格；空槽不传，
             // 免得渲染出一个没有内容的 .dsm-toolbar-batch 把搜索框往里挤。
             React.createElement(Toolbar, { key: 'filters' },
               React.createElement('input', { className: 'dsm-control dsm-search', type: 'text', placeholder: t('memory.search.placeholder'), value: query, onChange: function (e) { setQuery(e.target.value) } }),

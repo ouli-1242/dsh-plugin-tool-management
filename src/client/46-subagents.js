@@ -736,7 +736,7 @@
             return data.subagents.filter(function (p) { return scopeFlag('subagents', String(p.name), p.enabled !== false).value }).length
           }, [data.subagents, scopeState])
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头只常驻「新增 / 导入」；导出、回收站与全部关闭收进「更多」。
+            // 页头一行化：新增 · 导入 · 导出 · 回收站；统计内联。
             React.createElement(PageHead, {
               title: t('subagents.title'),
               desc: t('subagents.desc'),
@@ -752,17 +752,9 @@
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy || anyLocked, onClick: function () { openEditor(null) } }, t('subagents.new')),
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || anyLocked, onClick: function () { setResult(null); setModal({ type: 'import' }) } }, t('subagents.import')),
-                React.createElement(RowMenu, {
-                  key: 'more',
-                  label: t('more.actions'),
-                  items: [
-                    { key: 'export', label: t('export.subagents'), disabled: busy || !data.subagents.length, onClick: function () { setResult(null); setModal({ type: 'export' }) } },
-                    { key: 'trash', label: t('trash.btn.open'), onClick: function () { setTrash(true) } },
-                    ...(scopeLeaseKeys('subagents').length > 0
-                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy || anyLocked, onClick: stopAllSubagents }]
-                      : []),
-                  ],
-                }),
+                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || !data.subagents.length, onClick: function () { setResult(null); setModal({ type: 'export' }) } }, t('export.subagents')),
+                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: function () { setTrash(true) } }, t('trash.btn.open')),
+                scopeLeaseKeys('subagents').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy || anyLocked, onClick: stopAllSubagents }, t('scope.stopAll')) : null,
               ],
             }),
             anyLocked === true && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('lock.banner')) : null,

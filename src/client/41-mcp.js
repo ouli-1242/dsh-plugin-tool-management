@@ -1371,7 +1371,7 @@
               }, mt('mcp.intent.stop'))))
 
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头只常驻「新增 / 导入」；导出、整理补丁、批量启停与全部关闭收进「更多」。
+            // 页头一行化：新增 · 导入 · 导出 · 整理补丁 · 全部启用停用；统计内联。
             React.createElement(PageHead, {
               title: 'MCP',
               desc: mt('mcp.desc'),
@@ -1388,21 +1388,13 @@
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: state.locked === true, onClick: openAdd }, mt('mcp.btn.new')),
                 // 「导入」是「一次建好一批」，与新增同一个写路径（`mcpm-import`），所以场景锁定期间同样置灰。
-                // 导出、整理补丁、批量启停与「全部关闭」都是低频动作，收进同一颗「更多」。
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: state.locked === true, onClick: () => setJsonImportOpen(true) }, mt('mcp.importJson.btn')),
-                React.createElement(RowMenu, {
-                  key: 'more',
-                  label: mt('more.actions'),
-                  items: [
-                    { key: 'export', label: mt('mcp.exportJson.btn'), disabled: state.loading, onClick: () => setJsonExportOpen(true) },
-                    { key: 'compact', label: mt('mcp.btn.compact'), title: mt('mcp.btn.compact.title'), disabled: busy !== null || state.loading || state.locked === true, onClick: () => setCompactConfirm(true) },
-                    // 两个方向各取各的字面量键，不合成三元（词典键必须 t('字面量') 直传）。
-                    { key: 'setall', label: bulkAllOn ? mt('mcp.btn.disableAll') : mt('mcp.btn.enableAll'), disabled: busy !== null || state.loading || bulkEmpty || scopeWriteLocked(false), onClick: setAllServers },
-                    ...(scopeLeaseKeys('mcp').length > 0
-                      ? [{ key: 'stopall', label: mt('scope.stopAll'), danger: true, disabled: busy !== null || state.loading || state.locked === true, onClick: stopAllServers }]
-                      : []),
-                  ],
-                }),
+                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: state.loading, onClick: () => setJsonExportOpen(true) }, mt('mcp.exportJson.btn')),
+                React.createElement('button', { key: 'compact', type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy !== null || state.loading || state.locked === true, title: mt('mcp.btn.compact.title'), onClick: () => setCompactConfirm(true) }, mt('mcp.btn.compact')),
+                // 两个方向各取各的字面量键，不合成三元（词典键必须 t('字面量') 直传）。
+                React.createElement('button', { key: 'setall', type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy !== null || state.loading || bulkEmpty || scopeWriteLocked(false), onClick: setAllServers },
+                  bulkAllOn ? mt('mcp.btn.disableAll') : mt('mcp.btn.enableAll')),
+                scopeLeaseKeys('mcp').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy !== null || state.loading || state.locked === true, onClick: stopAllServers }, mt('scope.stopAll')) : null,
               ],
             }),
             // 场景锁只冻结全局写入；会话层改的是本对话的可见性，照样能改 —— 不显示这条。
@@ -2306,7 +2298,7 @@
                   }))
 
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头只常驻「新增 / 导入」；导出、回收站与全部关闭收进「更多」。
+            // 页头一行化：新增 · 导入 · 导出 · 回收站；统计内联。
             React.createElement(PageHead, {
               title: t('tabs.prompts'),
               desc: t('prompts.desc'),
@@ -2321,17 +2313,9 @@
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: promptWriteBlocked, title: promptWriteBlocked ? promptBlockTitle : undefined, onClick: function () { setCreateModal(takeFormDraft('prompt:create') || { kind: 'global', id: '', content: '', description: '', error: null }) } }, t('agm.btn.new')),
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy !== null || promptWriteBlocked, title: promptWriteBlocked ? promptBlockTitle : undefined, onClick: function () { setImportResult(null); setImportOpen(true) } }, t('agm.btn.import')),
-                React.createElement(RowMenu, {
-                  key: 'more',
-                  label: t('more.actions'),
-                  items: [
-                    { key: 'export', label: t('export.presets'), disabled: busy !== null || !(state.presets.length || quick.prompts.length), onClick: function () { setExportState({ busy: false, result: null }) } },
-                    { key: 'trash', label: t('trash.btn.open'), onClick: function () { setTrash(true) } },
-                    ...(scopeLeaseKeys('quickPrompts').length > 0
-                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy !== null || state.anyLocked === true, onClick: stopAllQuick }]
-                      : []),
-                  ],
-                }),
+                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy !== null || !(state.presets.length || quick.prompts.length), onClick: function () { setExportState({ busy: false, result: null }) } }, t('export.presets')),
+                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: function () { setTrash(true) } }, t('trash.btn.open')),
+                scopeLeaseKeys('quickPrompts').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy !== null || state.anyLocked === true, onClick: stopAllQuick }, t('scope.stopAll')) : null,
               ],
             }),
             state.anyLocked === true && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('lock.banner')) : null,
