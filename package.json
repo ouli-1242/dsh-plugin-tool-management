@@ -87,7 +87,7 @@
     "@deepseek-ai/dsh-subagent-spawn-in-process": ">=0.3.0-rc.1 <0.3.1",
     "@deepseek-ai/dsh-tools": ">=0.3.0-rc.1 <0.3.1",
     "@deepseek-ai/dsh-workspace": ">=0.3.0-rc.1 <0.3.1",
-    "react": "^19.0.0"
+    "react": "^19.3.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -143,7 +143,7 @@
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.0.0",
     "@types/semver": "^7.7.0",
-    "react": "^19.0.0",
+    "react": "^19.3.1",
     "typescript": "^6.0.0"
   },
   "license": "MIT",
