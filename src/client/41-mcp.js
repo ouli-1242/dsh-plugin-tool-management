@@ -1010,14 +1010,21 @@
                 meta.push(leaseTag({ t: mt, tagKey: 'intent', domain: 'mcp', key: rowName, runtime: true }))
               }
             }
-            // 行尾只留一颗设置图标（对照官方连接器行）：详情、工具开关、编辑与删除都从这一处进入。
+            // 行尾与技能页一致：一颗「详情」+ 一颗 ⋯（编辑 / 删除 / 全部关闭）。
             const actions = [
-              React.createElement('button', {
-                key: 'detail', type: 'button', className: 'dsm-btn dsm-btn-quiet dsm-btn-icon',
-                'aria-label': mt('mcp.btn.detail'), title: mt('mcp.btn.detail'),
-                onClick: () => openDetail(row),
-              }, React.createElement(SettingsIcon)),
+              React.createElement('button', { key: 'detail', type: 'button', className: 'dsm-btn dsm-btn-quiet', onClick: () => openDetail(row) }, mt('mcp.btn.detail')),
             ]
+            if (editable) actions.push(React.createElement(RowMenu, {
+              key: 'menu',
+              label: mt('row.menu', { name: row.serverName }),
+              items: [
+                { key: 'edit', label: mt('mcp.btn.edit'), disabled: actDisabled, onClick: () => openEdit(row) },
+                { key: 'remove', label: mt('mcp.btn.remove'), danger: true, disabled: actDisabled, onClick: () => setConfirmRow(row) },
+                // 全局层的「全部关闭」：只在真有其他对话 / 工作区在临时用它时出现（没有租约时
+                // 普通开关就能停）；会话层没有这一项，停整台机器是全局动作。放在最后。
+                ...(scopeIsSession() || scopeLeaseCount('mcp', String(row.serverName || row.id)) <= 0 ? [] : [{ key: 'intent-stop', label: mt('mcp.intent.stop'), danger: true, disabled: actDisabled, onClick: () => setStopConfirm(row) }]),
+              ],
+            }))
             return React.createElement(ListRow, {
               key: row.id,
               // 行首状态点只剩连接态一个（体检态那枚随体检一起删）：它的 title 就是
@@ -1261,14 +1268,6 @@
 
           const detailStatus = detail ? liveStatus(detail.row) : null
           const detailHint = detail ? liveHint(detail.row) : null
-          // 详情弹窗底部：编辑 / 删除只在服务端可写时出现；「全部关闭」只在有租约时出现。
-          const detailActionsNode = detail && detail.row.level !== 'loader' && React.createElement('div', { className: 'dsm-modal-actions dsm-modal-actions-split' },
-            React.createElement('div', { className: 'dsm-feedback-row' },
-              React.createElement('button', { key: 'remove', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: state.locked === true || busy !== null, onClick: () => { const row = detail.row; closeDetail(); setConfirmRow(row) } }, mt('mcp.btn.remove')),
-              !scopeIsSession() && scopeLeaseCount('mcp', String(detail.row.serverName || detail.row.id)) > 0
-                ? React.createElement('button', { key: 'stop', type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: state.locked === true || busy !== null, onClick: () => { const row = detail.row; closeDetail(); setStopConfirm(row) } }, mt('mcp.intent.stop'))
-                : null),
-            React.createElement('button', { key: 'edit', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: state.locked === true || busy !== null, onClick: () => { const row = detail.row; closeDetail(); openEdit(row) } }, mt('mcp.btn.edit')))
           // 令牌没过的提示面板。**页面上一份、详情弹窗里也要有一份** —— 用户是在弹窗里点的
           // 「显示密钥」，而提示此前只长在弹窗背后：弹窗盖着它，等于没有提示（2026-09-18 用户指出）。
           //
@@ -1321,8 +1320,7 @@
               React.createElement('div', { className: 'dsm-detail-title dsm-detail-title-row' },
                 mt('mcp.detail.tools', { count: detail.loading ? '…' : (detail.tools || []).length }),
                 React.createElement('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy !== null || detail.loading === true, onClick: refreshTools }, mt('mcp.detail.toolsRefresh'))),
-              toolListNode),
-            detailActionsNode)
+              toolListNode))
 
 
           const compactNode = compactConfirm && React.createElement(Modal, {

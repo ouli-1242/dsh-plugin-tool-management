@@ -409,16 +409,6 @@
       return h('span', { className: 'dsm-tag dsm-head-badge', title: props.title }, props.label)
     }
 
-    /** 行尾设置图标：详情、工具开关与编辑都从这一颗进入，替代文字按钮 + ⋯ 两颗控件。 */
-    function SettingsIcon() {
-      return h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true', focusable: 'false' },
-        h('g', { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round' },
-          h('path', { d: 'M2 4h7M12 4h2M2 8h3M8 8h6M2 12h7M12 12h2' }),
-          h('circle', { cx: 10.5, cy: 4, r: 1.5 }),
-          h('circle', { cx: 6.5, cy: 8, r: 1.5 }),
-          h('circle', { cx: 10.5, cy: 12, r: 1.5 })))
-    }
-
     /**
      * 页头（REDESIGN §3.1 + §3.2.6，2026-10-11 切片三）：三行 ——
      *   行1  标题(18/600) + 描述(12 弱色，单行截断，全文进 title)
