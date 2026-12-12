@@ -205,7 +205,7 @@ export function buildMcpTools(deps: McpToolDeps): void {
           (Array.isArray(x.missingHeaders) && x.missingHeaders.length ? ' | missing-header:' + x.missingHeaders.join(',') : '') +
           (note ? ' | user-hint:' + note : ''))
         if (!showTools) continue
-        // 工具名单只在要的时候才去问：`mcpm-tools` 要读 schemas() + 停用表 + 「上次见过」缓存，
+        // 工具名单只在要的时候才去问：`mcpm-tools` 要读 getAll() + 停用表 + 「上次见过」缓存，
         // 是这次列表里最贵的一步，而默认口径（只列服务器）根本用不上它。
         // **不调 `mcpm-tools-refresh`**：那个会临时起进程（npx 冷启动可能几十秒），
         // 那是界面上的显式动作，不该由一次列表调用顺手触发。

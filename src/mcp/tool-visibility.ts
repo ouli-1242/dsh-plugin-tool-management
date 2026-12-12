@@ -80,14 +80,14 @@ export interface ToolVisibilityDeps {
    *
    * 全名要按"此刻注册了什么"算 —— 调用方的判据（四层并值）是按 `(server, tool)` 出的，
    * 展开成注册全名需要那份全集。**由本模块传进去**（`registered`）：一轮 restrict 里
-   * 只枚举一次 `tools.schemas()`，再逐 agent 复用同一份；让调用方自己枚举就是
+   * 只枚举一次 `tools.getAll()`，再逐 agent 复用同一份；让调用方自己枚举就是
    * 「1 + N 次全量 schema 深拷贝」。
    *
    * 语义边界：会话层**不改连接**（`cordis.patch.yml` 是进程级的），只让工具在本会话里
    * 看不见。`allow` 名单会把全局停用表关着的工具**从 deny 里减掉** —— 本会话看得见、
    * 调得动，别的会话照旧。
    *
-   * @param registered 这一轮从 `tools.schemas()` 取到的已注册工具名全集
+   * @param registered 这一轮从 `tools.getAll()` 取到的已注册工具名全集
    */
   sessionMcpOverlay?(agent: unknown, registered: ReadonlySet<string>): Promise<{ allow?: readonly string[]; deny?: readonly string[] }>
   /** 本会话的模型工具表覆盖：与 MCP overlay 合进同一层 restrict。 */
@@ -355,7 +355,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
     return out
   }
   // ---------- 「已知工具」侧车 -------------------------------------------
-  // MCP 工具名只在服务器**运行**时可见（tools.schemas() 里才有）。未运行的服务器在
+  // MCP 工具名只在服务器**运行**时可见（tools.getAll() 里才有）。未运行的服务器在
   // 场景档案里既显示 0 工具、工具明细也空空如也 —— 用户没法给未运行服务器挑工具。
   // 每次枚举到 live 工具时按 serverName 记一份「最后见过的工具名」，未运行时用它兜底：
   // 场景档案能列出/勾选，进入场景后按实际注册的工具生效（restrict 会过滤掉不存在的名字）。
@@ -478,7 +478,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
   //   · 每次 layer 变化（restriction 就是一次 layer effect）官方都会 emit `tools/change`
   //     （`layers = new ScopedLayers(…, () => this.ctx.emit("tools/change"))`），而重放正挂在
   //     `tools/change` 上 —— 名单没变还重放就是自激；
-  //   · 表要取自**不受限**的插件级视图：在 agent scope 里取 `schemas()`，第一次限制生效后
+  //   · 表要取自**不受限**的插件级视图：在 agent scope 里取 `getAll()`，第一次限制生效后
   //     表里就没有被停用的工具了，第二次重放会把它从 deny 名单里筛掉 —— 停用静默复活。
   // （：名单有三处来源，其中 `carrierHiddenTools` 逐 agent 不同，所以从"一份名单给
   //  所有 agent"改成逐 agent 各装一层 —— 见下面 restrictAgent / appliedByAgent 的注释。）
@@ -535,7 +535,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
    * 同步段能算出的 deny 名单：全局名单 + 本会话模型工具表覆盖 + 载体让位。
    *
    * 子代理创建时，宿主在 `agent/created` 返回后立刻组装首轮工具表；限制层若等
-   * `tools.schemas()` 回来再装，那一轮就会先看到全部工具（子代理 fork 时表现为
+   * `tools.getAll()` 回来再装，那一轮就会先看到全部工具（子代理 fork 时表现为
    * 「新增 24 / 移除 24」）。凡是判据本身同步可得的都必须在这里算完 ——
    * 包括载体让位（`tools.get(name, agent)` 是同步的）。只有真的异步的（MCP 会话覆盖）
    * 才留给随后的 `restrictAgent` 补齐。
@@ -615,7 +615,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
    *
    * @param registered 这一轮 `applyToolRestrictions` 枚举到的已注册工具名全集。逐 agent
    *   复用同一份 —— 覆盖判据要在"此刻注册着什么"上算全名，而每轮只该枚举一次
-   *   （`schemas()` 是全量深拷贝，N 个 agent 就是 1+N 次）。
+   *   （枚举一次、N 个 agent 共用同一份）。
    */
   async function restrictAgent(agent: any, registered: ReadonlySet<string>): Promise<void> {
     const mine = epoch
@@ -801,7 +801,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
     try {
       registered = new Set((await toolSchemasOf(deps.tools)).map((schema) => String(schema.name)))
       registeredNames = registered
-      // 枚举成功 = 上一轮「schemas 失败」已恢复；no-restrict 也在前面那道检查里确认过。
+      // 枚举成功 = 上一轮「枚举失败」已恢复；no-restrict 也在前面那道检查里确认过。
       // 逐 agent 的 partial 若仍成立，restrictAgent 会在下面重新上报。
       clearRuntimeNote('mcp-tool-visibility')
     } catch (e) {
@@ -860,8 +860,8 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
     // 空转、零事件 → 稳态。
     epoch += 1
     for (const agent of [...agentRestrictions.keys()]) if (!seenAgents.has(agent)) liftRestriction(agent)
-    // 逐 agent 复用上面那份 `registered`：`schemas()` 是全量深拷贝，每 agent 各枚举一次
-    // 就是 1+N 次，而它们要回答的只是"这个名字此刻注册着吗"。
+    // 逐 agent 复用上面那份 `registered`：枚举一次、每 agent 共用同一份，
+    // 而它们要回答的只是"这个名字此刻注册着吗"。
     for (const agent of seenAgents) void restrictAgent(agent, registered).catch(() => { /* best effort */ })
   }
   function scheduleToolRestrictions(): void {

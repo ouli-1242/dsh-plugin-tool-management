@@ -102,7 +102,7 @@ export interface McpManagerDeps {
    * 取不到会话 / 没有任何一层时返回空（= 跟随全局）。
    *
    * @param registered 这一轮已枚举的注册工具名全集 —— 由可见性模块传进来，一轮只枚举一次；
-   *   调用方不必（也不该）自己再 `schemas()` 一遍。
+   *   调用方不必（也不该）自己再 `getAll()` 一遍。
    */
   sessionMcpOverlay?(agent: unknown, registered: ReadonlySet<string>): Promise<{ allow?: readonly string[]; deny?: readonly string[] }>
   /**
@@ -253,7 +253,7 @@ export interface ToolsService {
   schemas?(scope?: unknown): Array<{ name: string; description?: string }> | Promise<Array<{ name: string; description?: string }>>
   /**
    * 可选（dsh-tools）：把全局工具名从每个作用域对模型可见的 schema 列表里摘掉。
-   * 名字未注册会抛错，调用方必须先与 `schemas()` 求交。
+   * 名字未注册会抛错，调用方必须先与 `getAll()` 求交。
    */
   restrict?(filter: { deny?: readonly string[] }): () => void
   /**
@@ -290,7 +290,7 @@ export interface PluginInventoryEntry {
 /**
  * 「已知工具」侧车里的一个条目：工具名 + **最后一次运行时的描述**。
  *
- * 描述也一起存（早期只存名字）：未运行的服务器在 `tools.schemas()` 里什么都没有，
+ * 描述也一起存（早期只存名字）：未运行的服务器在 `tools.getAll()` 里什么都没有，
  * 详情页只能对每个工具重复一句「描述暂不可用」。而描述在服务器运行时就拿得到，顺手存下来，
  * 未运行时就能显示上次见过的描述（界面标「上次运行时」，不假装是实时数据）。
  * 旧侧车文件是 `string[]`，`normalizeKnownTools` 兼容读取。
@@ -713,8 +713,8 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
   /**
    * 某台服务器**当前真实注册**的工具 schema（未投影的原始对象）。
    *
-   * 与 `mcpmList` 那一遍全表扫描同一条取数路径（`tools.schemas()` 的插件级不受限视图），
-   * 只是这里按一台筛。`schemas()` 抛错**不由本函数吞**：`mcpmTools` 要把它翻成 ok:false，
+   * 与 `mcpmList` 那一遍全表扫描同一条取数路径（`tools.getAll()` 的插件级不受限视图），
+   * 只是这里按一台筛。`getAll()` 抛错**不由本函数吞**：`mcpmTools` 要把它翻成 ok:false，
    * 「刷新工具」按"这次没取到"处理。
    */
   async function liveSchemasOf(serverName: string): Promise<any[]> {
@@ -837,7 +837,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         parameters: params,
       })
     }
-    // 有些 dsh-tools 版本的 `schemas()` 会把被限制的工具整个摘掉；不并上侧车里的名单，
+    // 有些 dsh-tools 版本的 `getAll()` 会把被限制的工具整个摘掉；不并上侧车里的名单，
     // 停用的工具就会从对话框里消失、界面上再也开不回来。名字来自侧车，所以永远够得着；
     // schema 没了之后描述拿不到，只能留占位。
     const listed = new Set(toolsList.map((t: any) => t.name))
@@ -847,7 +847,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         toolsList.push({ name, description: '（已停用；描述暂不可用）', enabled: false, parameters: [] })
       }
     }
-    // 「已知工具」缓存兜底：服务器没运行时 schemas() 里没有它任何工具 —— 场景档案里
+    // 「已知工具」缓存兜底：服务器没运行时 getAll() 里没有它任何工具 —— 场景档案里
     // 想给未运行服务器挑工具就全靠这份最后见过的名单。描述也一并带上（v缓存），
     // 并标 `stale: true`：界面据此说明「上次运行时」，不假装是实时数据。
     for (const known of (await readKnownMcpTools())[serverName] || []) {
@@ -872,7 +872,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
   }
 
   /**
-   * 临时启动服务器以枚举工具：从未运行过的服务器在 schemas() 与「已知工具」
+   * 临时启动服务器以枚举工具：从未运行过的服务器在 getAll() 与「已知工具」
    * 缓存里都没有工具名，场景档案勾选器对它一无所知。这里**临时**把它启用（写补丁），
    * 轮询等它的工具注册（npx 冷启动要下载，上限 TOOLS_REFRESH_TIMEOUT_MS），拿到名单后就
    * **恢复原启停状态**—— 用户环境的服务器开关不受影响。

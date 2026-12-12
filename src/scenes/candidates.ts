@@ -7,7 +7,7 @@
 //   * **技能 / 记忆 / 场景**（skillRows / memoryCandidates / memorySceneCandidates）——
 //     直接读各自 service 的 op，无缓存；
 //   * **预设工具**（presetToolCandidates / presetToolNames）—— 每次枚举要为每个预设取一次
-//     官方 `acquireScope` 租约 + 读一次 `tools.schemas()`，所以按 PRESET_ENUM_CACHE_MS 缓存；
+//     官方 `acquireScope` 租约 + 读一次 `tools.getAll()`，所以按 PRESET_ENUM_CACHE_MS 缓存；
 //   * **模型**（modelCandidates）—— 读宿主 LLM 目录（`listModels`）。官方 DeepSeek API-key
 //     适配器把它实现为服务端模型列表（带缓存，过期后台刷新），不是纯本地读取。
 //
@@ -360,7 +360,7 @@ export function createCandidates(deps: CandidateDeps): Candidates {
    * 出来，每次调用白背 ≈2KB 载荷。
    */
   // 两个预设枚举缓存（全体候选 / 单个预设）共用这个 TTL：枚举要一次 acquireScope 租约 +
-  // 一次 schemas()，与内容变化无关，所以只要别刷得太勤就行。
+  // 一次枚举，与内容变化无关，所以只要别刷得太勤就行。
   const PRESET_ENUM_CACHE_MS = 60_000
   let presetToolsCache: { at: number; value: PresetToolCandidates } | null = null
   async function presetToolCandidates(): Promise<PresetToolCandidates> {
@@ -410,13 +410,13 @@ export function createCandidates(deps: CandidateDeps): Candidates {
    *
    * 归属只能做到「层」粒度，这是**官方的限制而不是设计选择**：`ToolSchema` 只有
    * `{ name, description, parameters, deferLoading? }`，没有归属字段；`ToolRuntime` 的公开面
-   * （`register` / `restrict` / `guard` / `get` / `schemas` / `presentAs`）里也没有「这个工具是谁
+   * （`register` / `restrict` / `guard` / `get` / `getAll` / `presentAs`）里也没有「这个工具是谁
    * 注册的」（`view` 是 private）；`tools/change` 是**无载荷** emit，只报"变了"；宿主侧的
    * `dsh-host-plugin-inventory` 自述 "No layer attribution"，且 Remote-only、进程内 `ctx.get`
    * 拿不到。所以判据全部是集合运算，不出现任何工具名或包名的字面量：
    *
-   *   G = tools.schemas()                       宿主平面（global 层）
-   *   P = tools.schemas(acquireScope(id).key)   该预设视图 = G ∪ 该预设自己挂的包
+   *   G = tools.getAll()                       宿主平面（global 层）
+   *   P = tools.getAll(acquireScope(id).key)   该预设视图 = G ∪ 该预设自己挂的包
    *   Δ = P − G                                 该预设自带的工具
    *   O = 本插件注册漏斗登记的名字               插件工具 = O ∩ P
    *

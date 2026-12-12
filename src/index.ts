@@ -1264,7 +1264,7 @@ export default {
      * 注册在宿主里 —— 不隐藏的话，没有覆盖的新会话照样看得到（正是这次要修的串味）。
      *
      * 失败方向：**与执行守卫同向 = fail-open（不额外限制）**。理由：这一层是叠在全局规则
-     * 之上的会话视图，`tools.schemas()` 读一次失败就整层 deny 会让每个对话在那一瞬间丢掉
+     * 之上的会话视图，`tools.getAll()` 读一次失败就整层 deny 会让每个对话在那一瞬间丢掉
      * 全部工具（比"本会话没藏住"难看得多），而且下一轮 `tools/change` 会重算回来。
      * 守卫那边同一条：算不出来就不拦，全局停用表 / 工具表照旧。两处同向，才不会出现
      * 「看不见却调得动」。
@@ -1289,7 +1289,7 @@ export default {
       if (registered.size === 0) return { allow: [], deny: resourceDeny }
       const allow: string[] = []
       const deny: string[] = []
-      // 遍历注册全集即可：`registered` 就是 `schemas()` 的名字集合，不必再为拿名字深拷贝一遍。
+      // 遍历注册全集即可：`registered` 就是 `getAll()` 的名字集合，不必再为拿名字深拷贝一遍。
       for (const name of registered) {
         const parts = toolKeyParts(name, ctx.candidates)
         if (parts === null) continue
@@ -3856,7 +3856,7 @@ export default {
       wait,
       // 兼容页「模型工具表」关掉的工具与 MCP 停用工具**合并成一次 restrict**：官方
       // `tools.restrict()` 是"每个 scope 一层限制"，两边各调一次会互相覆盖（后一层赢）。
-      // 名单的合法性（只含已注册工具）由 manager 那边与 schemas() 求交后保证。
+      // 名单的合法性（只含已注册工具）由 manager 那边与 getAll() 求交后保证。
       // 那条自主记忆工具跟随总开关：开着不许进限制名单，关着**必须**在名单里。
       // 面板把勾选框锁住、服务端这里再挡一道：工具表是 per-agent 的，面板挡不住
       // 模型侧的 toggle，而开关关着时盘上名单很可能早就没有这条了。
