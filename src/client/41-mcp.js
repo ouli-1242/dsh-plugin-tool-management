@@ -1362,12 +1362,13 @@
               }, mt('mcp.intent.stop'))))
 
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头一行化（REDESIGN §3 + §6）：新增(实底) · 导入 · 导出 · 整理补丁 · 全部启用。
-            // 低频两件（整理补丁 / 批量启停）用 quiet 弱化视觉权重（§6 备注），全部常驻可见 ——
-            // 不收 ⋯ 菜单、不做悬停浮现。（原先这里还有一颗「全部检查」，2026-10-12 已移除。）
+            // 页头只常驻「新增 / 导入」；导出、整理补丁、批量启停与全部关闭收进「更多」。
             React.createElement(PageHead, {
               title: 'MCP',
               desc: mt('mcp.desc'),
+              badge: (state.locked !== true && state.scene && state.scene !== 'global' && !scopeIsSession())
+                ? React.createElement(HeadBadge, { label: mt('scene.badge', { scene: state.scene }), title: mt('scene.badge.title') })
+                : null,
               stats: [
                 // 两格都是「开着的 / 总数」的比例口径（用户 2026-10-12：统计要"有用"）：
                 // 「7 个服务」答不了"有几个真在跑"，「42 个工具」也答不了"挂了多少没挂上"。
@@ -1378,31 +1379,25 @@
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: state.locked === true, onClick: openAdd }, mt('mcp.btn.new')),
                 // 「导入」是「一次建好一批」，与新增同一个写路径（`mcpm-import`），所以场景锁定期间同样置灰。
-                // 导出是只读动作，锁定期间照常用（拿配置不该要求先解锁环境）。
+                // 导出、整理补丁、批量启停与「全部关闭」都是低频动作，收进同一颗「更多」。
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: state.locked === true, onClick: () => setJsonImportOpen(true) }, mt('mcp.importJson.btn')),
-                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: state.loading, onClick: () => setJsonExportOpen(true) }, mt('mcp.exportJson.btn')),
-                React.createElement('button', { key: 'compact', type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy !== null || state.loading || state.locked === true, title: mt('mcp.btn.compact.title'), onClick: () => setCompactConfirm(true) }, mt('mcp.btn.compact')),
-                // 批量启停与页头其余动作同栏。场景内**照常可用**：
-                // 改动会同步写进当前场景的档案（宿主 syncSwitchToScene），只有场景锁定才冻结。
-                // 两个方向各取各的字面量键，不合成三元（词典键必须 t('字面量') 直传）。
-                React.createElement('button', { key: 'setall', type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy !== null || state.loading || bulkEmpty || scopeWriteLocked(false), onClick: setAllServers },
-                  // 会话层只能藏不能连：全局关着的那几台本来就不可能亮起来，判"是不是全开"
-                  // 要把它们排除 —— 否则全部可见之后按钮仍写着「全部启用」，点了什么也不发生。
-                  bulkAllOn ? mt('mcp.btn.disableAll') : mt('mcp.btn.enableAll')),
-                // 只在有临时运行时出现（会话 / 场景 / 工作区正在认领某几台）；
-                // 与行菜单的「全部关闭」同一个 op，别在这里另写一条只改意图的路径。
-                scopeLeaseKeys('mcp').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy !== null || state.loading || state.locked === true, onClick: stopAllServers }, mt('scope.stopAll')) : null,
+                React.createElement(RowMenu, {
+                  key: 'more',
+                  label: mt('more.actions'),
+                  items: [
+                    { key: 'export', label: mt('mcp.exportJson.btn'), disabled: state.loading, onClick: () => setJsonExportOpen(true) },
+                    { key: 'compact', label: mt('mcp.btn.compact'), title: mt('mcp.btn.compact.title'), disabled: busy !== null || state.loading || state.locked === true, onClick: () => setCompactConfirm(true) },
+                    // 两个方向各取各的字面量键，不合成三元（词典键必须 t('字面量') 直传）。
+                    { key: 'setall', label: bulkAllOn ? mt('mcp.btn.disableAll') : mt('mcp.btn.enableAll'), disabled: busy !== null || state.loading || bulkEmpty || scopeWriteLocked(false), onClick: setAllServers },
+                    ...(scopeLeaseKeys('mcp').length > 0
+                      ? [{ key: 'stopall', label: mt('scope.stopAll'), danger: true, disabled: busy !== null || state.loading || state.locked === true, onClick: stopAllServers }]
+                      : []),
+                  ],
+                }),
               ],
             }),
             // 场景锁只冻结全局写入；会话层改的是本对话的可见性，照样能改 —— 不显示这条。
             state.locked === true && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, mt('lock.banner')) : null,
-            // 场景未锁定时开关照常可用：说清「改动会同步写进该场景的档案」，别让用户担心白改。
-            // 锁定期间不显示 —— 那时开关是灰的，"改动会写进档案"是句空话，与上一条锁定横幅
-            // 并排还会互相矛盾（用户 2026-09-19）。
-            // 会话层不显示这条：它说的是「改动会同步档案」，而本层的开关写的是会话覆盖，
-            // 与档案无关（说了就是假话）。本层另有作用域条上那句说明。
-            // 「global」是常驻的默认场景，不是"用户进了某个场景"——这句提示对它没有信息量。
-            (state.locked !== true && state.scene && state.scene !== 'global' && !scopeIsSession()) ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, mt('scene.switch.banner', { scene: state.scene })) : null,
             // 列表工具条（REDESIGN §3.3，切片四）：搜索 + 层级筛选住 children；本页无批量动作，
             // batch 槽留空。
             React.createElement(Toolbar, { key: 'filters' },
@@ -2302,7 +2297,7 @@
                   }))
 
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头一行化（REDESIGN §3 + §6）：新增(实底) · 导入 · 导出 · 回收站；统计内联。
+            // 页头只常驻「新增 / 导入」；导出、回收站与全部关闭收进「更多」。
             React.createElement(PageHead, {
               title: t('tabs.prompts'),
               desc: t('prompts.desc'),
@@ -2317,9 +2312,17 @@
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: promptWriteBlocked, title: promptWriteBlocked ? promptBlockTitle : undefined, onClick: function () { setCreateModal(takeFormDraft('prompt:create') || { kind: 'global', id: '', content: '', description: '', error: null }) } }, t('agm.btn.new')),
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy !== null || promptWriteBlocked, title: promptWriteBlocked ? promptBlockTitle : undefined, onClick: function () { setImportResult(null); setImportOpen(true) } }, t('agm.btn.import')),
-                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy !== null || !(state.presets.length || quick.prompts.length), onClick: function () { setExportState({ busy: false, result: null }) } }, t('export.presets')),
-                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: function () { setTrash(true) } }, t('trash.btn.open')),
-                scopeLeaseKeys('quickPrompts').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy !== null || state.anyLocked === true, onClick: stopAllQuick }, t('scope.stopAll')) : null,
+                React.createElement(RowMenu, {
+                  key: 'more',
+                  label: t('more.actions'),
+                  items: [
+                    { key: 'export', label: t('export.presets'), disabled: busy !== null || !(state.presets.length || quick.prompts.length), onClick: function () { setExportState({ busy: false, result: null }) } },
+                    { key: 'trash', label: t('trash.btn.open'), onClick: function () { setTrash(true) } },
+                    ...(scopeLeaseKeys('quickPrompts').length > 0
+                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy !== null || state.anyLocked === true, onClick: stopAllQuick }]
+                      : []),
+                  ],
+                }),
               ],
             }),
             state.anyLocked === true && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('lock.banner')) : null,

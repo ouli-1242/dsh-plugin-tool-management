@@ -402,6 +402,14 @@
     }
 
     /**
+     * 页头上下文徽章：场景名这类常驻状态。说明放 title，不占页面一整行 ——
+     * 原先每页一条黄色横幅，五页重复同一句，既压内容也相互矛盾（锁定时还在说可改）。
+     */
+    function HeadBadge(props) {
+      return h('span', { className: 'dsm-tag dsm-head-badge', title: props.title }, props.label)
+    }
+
+    /**
      * 页头（REDESIGN §3.1 + §3.2.6，2026-10-11 切片三）：三行 ——
      *   行1  标题(18/600) + 描述(12 弱色，单行截断，全文进 title)
      *   行2  动作区（左对齐）
@@ -412,7 +420,7 @@
      * 三颗按钮并到标题右侧会把描述压成省略号。统计框在动作区之下：读数贴着它描述的
      * 那张列表，按钮贴着页头（用户 2026-10-12 定的顺序）。没有统计的页（兼容）不出第三行。
      *
-     * props：`title`（页名）/ `desc`（完整描述，进 title）/ `stats`（[数字, 量词] 二元组数组，
+     * props：`title`（页名）/ `desc`（完整描述，进 title）/ `badge`（页头上下文徽章，如场景名）/ `stats`（[数字, 量词] 二元组数组，
      * 量词沿用各页既有 stat 键）/ `actions`（动作按钮数组，顺序由调用方按 §3.2 排）。
      * 2026-10-11 切片五从 42 片上移：兼容页（apply 之外）的单行页头也要用它 ——
      * apply 侧声明对 factory 作用域不可见，放那边就是渲染期 ReferenceError、白屏
@@ -424,7 +432,8 @@
       return h('div', { className: 'dsm-head' },
         h('div', { className: 'dsm-head-main' },
           h('h2', { className: 'dsm-title' }, props.title),
-          desc ? h('span', { className: 'dsm-head-desc', title: desc }, desc) : null),
+          desc ? h('span', { className: 'dsm-head-desc', title: desc }, desc) : null,
+          props.badge || null),
         (props.actions && props.actions.length) ? h('div', { className: 'dsm-actions' }, props.actions) : null,
         // 统计格是 `[值, 标签, 附加类名?]` 三元组：第三位可选（记忆页的注入预算超限要转错误色，
         // 见 .dsm-head-stat.dsm-stat-over）。不给就是原样的两元组。

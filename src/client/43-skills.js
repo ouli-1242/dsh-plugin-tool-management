@@ -882,23 +882,28 @@
       }
       var bulkAll = bulkState();
       var stopAllLeaseCount = scopeLeaseKeys('skills').length + scopeLeaseKeys('skillSources').length;
-      // 页头一行化（REDESIGN §3 + §6）：新增(实底) · 导入 · 导出 · 添加目录 · 全选 · 回收站（恒最右）；
+      // 页头只常驻主操作与导入；导出 / 添加目录 / 全选 / 回收站 / 全部关闭收进「更多」，
       // 统计内联进页头（tabular-nums）。
-      // 「全选」2026-10-12 从列表工具条**再上移一格**到页头、紧挨回收站左侧（用户：「这个地方的
-      // 全选移到回收站旁边」）：它和回收站一样是整页范围的动作，同排才成组；留在工具条会把
-      // 搜索行挤窄，而那一行现在要让位给搜索框（筛选下拉同时收窄，见 .dsm-source-filter）。
       var content = [h("style", { key: "css" }, CSS),
       h(PageHead, { key: "head", title: t("title"), desc: t("desc"),
         // 三格：技能「启用 / 总数」比例 · 来源目录数 · 诊断项数。第一格此前只给总数
         // （"12 个技能"），答不了"有几个是开着的"；分母服务端一直在给（summary.total）。
         // 诊断项 >0 时整格转错误色（dsm-stat-over），让"有没有问题"一眼可见。
         stats: [[skillView.enabledCount + "/" + summary.total, statLabel("summary.total", summary.total)], [roots.length, statLabel("summary.sources", roots.length)], [summary.issues, statLabel("summary.issues", summary.issues), summary.issues > 0 ? "dsm-stat-over" : ""]],
-        actions: [h("button", { key: "new", type: "button", className: "dsm-btn", disabled: anyLocked, onClick: openCreate }, t("btn.create")), h("button", { key: "import", type: "button", className: "dsm-btn dsm-btn-secondary", disabled: anyLocked, onClick: function () { setResult(null); setUpload(null); setModal("import"); } }, t("btn.import")), h("button", { key: "export", type: "button", className: "dsm-btn dsm-btn-secondary", disabled: busy, onClick: function () { setResult(null); setModal("export"); } }, t("export.skills")), h("button", { key: "custom", type: "button", className: "dsm-btn dsm-btn-secondary", disabled: busy, onClick: function () { setResult(null); setCustomForm({ path: "", label: "" }); setModal("custom-add"); } }, t("btn.custom.add")), h("button", { key: "bulk", type: "button", className: "dsm-btn dsm-btn-secondary dsm-btn-bulk", disabled: busy || scopeWriteLocked(anyLocked) || !bulkAll.targets.length, title: t("bulk.head.title"), onClick: function () { submitBulk(bulkAll.targets, !bulkAll.on, null) } }, bulkPair(bulkAll.on ? t("bulk.unselectAll") : t("bulk.selectAll"), bulkAll.on ? t("bulk.selectAll") : t("bulk.unselectAll"))), h("button", { key: "trash", type: "button", className: "dsm-btn dsm-btn-secondary", onClick: function () { setModal("trash"); } }, t("trash.btn.open")), stopAllLeaseCount > 0 ? h("button", { key: "stopall", type: "button", className: "dsm-btn dsm-btn-danger-outline", disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllLeases }, t("scope.stopAll")) : null] }), anyLocked && !scopeIsSession() ? h("div", { key: "lockbanner", className: "dsm-feedback dsm-warning", role: "status" }, t("lock.banner")) : null,
-      // 锁定期间不显示场景那条长句：开关全是灰的，"改动会同步写进档案"没有落点，
-      // 两条并排还会互相矛盾（用户 2026-09-19）。
-      // 会话层不显示（同 MCP 页）：本层开关写的是会话覆盖，不同步档案。
-      // global 是常驻默认场景，不需要「进场景」提示。
-      (!anyLocked && sceneName && sceneName !== 'global' && !scopeIsSession()) ? h("div", { key: "scenebanner", className: "dsm-feedback dsm-warning", role: "status" }, t("scene.switch.banner", { scene: sceneName })) : null,
+        badge: (!anyLocked && sceneName && sceneName !== 'global' && !scopeIsSession())
+          ? h(HeadBadge, { label: t('scene.badge', { scene: sceneName }), title: t('scene.badge.title') })
+          : null,
+        actions: [
+          h("button", { key: "new", type: "button", className: "dsm-btn", disabled: anyLocked, onClick: openCreate }, t("btn.create")),
+          h("button", { key: "import", type: "button", className: "dsm-btn dsm-btn-secondary", disabled: anyLocked, onClick: function () { setResult(null); setUpload(null); setModal("import"); } }, t("btn.import")),
+          h(RowMenu, { key: "more", label: t("more.actions"), items: [
+            { key: "export", label: t("export.skills"), disabled: busy, onClick: function () { setResult(null); setModal("export"); } },
+            { key: "custom", label: t("btn.custom.add"), disabled: busy, onClick: function () { setResult(null); setCustomForm({ path: "", label: "" }); setModal("custom-add"); } },
+            { key: "bulk", label: bulkAll.on ? t("bulk.unselectAll") : t("bulk.selectAll"), title: t("bulk.head.title"), disabled: busy || scopeWriteLocked(anyLocked) || !bulkAll.targets.length, onClick: function () { submitBulk(bulkAll.targets, !bulkAll.on, null); } },
+            { key: "trash", label: t("trash.btn.open"), onClick: function () { setModal("trash"); } },
+            ...(stopAllLeaseCount > 0 ? [{ key: "stopall", label: t("scope.stopAll"), danger: true, disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllLeases }] : []),
+          ] }),
+        ] }),
       h(Toolbar, { key: "filters" }, h("input", { className: "dsm-control dsm-search", value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function (e) { setQuery(e.target.value); } }), h("div", { className: "dsm-source-filter" }, h(SourceSelect, { value: activeSource, options: options, onChange: setSource }))), undo && undo.scope == null ? h(UndoBar, { key: "undo", undo: undo, busy: busy, t: t, onUndo: undoBulk, onClose: dismissUndo }) : null, result && modal !== "import" ? h(Notice, { key: "result", kind: result.warning ? "warn" : result.ok ? "ok" : "err", text: result.text }) : null].concat((data.warnings || []).map(function (warning, index) { return h(Notice, { key: "warning-" + index, kind: "warn", text: translateError(t, warning) }); }), [snapshot.error ? h(Notice, { key: "error", kind: "err", text: snapshot.error }) : null,
       // 列表四态（REDESIGN §12.2，切片四）：加载 / 失败（EmptyState + 重试，只在完全没有
       // 旧数据时顶掉列表）/ 有数据。错误横幅照旧挂着 —— 它同时承担「有缓存数据时的错误」。

@@ -102,6 +102,8 @@ button.dsm-qty:disabled{cursor:default}
 .dsm-rowmenu-btn{display:inline-flex;width:26px;height:24px;align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsm-radius-s);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsm-rowmenu-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsm-rowmenu-btn:disabled{opacity:.45;cursor:default}
+/* 页头动作区的 ⋯ 与旁边 30px 次级按钮同高、同描边；菜单本身复用 RowMenu。 */
+.dsm-actions .dsm-rowmenu-btn{width:30px;height:30px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m)}
 /* 菜单里的危险项：红字 + 红色悬停底（用户 2026-10-16：「删除、移除键要是红色的」）。
    必须带 .dsm-select-menu 前缀 —— 单写 .dsm-option-danger 权重与 .dsm-option 相同，
    而 .dsm-option 那条 color 排在它**之后**，红字会被顶掉（第一版就是这么失效的）。 */
@@ -1310,6 +1312,7 @@ button.dsm-qty:disabled{cursor:default}
 .dsm-head{gap:12px}
 .dsm-head-main{display:flex;min-width:0;align-items:baseline;gap:12px}
 .dsm-head-desc{min-width:0;overflow:hidden;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;white-space:nowrap;text-overflow:ellipsis}
+.dsm-head-badge{flex:none}
 /* 统计框：一个描边容器内 N 格等分（各页 2-3 条），格间 1px 分隔线，数字与量词同排。 */
 .dsm-head-stats{display:flex;overflow:hidden;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-2)}
 .dsm-head-stat{display:flex;flex:1;min-width:0;align-items:baseline;gap:4px;padding:6px 12px;border-right:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden}

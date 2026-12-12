@@ -450,10 +450,9 @@
               open ? React.createElement('div', { className: 'dsm-source-body' }, g.items.map(renderRow)) : null)
           }
 
-          // 两颗批量键 2026-10-12 从工具条上移页头，紧挨「全选」（用户：「会话的恢复所选和
-          // 删除所选应该在上面导入、导出、全选旁边」）。选中态与它们强相关：在工具条上时
-          // 「先勾选、再回到上面找按钮」是两段视线；挨着「全选」则选完就地可点。
-          // 没选中时是 null —— 展进 actions 前先 concat 空数组，免得页头渲染出一个空槽。
+          // 两颗批量键在选中后常驻页头右侧。选中态与它们强相关：放在工具条时
+          // 「先勾选、再回到上面找按钮」是两段视线；没选中时是 null ——
+          // 展进 actions 前先 concat 空数组，免得页头渲染出一个空槽。
           // Toolbar 的 batch 槽随之空出来（不再传），空壳会把搜索框往里挤。
           var batchActions = selected.size > 0 ? [
             React.createElement('button', { key: 'restore', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy, onClick: function () { doUnarchiveBatch() } }, t('hist.btn.restoreSelected', { count: selected.size })),
@@ -462,12 +461,8 @@
 
           return React.createElement('section', { className: 'dsm-section' },
             // 页头一行化（REDESIGN §3 + §6）：导入 · 导出 · 全选 —— 会话没有创建语义，
-            // 整行全 ghost（§3.2.1 主操作恰好 0 颗实底）；统计内联。
-            // 「全选」2026-10-12 从工具条上移到页头、紧挨最后一颗页头键（用户：「全选移到
-            // 回收站旁边」，会话页没有回收站，就挨着「导出」）；工具条那一行让位给搜索框。
-            // 同日两颗批量键（恢复所选 / 删除所选）也上移到「全选」右边 —— 勾选与批量操作
-            // 是一件事，原先「先勾选、再回头去工具条找按钮」是两段视线（用户：「应该在上面
-            // 导入、导出、全选旁边」）。没选中时它们不出现，页头仍是原来三颗。
+            // 页头只常驻「导入」；导出与全选收进「更多」。勾选后出现的批量键
+            //（恢复所选 / 删除所选）仍常驻在页头右侧，没选中时不显示。
             React.createElement(PageHead, {
               title: t('tabs.sessions'),
               desc: t('sessions.desc'),
@@ -481,12 +476,18 @@
               ],
               actions: [
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: openImportPicker }, t('hist.btn.import')),
-                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: openExportPicker }, t('hist.btn.export')),
-                React.createElement('button', { key: 'all', type: 'button', className: 'dsm-btn dsm-btn-secondary dsm-btn-bulk', disabled: !filtered.length, onClick: function () { toggleAllVisible(visibleIds) } }, bulkPair(allVisible ? t('hist.deselectAll') : t('hist.selectAll'), allVisible ? t('hist.selectAll') : t('hist.deselectAll'))),
+                React.createElement(RowMenu, {
+                  key: 'more',
+                  label: t('more.actions'),
+                  items: [
+                    { key: 'export', label: t('hist.btn.export'), onClick: openExportPicker },
+                    { key: 'all', label: allVisible ? t('hist.deselectAll') : t('hist.selectAll'), disabled: !filtered.length, onClick: function () { toggleAllVisible(visibleIds) } },
+                  ],
+                }),
               ].concat(batchActions),
             }),
             // 工具条（REDESIGN §3.3，切片四换共享 Toolbar）：搜索 + 保留期住 children。
-            // batch 槽已空 —— 两颗批量键上移页头、挨着「全选」（见上），空槽不传，
+            // batch 槽已空 —— 两颗批量键选中后常驻页头（见上），空槽不传，
             // 免得渲染出一个没有内容的 .dsm-toolbar-batch 把搜索框往里挤。
             // 「已选 N 项」不另立一栏：两颗按钮各自带着份数（恢复所选 (152) / 删除所选 (152)），
             // 第三遍数字只会把这一行挤到折行（用户 2026-09-19：把「已选 152 项」删掉就有位置了）。

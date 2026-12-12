@@ -2440,7 +2440,7 @@
             .concat(wsCard ? [wsCard] : [])
             .concat(tail)
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头一行化（REDESIGN §3 + §6）：新增(实底) · 导入 · 导出 · 回收站；统计内联。
+            // 页头只常驻「新增 / 导入 / 自主记忆」；导出、全选、回收站与全部关闭收进「更多」。
             React.createElement(PageHead, {
               title: t('memory.title'),
               desc: t('memory.desc'),
@@ -2466,16 +2466,13 @@
                   ? [[String(evoConflicts), t('memory.stat.conflicts'), 'dsm-stat-over']]
                   : []),
               ],
+              badge: (!anyLocked && sceneName && sceneName !== 'global' && !scopeIsSession())
+                ? React.createElement(HeadBadge, { label: t('scene.badge', { scene: sceneName }), title: t('scene.badge.title') })
+                : null,
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy || anyLocked, onClick: function () { openCreate(sceneFilter || '') } }, t('memory.btn.new')),
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || anyLocked, onClick: function () { setResult(null); setImportScene('global'); setModal({ type: 'import' }) } }, t('memory.import')),
-                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || !exportableRules.length, onClick: function () { setResult(null); setExportState({ busy: false, result: null }) } }, t('export.memories')),
-                // 「全选」从工具条搬到页头、紧挨回收站左侧（用户 2026-10-12：「全选移到回收站
-                // 旁边」）。它管的是列表，但和「回收站」一样是**整页范围**的动作，跟其余页头键
-                // 同排读起来才成组；留在工具条会把搜索行挤窄，而那一行现在要让给搜索框。
-                React.createElement('button', { key: 'bulk', type: 'button', className: 'dsm-btn dsm-btn-secondary dsm-btn-bulk', disabled: busy || scopeWriteLocked(anyLocked) || !bulkIds.length, onClick: function () { setMemories(bulkIds, !bulkAllOn, null) } }, bulkPair(bulkAllOn ? t('bulk.unselectAll') : t('bulk.selectAll'), bulkAllOn ? t('bulk.selectAll') : t('bulk.unselectAll'))),
-                // 自主记忆：紧挨回收站左边（用户 2026-11-09）。原来那张平铺卡片搬进弹窗，
-                // 页头只留这一颗入口，记忆列表不再被它顶下去。
+                // 自主记忆是这一页的独立入口，保留常驻；导出 / 全选 / 回收站 / 全部关闭收进「更多」。
                 React.createElement('button', {
                   key: 'evo', type: 'button', className: 'dsm-btn dsm-btn-secondary' + (evoOn ? ' dsm-evo-head-on' : '') + (evoPending > 0 ? ' dsm-evo-head-pending' : ''),
                   // 有待确认时只换颜色、不再挂数字（用户 2026-11-11）：按钮上的角标会和
@@ -2483,20 +2480,24 @@
                   title: evoPending > 0 ? t('evo.pending.short', { count: evoPending }) : t('evo.title'),
                   onClick: function () { setResult(null); setEvoOpen(true) },
                 }, t('evo.title')),
-                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy, onClick: openTrash }, t('memory.trash.open')),
-                scopeLeaseKeys('memory').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllMemories }, t('scope.stopAll')) : null,
+                React.createElement(RowMenu, {
+                  key: 'more',
+                  label: t('more.actions'),
+                  items: [
+                    { key: 'export', label: t('export.memories'), disabled: busy || !exportableRules.length, onClick: function () { setResult(null); setExportState({ busy: false, result: null }) } },
+                    { key: 'bulk', label: bulkAllOn ? t('bulk.unselectAll') : t('bulk.selectAll'), disabled: busy || scopeWriteLocked(anyLocked) || !bulkIds.length, onClick: function () { setMemories(bulkIds, !bulkAllOn, null) } },
+                    { key: 'trash', label: t('memory.trash.open'), disabled: busy, onClick: openTrash },
+                    ...(scopeLeaseKeys('memory').length > 0
+                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllMemories }]
+                      : []),
+                  ],
+                }),
               ],
             }),
-            // 两条横幅（与 MCP / 技能 / 子智能体页同源、同位置、同顺序）：
-            // 锁定时只留锁定那条 —— 冻结期间"改动会同步写进场景档案"是句空话，两条并排
-            // 还会互相矛盾（用户 2026-09-19 指出：锁定时长的场景提示没必要出现）。
             anyLocked && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('lock.banner')) : null,
-            // 会话层不显示（同 MCP 页）：本层开关写的是会话覆盖，不同步档案。
-            // global 是常驻默认场景，不需要「进场景」提示。
-            (!anyLocked && sceneName && sceneName !== 'global' && !scopeIsSession()) ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('scene.switch.banner', { scene: sceneName })) : null,
             // 自主记忆已从本页移走：页头一颗按钮 → 弹窗（见下方 evoOpen）。
             // 工具条（REDESIGN §3.3 + §6 备注，切片四换共享 Toolbar）：搜索 + 场景筛选住 children。
-            // batch 槽已空 —— 「全选」上移页头（挨着回收站），预算上移统计格；空槽不传，
+            // batch 槽已空 —— 「全选」收进页头「更多」，预算上移统计格；空槽不传，
             // 免得渲染出一个没有内容的 .dsm-toolbar-batch 把搜索框往里挤。
             React.createElement(Toolbar, { key: 'filters' },
               React.createElement('input', { className: 'dsm-control dsm-search', type: 'text', placeholder: t('memory.search.placeholder'), value: query, onChange: function (e) { setQuery(e.target.value) } }),

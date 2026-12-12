@@ -736,7 +736,7 @@
             return data.subagents.filter(function (p) { return scopeFlag('subagents', String(p.name), p.enabled !== false).value }).length
           }, [data.subagents, scopeState])
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头一行化（REDESIGN §3 + §6）：新增(实底) · 导入 · 导出 · 回收站；统计内联。
+            // 页头只常驻「新增 / 导入」；导出、回收站与全部关闭收进「更多」。
             React.createElement(PageHead, {
               title: t('subagents.title'),
               desc: t('subagents.desc'),
@@ -746,20 +746,26 @@
                 [enabledCount + '/' + data.subagents.length, t('subagents.stat.total')],
                 [limitedCount + '/' + data.subagents.length, t('subagents.stat.limited')],
               ],
+              badge: (anyLocked !== true && sceneName && sceneName !== 'global' && !scopeIsSession())
+                ? React.createElement(HeadBadge, { label: t('scene.badge', { scene: sceneName }), title: t('scene.badge.title') })
+                : null,
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy || anyLocked, onClick: function () { openEditor(null) } }, t('subagents.new')),
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || anyLocked, onClick: function () { setResult(null); setModal({ type: 'import' }) } }, t('subagents.import')),
-                React.createElement('button', { key: 'export', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || !data.subagents.length, onClick: function () { setResult(null); setModal({ type: 'export' }) } }, t('export.subagents')),
-                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: function () { setTrash(true) } }, t('trash.btn.open')),
-                scopeLeaseKeys('subagents').length > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy || anyLocked, onClick: stopAllSubagents }, t('scope.stopAll')) : null,
+                React.createElement(RowMenu, {
+                  key: 'more',
+                  label: t('more.actions'),
+                  items: [
+                    { key: 'export', label: t('export.subagents'), disabled: busy || !data.subagents.length, onClick: function () { setResult(null); setModal({ type: 'export' }) } },
+                    { key: 'trash', label: t('trash.btn.open'), onClick: function () { setTrash(true) } },
+                    ...(scopeLeaseKeys('subagents').length > 0
+                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy || anyLocked, onClick: stopAllSubagents }]
+                      : []),
+                  ],
+                }),
               ],
             }),
             anyLocked === true && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('lock.banner')) : null,
-            // 锁定期间不显示场景那条长句：开关全是灰的，"改动会同步写进档案"没有落点，
-            // 两条并排还会互相矛盾（用户 2026-09-19）。
-            // 会话层不显示（同 MCP 页）：本层开关写的是会话覆盖，不同步档案。
-            // global 是常驻默认场景，不需要「进场景」提示。
-            (anyLocked !== true && sceneName && sceneName !== 'global' && !scopeIsSession()) ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('scene.switch.banner', { scene: sceneName })) : null,
             // 列表工具条（REDESIGN §3.3，切片四）：搜索住 children；本页无批量动作。
             React.createElement(Toolbar, null,
               React.createElement('input', {

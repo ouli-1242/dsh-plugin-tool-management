@@ -2096,7 +2096,7 @@
           var modeSceneLocked = !!(modeSceneObj && modeSceneObj.locked === true)
           var modeSummary = modeScene ? archiveSummary(data.archives[modeScene], modeScene) : ''
           return React.createElement('section', { className: 'dsm-section' },
-            // 页头一行化（REDESIGN §3 + §6）：新增(实底) · 开启提醒 · 回收站；统计内联。
+            // 页头只常驻「新建场景」；提醒开关、回收站与全部关闭收进「更多」。
             React.createElement(PageHead, {
               key: 'head',
               title: t('scenes.title'),
@@ -2108,15 +2108,23 @@
               ],
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy, onClick: openCreateScene }, t('memory.btn.newScene')),
-                // 进入场景前的提醒开关（用户 2026-09-23 裁定放在「回收站」左边）。按钮文字是
-                // **动作**：现在会弹 → 写「关闭提醒」；已经关掉 → 写「开启提醒」。
-                // 两个方向各取字面量键，不合成三元选词（词典键必须 t('字面量') 直传）。
-                React.createElement('button', {
-                  key: 'preview', type: 'button', className: 'dsm-btn dsm-btn-secondary', title: t('scenes.preview.toggle.title'),
-                  onClick: function () { saveEnterPreview(!enterPreview) },
-                }, enterPreview ? t('scenes.preview.toggle.off') : t('scenes.preview.toggle.on')),
-                React.createElement('button', { key: 'trash', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: function () { setTrash(true) } }, t('trash.btn.open')),
-                scopeSceneLeaseCount() > 0 ? React.createElement('button', { key: 'stopall', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: busy || sceneStats.locked > 0, onClick: stopAllScenes }, t('scope.stopAll')) : null,
+                // 提醒开关、回收站与「全部关闭」都是低频动作，收进同一颗「更多」。
+                React.createElement(RowMenu, {
+                  key: 'more',
+                  label: t('more.actions'),
+                  items: [
+                    {
+                      key: 'preview',
+                      label: enterPreview ? t('scenes.preview.toggle.off') : t('scenes.preview.toggle.on'),
+                      title: t('scenes.preview.toggle.title'),
+                      onClick: function () { saveEnterPreview(!enterPreview) },
+                    },
+                    { key: 'trash', label: t('trash.btn.open'), onClick: function () { setTrash(true) } },
+                    ...(scopeSceneLeaseCount() > 0
+                      ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy || sceneStats.locked > 0, onClick: stopAllScenes }]
+                      : []),
+                  ],
+                }),
               ],
             }),
             // 列表工具条（REDESIGN §3.3，切片四）：搜索住 children；场景页没有批量动作与筛选下拉。
