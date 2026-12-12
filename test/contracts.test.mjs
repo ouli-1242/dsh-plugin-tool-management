@@ -95,7 +95,7 @@ import { OP_REGISTRY, contradictoryEntries, frozenOps, isReadCall, opClassOf, st
 import { appendOverrideEntry } from '../lib/token-config.js'
 import { assertStamp, normalizeStamp, stampConflict, stampOfText } from '../lib/stale-write.js'
 import { searchMemories, snippetOf } from '../lib/memories/search.js'
-import { SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionStore } from '@deepseek-ai/dsh-session-store'
 import { buildSessionOps } from '../lib/ops/sessions.js'
 import { ArchiveWorkspaceRegistry } from '../lib/sessions/workspace.js'
 import { createHistoryDomain } from '../lib/sessions/history.js'
@@ -5476,9 +5476,9 @@ test('共享资源工具参数探针：server / uri 不在 required 时报警', 
 test('工具 schema 形状与 MCP 段排序位：形状变了要报出来', () => {
   const schemaSpec = CAPABILITY_SPECS.find((item) => item.id === 'tools.schema-list')
   assert.ok(schemaSpec && typeof schemaSpec.probe === 'function')
-  assert.equal(schemaSpec.probe({ schemas: () => [{ name: 'a' }] }), undefined)
-  assert.match(schemaSpec.probe({ schemas: () => [{}] }), /name/)
-  assert.match(schemaSpec.probe({ schemas: () => ({}) }), /数组/)
+  assert.equal(schemaSpec.probe({ getAll: () => [{ name: 'a' }] }), undefined)
+  assert.match(schemaSpec.probe({ getAll: () => [{}] }), /name/)
+  assert.match(schemaSpec.probe({ getAll: () => ({}) }), /数组/)
   const promptSpec = CAPABILITY_SPECS.find((item) => item.id === 'systemPrompt.mcp-section')
   assert.ok(promptSpec && typeof promptSpec.probe === 'function')
   assert.equal(promptSpec.probe({ getSectionOrder: () => 3100 }), undefined)
@@ -5643,9 +5643,9 @@ test('新增服务探针：缺成员 / 形状变化都在对应能力上报出�
   assert.match(sandboxPolicy({ resolve: () => { throw new Error('boom') } }), /boom/)
 
   const projection = probeOf('projection.cached-title')
-  assert.equal(projection({ cachedSnapshot: () => undefined, cachedPredecessorTitle: () => undefined }), undefined)
-  assert.match(projection({ cachedPredecessorTitle: () => undefined }), /cachedSnapshot/)
-  assert.match(projection({ cachedSnapshot: () => ({ values: null }), cachedPredecessorTitle: () => undefined }), /values/)
+  assert.equal(projection({ getProjectionsFromCache: () => undefined }), undefined)
+  assert.match(projection({}), /getProjectionsFromCache/)
+  assert.match(projection({ getProjectionsFromCache: () => ({ values: null }) }), /values/)
 
   const subagents = probeOf('subagents.runtime')
   // 判据是 `getProvider(name)`：两代宿主都有这个只读入口，而枚举名册的 `list()` 只在一代上有。
@@ -5697,9 +5697,9 @@ test('客户端 UI 契约与多文件 canary：标记都落在 lib/client.js，�
       assert.equal(marker.file, 'lib/client.js', `${pkg} 的 ${marker.needle} 应标明所在文件`)
     }
   }
-  // 服务端 canary 里也有非入口文件：tools/pre-execute 在 lib/pipeline.js。
+  // 服务端 canary 的入口文件随宿主构建变化：只钉事件名仍在契约表里，不钉具体文件。
   const tools = HOST_BEHAVIOR_CONTRACTS.find((item) => item.package === '@deepseek-ai/dsh-tools')
-  assert.equal(tools.markers.find((marker) => marker.needle === 'tools/pre-execute')?.file, 'lib/pipeline.js')
+  assert.ok(tools.markers.some((marker) => marker.needle === 'tools/pre-execute'))
 })
 
 test('观测包基线：office / sandbox / LibreOffice Kit 都登记，且没有重复包名', () => {
@@ -5710,7 +5710,7 @@ test('观测包基线：office / sandbox / LibreOffice Kit 都登记，且没有
     assert.ok(item, `缺少观测包 ${name}`)
     assert.equal(item.observed, true)
   }
-  assert.equal(HOST_PACKAGE_BASELINES.find((item) => item.name === '@deepseek-ai/libreoffice-kit').baselineVersion, '0.2.3')
+  assert.equal(HOST_PACKAGE_BASELINES.find((item) => item.name === '@deepseek-ai/libreoffice-kit').baselineVersion, '0.2.5')
 })
 
 test('目录上限：夹取语义是"0 / 非法回出厂"，合法值夹进范围；上限走函数式时按次求值', async () => {

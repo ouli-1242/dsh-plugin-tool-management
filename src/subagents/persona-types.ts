@@ -91,7 +91,7 @@ export interface PersonaDoc {
    *
    * 前置条件（缺任一，官方在启动时抛错，见 `index.js:1986-1997` / `3161`）：
    *   · 宿主加载了 session persistence 与 session query（`CONTINUATION_UNAVAILABLE` / `PERSISTENCE_UNAVAILABLE`）；
-   *   · provider 具备 `prepareContinuable`（两个进程内 provider 都有）；
+   *   · provider 声明了 `continuable`（两个进程内 provider 都是）；
    *   · 未超过容量上限 `maxActiveSubagents`（宿主 `dsh-subagent` 配置，默认 8）。
    */
   continuable?: boolean

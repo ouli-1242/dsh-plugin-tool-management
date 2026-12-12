@@ -224,7 +224,7 @@ export const HOST_BEHAVIOR_CONTRACTS: readonly HostModuleContract[] = [
       { needle: 'getAll', why: '工具清单读取入口（MCP 工具计数）' },
       { needle: 'checkGuards', why: '执行守卫分发入口（停用工具与逐会话开关的执行侧拦截）' },
       { needle: 'tools/change', why: '工具表变化事件（可见性重排的触发点）' },
-      { needle: 'tools/pre-execute', why: '工具执行前 waterfall（三个确认门与停用裁决）', file: 'lib/pipeline.js' },
+      { needle: 'tools/pre-execute', why: '工具执行前 waterfall（三个确认门与停用裁决）' },
     ],
     manual: '只能证明守卫分发入口与事件名还在；守卫在真实调用链里是否被调到、exec 载荷字段是否仍是 name / arguments / agent 无法在不触发工具调用的情况下验证。',
   },
@@ -261,14 +261,21 @@ export const HOST_BEHAVIOR_CONTRACTS: readonly HostModuleContract[] = [
     impact: '注入表面的事件定位与去重会失配；自主记忆的后台复习不再被触发',
     markers: [
       { needle: 'SessionSeq', why: '会话事件序号（注入表面按它定位事件）' },
-      { needle: 'deriveMessages', why: '模型可见消息的公开出口（注入表面按它读各域最新正文）' },
-      { needle: 'eventAt', why: '同步事件读取（deriveMessages 缺席时的兜底路径）' },
       // 自主记忆的冷路径只认这三个事件名：压缩触发复习、请求头给模型路由、真人消息喂证据缓存。
       // 任何一个改名，对应那一段会**静默失效** —— 复习不触发 / 复习拿不到路由 / 引句核对
       // 永远降级，日志里只有我们自己写的那几行。
       { needle: 'compaction/summary', why: '压缩事件名（后台复习唯一的触发点）' },
       { needle: 'request/header', why: '请求头事件名（复习用这一轮的模型路由）' },
       { needle: 'user/message', why: '用户消息事件名（证据缓存，逐字引句核对）' },
+    ],
+  },
+  {
+    package: '@deepseek-ai/dsh-session-store',
+    feature: '会话消息与事件读取',
+    impact: '注入表面的事件定位与去重会失配',
+    markers: [
+      { needle: 'deriveMessages', why: '模型可见消息的公开出口（注入表面按它读各域最新正文）' },
+      { needle: 'eventAt', why: '同步事件读取（deriveMessages 缺席时的兜底路径）' },
     ],
   },
   {

@@ -81,7 +81,7 @@ export async function childPresetDefinition(parentAgent: any, persona: PersonaDo
   const roster = presetRosterOf(parentCtx)
   if (!roster || typeof roster.composedPreset !== 'function' || typeof roster.readDocument !== 'function' || typeof roster.register !== 'function') {
     throw new Error(
-      'this host lacks the agent-preset read/register API, so no standalone persona can be created for the subagent; upgrade to DSH >= 0.2.1 and enable the agentPresets service',
+      'this host lacks the agent-preset read/register API, so no standalone persona can be created for the subagent; upgrade DSH and enable the agentPresets service',
     )
   }
   const parentPresetId = String(roster.composedPreset(parentCtx) ?? '')
