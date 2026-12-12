@@ -25,6 +25,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as semver from 'semver'
+import { EXPECTED_PEER_RANGE } from './host-ranges.js'
 import { CAPABILITY_SPECS, type CapabilitySpec } from './capability-specs.js'
 import { BARE_HOST_MODULE_CONTRACTS, HOST_BEHAVIOR_CONTRACTS, HOST_CLIENT_UI_CONTRACTS, type HostModuleContract } from './host-contracts.js'
 import { manualReviewItems } from './manual-review.js'
@@ -122,41 +123,9 @@ export function isSourceInstall(): boolean {
 }
 
 /**
- * peer range 与已验证版本。
- *
- * 官方预发布走 `x.y.z-alpha.N` / `x.y.z-rc.N` 渠道，而 semver 有一条硬规则：**带 prerelease
- * 标签的版本，只有在"同 [major,minor,patch] 元组"的比较器也带 prerelease 标签时才能匹配**。
- * 所以 `>=0.2.2-rc.2` 匹配不了 `0.3.0-rc.1`，`^0.2.2-rc.2` 也匹配不了它 —— 范围只能
- * **逐段写**，一代一段。
- *
- * 但「逐段写」不等于「把历史各代累积起来」。累积成 `0.2.1 || 0.2.2 || 0.2.3` 三代并集，
- * 等于向 npm 声明「支持 0.2.1 起的每一代」。而本插件的代码只按当前代的契约写过
- * （工具准入、Session Projection 注册、子代理创建语义这几处都动过会静默改行为的语义），
- * 在更早的宿主上从未验证。那种声明最坏的后果不是"装不上"，而是"装上了、大部分能用、
- * 某几个动作悄悄失效"—— 用户无法判断是插件问题还是版本问题。
- *
- * 所以现在**只声明当前适配的这一代**。旧宿主不是没人管：插件的老版本自己带着老范围，用户装
- * 对应版本即可（`dsh plugin add dsh-plugin-tool-management@<老版本号>`）。装上被拒 + 一版新适配，
- * 优于装上然后部分功能悄悄失效。
- *
- * 上界**必须写**（`<0.3.1`）：`^` 不能用 —— 它把上界放宽到 `<0.4.0`，等于声明 0.3.1 起的下一代
- * 也受支持，而跨 minor 的契约变化正是这个范围要挡的东西。
- *
- * 三处（本文件的常量、`package.json` 的 `engines.dsh`、11 个 peer）是**同一个字符串**，
- * 并由 `test/contracts.test.mjs` 的断言钉住 —— 漂移会让"界面/doctor 报的范围"与"安装期实际
- * 校验的范围"各说各话，而两者都自称是插件的兼容范围。同一条断言现在还钉住「只有一段」，
- * 防止范围再被追加成多代并集。
- *
- * 下界写在 `0.3.0-rc.1`，是**适配声明**而不是 semver 的要求：同元组内的 alpha / rc 本来
- * 就被一个分支覆盖（`docs/HOST-ADAPT.md` §2.2）。更早的预发布没验证过，抬下界让安装期
- * 直接拒掉，而不是装上之后部分功能悄悄失效。
- *
- * 已知且**无法**用 range 消除的缺口（如实标注）：尚未枚举的新元组（如 `0.3.1-rc.1`）
- * 在 npm7+ 下会触发 ERESOLVE 告警。这不是写法问题 —— semver 规则决定了不存在能匹配
- * "任意未来 prerelease"的 range。缓解方式：官方跨代时同步改这一段（同时改
- * `VERIFIED_HOST_VERSION`），以及 `--legacy-peer-deps` 这条逃生门。
+ * 兼容范围的两个口径与理由在 `host-ranges.ts`。这里再出口，保持 `probe.js` 的公开面不变。
  */
-export const EXPECTED_PEER_RANGE = '>=0.3.0-rc.1 <0.3.1'
+export { EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } from './host-ranges.js'
 /**
  * peer range 的下界。用 `semver.minVersion` 从 EXPECTED_PEER_RANGE 派生，避免两处手写漂移；
  * 手写正则只认 `-rc.N`，遇到 `-alpha.N` 会漏掉预发布段，退化成整代版本号。

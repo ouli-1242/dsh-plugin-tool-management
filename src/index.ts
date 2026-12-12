@@ -85,7 +85,10 @@ import { buildEvolutionOps, type InjectBytesReport } from './ops/evolution.js'
 import { installSceneLinkage } from './scene-linkage.js'
 // 访问令牌的宿主侧配置读写（从本文件 apply 闭包整段抽出，依赖显式传参）。
 import { createTokenConfig } from './token-config.js'
-import { EXPECTED_MIN_HOST_VERSION, EXPECTED_PEER_RANGE, VERIFIED_HOST_VERSION, summarize } from './compat/probe.js'
+import { summarize } from './compat/probe.js'
+import { hostModeInfo, runningHostVersion } from './compat/host-mode.js'
+import { applyUpdateOnly } from './update-only.js'
+import { hostUpdateSources } from './update-sources.js'
 import { checkPatchWrite, notePatchWriteWarning, takePatchGuardWarnings } from './compat/patch-dialect.js'
 import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
 import { assessPresetReach, injectionFactsOf, presetRosterOf, readCompositionFacts, reachNoticeForAgent } from './compat/preset-reach.js'
@@ -299,6 +302,13 @@ export default {
     // 装载失败；在桌面版上那等于应用起不来。这里把异常收在插件内，记一条降级后返回 ——
     // 中断点之后的功能本轮不注册，但这之前的（以及宿主自身）照常工作。
     try {
+    // 先判宿主模式：仅更新模式不能走下面的布局迁移 / cookie 清理 / 服务装配 —— 它们都会写。
+    // 模式按版本号判定，不看能力探测结果：同名成员改语义时探测发现不了，只有版本边界可靠。
+    const host = hostModeInfo()
+    if (host.mode === 'update-only') {
+      applyUpdateOnly({ ctx, config, webServer: ctx.webServer, host, injects: INJECT_SERVICES })
+      return
+    }
     // 布局迁移必须**先于任何读盘**：hub 内的旧名（`agents-md/` → `prompts/` 等）与
     // `$DSH_HOME` 根下的插件侧车 / 日志 / patch 备份，都要在服务读它们之前搬到位。
     // 同步执行：一次性的几次 stat/rename，换来「没有并发窗口」；失败只跳过该项，不抛错。
@@ -3170,6 +3180,8 @@ export default {
       // 此前只有时间戳，用户必须自己记得"我什么时候重启的"才能解读它。
       pid: process.pid,
       hostStartedAt: Date.now() - Math.round(process.uptime() * 1000),
+      mode: host.mode,
+      hostVersion: host.hostVersion,
     }).catch((e) => { ctx.logger?.warn?.('mount heartbeat write failed: ' + message(e)) })
     // B3 符号断言：probe.ts 的 unwrap 用硬编码的 `Symbol.for('cordis.original')`，与 cordis
     // 导出的 `symbols.original` 必须是同一个符号。不是的话，探针会把代理当原始对象、身份判定失真。
@@ -4990,60 +5002,10 @@ export default {
       stateDir: hubPath(),
       current: PKG_VERSION,
       currentEngines: PKG_DSH_RANGE,
-      // 下载源跟宿主走：`configuredRegistries` 是宿主安装器自己的配置源（第一源 + fallback），
-      // `fastest()` 是宿主插件页用的双源测速。两个都软取 —— 服务没挂载或字段不在
-      // 就返回 null，更新检查退回 npm 官方单源，不因为取不到宿主服务而失败。
-      //
-      // **先读 `configuredRegistries` 属性，不先调 `registries()`**：后者每次都会 spawn
-      // `pnpm config get registry`（宿主默认 20 秒超时），而更新检查只等 2.5 秒 —— 冷启动时
-      // 会把用户显式配置的私有源丢掉。属性里已经有显式源时不需要 pnpm 的 `resolved`；
-      // 只有「没配置第一源、也没有 fallback」的 `.npmrc`-only 机器才回退去问宿主。
-      registries: async () => {
-        try {
-          const manager = ctx.get('pluginManager') as {
-            configuredRegistries?: { registry?: unknown; fallbackRegistries?: unknown }
-            registries?: () => Promise<unknown>
-          } | undefined
-          if (!manager) return null
-          const direct = manager.configuredRegistries
-          if (direct && typeof direct === 'object') {
-            const fallback = Array.isArray(direct.fallbackRegistries)
-              ? direct.fallbackRegistries.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-              : []
-            const registry = typeof direct.registry === 'string' && direct.registry.trim() !== '' ? direct.registry : null
-            if (registry !== null || fallback.length > 0) {
-              return { registry, fallbackRegistries: fallback, resolved: null }
-            }
-          }
-          if (typeof manager.registries !== 'function') return null
-          const raw = await manager.registries() as
-            { registry?: unknown; fallbackRegistries?: unknown; resolved?: unknown } | null
-          if (!raw || typeof raw !== 'object') return null
-          const fallback = Array.isArray(raw.fallbackRegistries)
-            ? raw.fallbackRegistries.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-            : []
-          return {
-            registry: typeof raw.registry === 'string' && raw.registry.trim() !== '' ? raw.registry : null,
-            fallbackRegistries: fallback,
-            resolved: typeof raw.resolved === 'string' && raw.resolved.trim() !== '' ? raw.resolved : null,
-          }
-        } catch { return null }
-      },
-      fastest: async () => {
-        try {
-          const probe = ctx.get('pluginRegistryProbe') as { fastest?: () => Promise<unknown> } | undefined
-          if (!probe || typeof probe.fastest !== 'function') return null
-          const answer = await probe.fastest()
-          return typeof answer === 'string' && answer.trim() !== '' ? answer : null
-        } catch { return null }
-      },
-      hostVersion: () => {
-        try {
-          const registry = history.getSessionsRegistry()
-          const capabilities = registry && typeof registry.capabilities === 'function' ? registry.capabilities() : undefined
-          return capabilities && capabilities.identity ? String(capabilities.identity.version || '') : null
-        } catch { return null }
-      },
+      // 下载源跟宿主走；读取口径与仅更新模式共用（见 `update-sources.ts`）。
+      ...hostUpdateSources(ctx),
+      // 与模式判定同一个版本读取器，避免「页面按 A 判模式、更新检查按 B 找版本」。
+      hostVersion: () => runningHostVersion(),
       profile: () => cached?.profileName,
     })
     // 预热不 await：更新检查失败（无网 / 代理 / registry 故障）不影响任何启动路径。

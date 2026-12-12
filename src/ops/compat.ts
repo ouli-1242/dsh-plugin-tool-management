@@ -20,6 +20,7 @@ import {
   type OperationName,
   type RouteDecision,
 } from '../compat/probe.js'
+import { hostModeInfo } from '../compat/host-mode.js'
 import { INJECT_DOMAIN_KEYS } from '../context-inject.js'
 import { MCP_TOOL_PREFIX, toolSchemasOf } from '../host-names.js'
 import { assessPresetReach, readPatchCarrierPresence, type PresetRosterLike, type ReachContext } from '../compat/preset-reach.js'
@@ -123,6 +124,7 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
     'compat-status': async (args: any) => {
       const force = Boolean(args && args.refresh)
       try {
+        const hostInfo = hostModeInfo()
         const registry = deps.getSessionsRegistry()
         const assessment = registry && typeof registry.capabilities === 'function'
           ? registry.capabilities(force)
@@ -131,6 +133,11 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
           return {
             ok: true,
             host: { version: 'unknown' },
+            mode: hostInfo.mode,
+            hostVersion: hostInfo.hostVersion,
+            verifiedVersion: hostInfo.verifiedVersion,
+            supportedHostRange: hostInfo.supportedRange,
+            installHostRange: hostInfo.installRange,
             findings: [],
             degraded: [],
             blockers: ['归档服务未挂载：无法探测宿主能力'],
@@ -198,8 +205,12 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
           degraded,
           blockers: assessment.identity.blockers,
           mayDelete: assessment.mayDelete,
+          mode: hostInfo.mode,
+          hostVersion: hostInfo.hostVersion,
           verifiedVersion: VERIFIED_HOST_VERSION,
+          supportedHostRange: hostInfo.supportedRange,
           expectedPeerRange: EXPECTED_PEER_RANGE,
+          installHostRange: hostInfo.installRange,
           minHostVersion: EXPECTED_MIN_HOST_VERSION,
           generatedAt: assessment.generatedAt,
           summary: summaryMerged,
@@ -597,14 +608,22 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
     // —— op 本身成功了，答案就是"不知道"；用 `ok:false` 会让界面把它当成一条错误横幅。
     'update-status': async (args: any) => {
       const checker = deps.updateChecker
+      const hostInfo = hostModeInfo()
+      const modeFields = {
+        mode: hostInfo.mode,
+        hostVersion: hostInfo.hostVersion,
+        verifiedVersion: hostInfo.verifiedVersion,
+        supportedHostRange: hostInfo.supportedRange,
+        installHostRange: hostInfo.installRange,
+      }
       if (!checker) {
-        return { ok: true, status: 'unknown', current: null, host: null, newest: null, bestCompatible: null, source: null, command: null, checkedAt: null, fromCache: false, error: '更新检查未接线' }
+        return { ok: true, status: 'unknown', current: null, host: null, newest: null, bestCompatible: null, source: null, command: null, checkedAt: null, fromCache: false, error: '更新检查未接线', ...modeFields }
       }
       try {
         // `ok` 刻意放在最后覆盖：op 本身成功，答案由 `status` 表达（含 `unknown`）。
-        return { ...(await checker.check(Boolean(args && args.refresh))), ok: true }
+        return { ...(await checker.check(Boolean(args && args.refresh))), ok: true, ...modeFields }
       } catch (e) {
-        return { ok: true, status: 'unknown', current: null, host: null, newest: null, bestCompatible: null, source: null, command: null, checkedAt: null, fromCache: false, error: deps.message(e) }
+        return { ok: true, status: 'unknown', current: null, host: null, newest: null, bestCompatible: null, source: null, command: null, checkedAt: null, fromCache: false, error: deps.message(e), ...modeFields }
       }
     },
   }

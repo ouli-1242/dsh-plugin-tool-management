@@ -20,6 +20,9 @@
         // 结果存**会话级**（`updateProbe`）：设置面板每次打开都会重挂本组件，重挂不该把
         // 「更新」抹掉，也不该每次都去读一遍盘。
         var updateProbe = { info: null, asked: false }
+        // 宿主模式（完整 / 仅更新）与首次判定结果。会话级缓存：设置面板每次打开都会重挂，
+        // 重挂不该重新探测；宿主换版本要重启，那时页面本来就会重载。
+        var hostModeProbe = { mode: null, info: null }
 
         function FeedbackLinks() {
           var st = React.useState({ busy: false, info: updateProbe.info })
@@ -153,6 +156,29 @@
                   onClick: copyCommand,
                 }, copied ? t('update.install.copied') : t('update.install.copy'))))
               : null)
+        }
+
+        /**
+         * 仅更新模式：宿主版本不在完整功能范围内时，设置面板只剩版本号、升级键与一句说明。
+         *
+         * 不渲染页签与任何管理页：服务端在这条模式里只注册了 `update-status` / `plugin-version`，
+         * 其余 op 会 404；先渲染再报错只会让用户以为功能坏了。
+         */
+        function UpdateOnlySection() {
+          var info = hostModeProbe.info || {}
+          var host = String(info.hostVersion || info.host || '?')
+          var supported = String(info.supportedHostRange || '')
+          var verified = String(info.verifiedVersion || '')
+          return React.createElement('section', { className: 'dsm-section' }, [
+            React.createElement('div', { key: 'head', className: 'dsm-panel-head' },
+              React.createElement(FeedbackLinks, null)),
+            React.createElement('div', { key: 'notice', className: 'dsm-feedback dsm-warning' }, [
+              React.createElement('p', { key: 'title', className: 'dsm-help' },
+                React.createElement('strong', null, t('updateOnly.title'))),
+              React.createElement('p', { key: 'body', className: 'dsm-help' },
+                t('updateOnly.body', { host: host, supported: supported, verified: verified })),
+            ]),
+          ])
         }
 
         // MCP 服务页：与 Skills 页共用 dsm-* 设计语言（统计卡 / 筛选 / 分组卡片 / 模态框）。
@@ -2545,6 +2571,29 @@
 
         // 「工具」设置页：一个侧栏项，内部 tab 切换 场景 / MCP / 技能 / 子智能体 / 提示词 / 记忆 / 会话。
         function ToolsSection() {
+          // 先问服务端这次是完整模式还是仅更新模式。服务端按宿主版本判定；客户端不自己猜。
+          var modeState = React.useState(hostModeProbe.mode)
+          var hostMode = modeState[0], setHostMode = modeState[1]
+          React.useEffect(function () {
+            if (hostModeProbe.mode !== null) return undefined
+            var alive = true
+            apiCall('update-status', {}).then(function (r) {
+              var mode = r && r.ok && r.mode === 'update-only' ? 'update-only' : 'full'
+              hostModeProbe.mode = mode
+              // 顺手把这次读数交给右上角的更新键，避免它为同一份结论再请求一次。
+              if (r && r.ok) {
+                hostModeProbe.info = r
+                updateProbe.info = r
+                updateProbe.asked = true
+              }
+              if (alive) setHostMode(mode)
+            }).catch(function () {
+              // 路由读不到时退回完整模式：此时完整面板也会各自报错，但不会把正常宿主误锁成只读。
+              hostModeProbe.mode = 'full'
+              if (alive) setHostMode('full')
+            })
+            return function () { alive = false }
+          }, [])
           var tabState = React.useState('scenes')
           var active = tabState[0], setActive = tabState[1]
           // 把切页签的能力登记给模块作用域：任何页面里的「填写令牌」按钮都走这里跳过来
@@ -2661,6 +2710,12 @@
             desc.set.call(search, '')
             search.dispatchEvent(new Event('input', { bubbles: true }))
           }
+          // 模式还没回来时先不给完整面板：仅更新宿主上它会把十几个管理 op 全打一遍 404。
+          if (hostMode === null) {
+            return React.createElement('section', { className: 'dsm-section' },
+              React.createElement('div', { className: 'dsm-feedback' }, t('updateOnly.checking')))
+          }
+          if (hostMode === 'update-only') return React.createElement(UpdateOnlySection, null)
           // 子节点用**带 key 的数组**给（而不是并列的三个实参）：并列实参会退化成按位置
           // 认子节点，令牌提示一出现/消失就把 `page` 换一个位置 → React 把整页卸载重挂
           // （页面状态与列表全丢，看起来像"页面自己刷新了"）。带 key 之后位置永远稳定。
