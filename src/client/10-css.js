@@ -4,6 +4,7 @@
       '.dsm-version{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;letter-spacing:.3px;line-height:1}' +
       '.dsm-row-hint{grid-column:1/-1;margin:-4px 0 8px;color:var(--dsm-warn);font-size:12px;line-height:16px}' +
       '.dsm-tools{display:flex;flex-direction:column;gap:8px}' +
+      '.dsm-tool-search{margin-bottom:8px}' +
       '.dsm-tool{padding:8px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1)}' +
       '.dsm-tool-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px;font-weight:400;word-break:break-all}' +
       '.dsm-tool-name-row{display:flex;align-items:center;gap:8px}' +

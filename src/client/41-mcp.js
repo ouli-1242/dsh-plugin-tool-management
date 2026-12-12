@@ -203,6 +203,8 @@
           // 表单的本地校验结果（不塞进 formModal：那对象是发给服务端的 payload 形状）。
           const [formError, setFormError] = React.useState(null)
           const [detail, setDetail] = React.useState(null)
+          // 工具列表的本地搜索：只影响详情弹窗内的渲染，不发给服务端。
+          const [toolQuery, setToolQuery] = React.useState('')
           // 详情弹窗的请求序号：见 openDetail / closeDetail（晚到响应不得复活弹窗）。
           const detailSeqRef = React.useRef(0)
           const [confirmRow, setConfirmRow] = React.useState(null)
@@ -740,6 +742,7 @@
             // 请求序号（每次开窗 +1）：两处详情弹窗共用同一份 `detail`，连点两台服务器时
             // 先发的响应可能后到并覆盖后发的那份 —— 序号对不上就丢弃。
             const seq = ++detailSeqRef.current
+            setToolQuery('')
             setDetail({ row, loading: true, error: null, tools: [], disabledState: 'ok' })
             apiCall('mcpm-tools', { serverName: row.serverName }).then((res) => {
               if (seq !== detailSeqRef.current) return
@@ -1007,24 +1010,14 @@
                 meta.push(leaseTag({ t: mt, tagKey: 'intent', domain: 'mcp', key: rowName, runtime: true }))
               }
             }
-            // 行尾：一颗常驻动作 + 一颗 ⋯（用户 2026-10-16：「详情」要留边框）。
-            // 「详情」是只读动作，锁定期间照常可用；编辑 / 删除进菜单，删除在菜单里红字。
+            // 行尾只留一颗设置图标（对照官方连接器行）：详情、工具开关、编辑与删除都从这一处进入。
             const actions = [
-              React.createElement('button', { key: 'detail', type: 'button', className: 'dsm-btn dsm-btn-quiet', onClick: () => openDetail(row) }, mt('mcp.btn.detail')),
+              React.createElement('button', {
+                key: 'detail', type: 'button', className: 'dsm-btn dsm-btn-quiet dsm-btn-icon',
+                'aria-label': mt('mcp.btn.detail'), title: mt('mcp.btn.detail'),
+                onClick: () => openDetail(row),
+              }, React.createElement(SettingsIcon)),
             ]
-            if (editable) actions.push(React.createElement(RowMenu, {
-              key: 'menu',
-              label: mt('row.menu', { name: row.serverName }),
-              items: [
-                { key: 'edit', label: mt('mcp.btn.edit'), disabled: actDisabled, onClick: () => openEdit(row) },
-                { key: 'remove', label: mt('mcp.btn.remove'), danger: true, disabled: actDisabled, onClick: () => setConfirmRow(row) },
-                // 全局层的「全部关闭」：只在真有其他对话 / 工作区在临时用它时出现（没有租约时
-                // 普通开关就能停，菜单不必多一项）。它是一次性动作，不在菜单里留「恢复启用」。
-                // 会话层没有这一项 —— 会话只能"看不到它"，停整台机器是全局动作。
-                // 放在**最后**（删除下面）：它是停机动作，不是这一行的日常操作（用户 2026-11-06）。
-                ...(scopeIsSession() || scopeLeaseCount('mcp', String(row.serverName || row.id)) <= 0 ? [] : [{ key: 'intent-stop', label: mt('mcp.intent.stop'), danger: true, disabled: actDisabled, onClick: () => setStopConfirm(row) }]),
-              ],
-            }))
             return React.createElement(ListRow, {
               key: row.id,
               // 行首状态点只剩连接态一个（体检态那枚随体检一起删）：它的 title 就是
@@ -1124,6 +1117,10 @@
           // 结果整台服务器临时跑起来。服务器开关本身仍可在本层打开（按租约临时运行）。
           const detailServerHidden = !!detail && scopeIsSession() &&
             !scopeFlag('mcp', String(detail.row.serverName || detail.row.id), serverGlobalOn(detail.row)).value
+          const toolFilter = toolQuery.trim().toLowerCase()
+          const visibleTools = detail
+            ? (detail.tools || []).filter((tool) => !toolFilter || (tool.name + ' ' + (tool.description || '')).toLowerCase().includes(toolFilter))
+            : []
           const toolListNode = detail && (detail.loading
             ? React.createElement('div', { className: 'dsm-help' }, mt('mcp.tools.loading'))
             : detail.error
@@ -1133,8 +1130,15 @@
                 : React.createElement(React.Fragment, null,
                     // 停用表读不出来：所有开关都会是灰的，先解释为什么，别让用户以为是自己关的。
                     detailToolsUnknown ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, mt('mcp.tools.stateUnknown')) : null,
-                    React.createElement('div', { className: 'dsm-help' }, mt('mcp.tools.note')),
-                    React.createElement('div', { className: 'dsm-tools' }, (detail.tools || []).map((tool) => React.createElement('div', { className: 'dsm-tool' + ((detailServerHidden ? false : toolFlag(detail.row, tool).value) === false ? ' dsm-tool-off' : ''), key: tool.name },
+                    React.createElement('input', {
+                      className: 'dsm-control dsm-search dsm-tool-search',
+                      value: toolQuery,
+                      'aria-label': mt('mcp.tools.search'),
+                      placeholder: mt('mcp.tools.search.placeholder'),
+                      onChange: (ev) => setToolQuery(ev.target.value),
+                    }),
+                    visibleTools.length === 0 ? React.createElement('div', { className: 'dsm-help' }, mt('mcp.tools.noMatch')) : null,
+                    React.createElement('div', { className: 'dsm-tools' }, visibleTools.map((tool) => React.createElement('div', { className: 'dsm-tool' + ((detailServerHidden ? false : toolFlag(detail.row, tool).value) === false ? ' dsm-tool-off' : ''), key: tool.name },
                       React.createElement('div', { className: 'dsm-tool-name-row' },
                         React.createElement('div', { className: 'dsm-tool-name' }, tool.name),
                         // 描述来自「已知工具」缓存（服务器未运行）→ 标明是旧数据，不假装实时。
@@ -1194,8 +1198,7 @@
                 formError ? React.createElement(Notice, { kind: 'error', text: formError }) : null,
               React.createElement('label', { className: 'dsm-field' },
                 React.createElement('span', { className: 'dsm-label' }, mt('mcp.field.serverName')),
-                React.createElement('input', { className: 'dsm-control', value: formModal.serverName, placeholder: 'e.g. github', onChange: setFormField('serverName') }),
-                React.createElement('span', { className: 'dsm-help' }, mt('mcp.field.serverName.hint'))),
+                React.createElement('input', { className: 'dsm-control', value: formModal.serverName, placeholder: 'github', onChange: setFormField('serverName') })),
               // 传输方式用分段控件而不是下拉（用户 2026-10-15）：只有 stdio /
               // streamable-http 两个互斥值，下拉要多点一下才能看见全部选项，
               // 且选中态只占一行里的一小条。与「重名处理」「提示词类型」同款。
@@ -1214,16 +1217,15 @@
                 React.createElement(SourceSelect, {
                   value: formModal.level,
                   options: [
-                    { value: 'global', label: mt('mcp.field.level.global', { path: state.paths ? state.paths.global : '~/.dsh/cordis.patch.yml' }) },
-                    { value: 'project', label: mt('mcp.field.level.project', { path: state.paths ? state.paths.project : 'profiles/*/cordis.patch.yml' }) },
+                    { value: 'global', label: mt('mcp.level.global'), title: mt('mcp.field.level.global', { path: state.paths ? state.paths.global : '~/.dsh/cordis.patch.yml' }) },
+                    { value: 'project', label: mt('mcp.level.project'), title: mt('mcp.field.level.project', { path: state.paths ? state.paths.project : 'profiles/*/cordis.patch.yml' }) },
                   ],
                   onChange: (value) => setFormValue('level', value),
                 })),
               formModal.transport === 'streamable-http'
                 ? React.createElement('label', { className: 'dsm-field' },
                     React.createElement('span', { className: 'dsm-label' }, mt('mcp.field.url')),
-                    React.createElement('input', { className: 'dsm-control', value: formModal.url, placeholder: 'https://host/mcp', onChange: setFormField('url') }),
-                    React.createElement('span', { className: 'dsm-help' }, mt('mcp.field.url.hint')))
+                    React.createElement('input', { className: 'dsm-control', value: formModal.url, placeholder: 'https://host/mcp', onChange: setFormField('url') }))
                 : React.createElement(React.Fragment, null,
                     React.createElement('label', { className: 'dsm-field' },
                       React.createElement('span', { className: 'dsm-label' }, mt('mcp.field.command')),
@@ -1259,6 +1261,14 @@
 
           const detailStatus = detail ? liveStatus(detail.row) : null
           const detailHint = detail ? liveHint(detail.row) : null
+          // 详情弹窗底部：编辑 / 删除只在服务端可写时出现；「全部关闭」只在有租约时出现。
+          const detailActionsNode = detail && detail.row.level !== 'loader' && React.createElement('div', { className: 'dsm-modal-actions dsm-modal-actions-split' },
+            React.createElement('div', { className: 'dsm-feedback-row' },
+              React.createElement('button', { key: 'remove', type: 'button', className: 'dsm-btn dsm-btn-danger-outline', disabled: state.locked === true || busy !== null, onClick: () => { const row = detail.row; closeDetail(); setConfirmRow(row) } }, mt('mcp.btn.remove')),
+              !scopeIsSession() && scopeLeaseCount('mcp', String(detail.row.serverName || detail.row.id)) > 0
+                ? React.createElement('button', { key: 'stop', type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: state.locked === true || busy !== null, onClick: () => { const row = detail.row; closeDetail(); setStopConfirm(row) } }, mt('mcp.intent.stop'))
+                : null),
+            React.createElement('button', { key: 'edit', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: state.locked === true || busy !== null, onClick: () => { const row = detail.row; closeDetail(); openEdit(row) } }, mt('mcp.btn.edit')))
           // 令牌没过的提示面板。**页面上一份、详情弹窗里也要有一份** —— 用户是在弹窗里点的
           // 「显示密钥」，而提示此前只长在弹窗背后：弹窗盖着它，等于没有提示（2026-09-18 用户指出）。
           //
@@ -1311,7 +1321,8 @@
               React.createElement('div', { className: 'dsm-detail-title dsm-detail-title-row' },
                 mt('mcp.detail.tools', { count: detail.loading ? '…' : (detail.tools || []).length }),
                 React.createElement('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy !== null || detail.loading === true, onClick: refreshTools }, mt('mcp.detail.toolsRefresh'))),
-              toolListNode))
+              toolListNode),
+            detailActionsNode)
 
 
           const compactNode = compactConfirm && React.createElement(Modal, {
