@@ -63,12 +63,11 @@ const CELL = {
  * 后一个维度 2026-10-22 才加上：范围收窄到一代之后，「成员齐备但这一代不适配」会真实出现，
  * 那时写「未实测」是错的 —— 它读起来像"应该能用，只是没测过"，而事实是插件**不声明支持**。
  */
-function cellOf(state, isVerified, inRange) {
+function cellOf(state, isVerified, supported, mountable) {
+  if (!mountable) return '未适配'
+  if (!supported) return '仅更新'
   if (state === 'missing') return '不可用'
-  if (state === 'present') {
-    if (!inRange) return '未适配'
-    return isVerified ? '已验证' : '未实测'
-  }
+  if (state === 'present') return isVerified ? '已验证' : '未实测'
   return CELL[state] ?? '未实测'
 }
 
@@ -157,7 +156,7 @@ function routeOf(route, states) {
  * 而"解析失败"在这里会被误读成"这个宿主探测不了"。文件没有这个歧义。
  */
 async function probeMain(hostRoot, outFile) {
-  const { CAPABILITY_STATIC, OPERATION_ROUTES, VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE } = await import('../lib/compat/probe.js')
+  const { CAPABILITY_STATIC, OPERATION_ROUTES, VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } = await import('../lib/compat/probe.js')
   const manifest = join(hostRoot, 'dsh', 'package.json')
   const anchors = [manifest, join(dirname(hostRoot), 'package.json')].filter((path) => existsSync(path))
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version
@@ -170,9 +169,10 @@ async function probeMain(hostRoot, outFile) {
   writeFileSync(outFile, JSON.stringify({
     root: hostRoot,
     version,
-    // 安装期门槛用的是 npm 的默认 semver 语义（不带 includePrerelease）：本插件的范围把每一代
-    // rc 元组逐段枚举了，所以默认语义就是安装期真正会发生的判定，这里不能另立一套。
+    // 安装期门槛用的是 npm 的默认 semver 语义（不带 includePrerelease）。两个范围分开判定：
+    // inRange = 可挂载；supported = 允许完整功能（装配管理写入）。
     inRange: semver.satisfies(version, EXPECTED_PEER_RANGE),
+    supported: semver.satisfies(version, SUPPORTED_HOST_RANGE),
     verified: version === VERIFIED_HOST_VERSION,
     rows,
     routes,
@@ -242,7 +242,7 @@ function row(cells) {
   return `| ${cells.join(' | ')} |`
 }
 
-function render({ pluginVersion, generatedAt, verifiedVersion, peerRange, hosts, meta, operations }) {
+function render({ pluginVersion, generatedAt, verifiedVersion, installRange, supportedRange, hosts, meta, operations }) {
   const lines = []
   const push = (line = '') => lines.push(line)
 
@@ -250,7 +250,7 @@ function render({ pluginVersion, generatedAt, verifiedVersion, peerRange, hosts,
   push()
   push('> 本文件由 `node scripts/compat-matrix.mjs` 生成，请勿手工编辑。')
   push('>')
-  push(`> 插件 ${pluginVersion} · 生成于 ${generatedAt} · 验证基准 DSH \`${verifiedVersion}\` · 安装期适配范围 \`${peerRange}\``)
+  push(`> 插件 ${pluginVersion} · 生成于 ${generatedAt} · 验证基准 DSH \`${verifiedVersion}\` · 安装范围 \`${installRange}\` · 完整功能范围 \`${supportedRange}\``)
   push()
   push('这张表回答一个问题：**同一个插件，装在不同版本的 DSH 宿主上，哪些能力还在、哪些已经对不上。**')
   push('它只做静态判定（读宿主安装里的官方包，看原型上的成员在不在），不启动宿主、不碰会话数据。')
@@ -258,10 +258,12 @@ function render({ pluginVersion, generatedAt, verifiedVersion, peerRange, hosts,
   push('## 怎么读')
   push()
   push('- **已验证** —— 该宿主版本正是本插件适配器最后验证的那一版，且这项能力在它的官方实现里存在。')
-  push('- **未实测** —— 这项能力在这个宿主上存在，这个宿主也在适配范围内，但它不是验证基准。')
+  push('- **未实测** —— 这项能力在这个宿主上存在，这个宿主也在完整功能范围内，但它不是验证基准。')
   push('  存在不等于行为一致：差一个 rc 也可能改了语义。以插件「兼容」页对**活宿主**的探测为准。')
-  push('- **未适配** —— 这项能力在这个宿主上存在，但这个宿主版本**不在**本插件的适配范围内。')
-  push('  插件不声明支持它；装也装不上（peer 校验会拦）。要跑这一代宿主，请装对应版本的插件。')
+  push('- **仅更新** —— 这个宿主在安装范围内、可以挂载，但不在完整功能范围内。插件只显示版本与')
+  push('  升级入口，不装配任何管理写入；升级到适配这一代宿主的插件版本后恢复完整功能。')
+  push('- **未适配** —— 这个宿主版本**不在**安装范围内；装也装不上（peer 校验会拦）。')
+  push('  要跑这一代宿主，请装对应版本的插件。')
   push('- **不可用** —— 该宿主的官方实现里没有这项成员。依赖它的功能会被拒绝（写入类）或降级（读取类），')
   push('  而不是带着未知实现去改数据。')
   push('- **—** —— 这项能力只能在**活的宿主**上判定（实例字段的形状、行为试跑），静态视图不猜。')
@@ -278,8 +280,8 @@ function render({ pluginVersion, generatedAt, verifiedVersion, peerRange, hosts,
   push()
   push('## 宿主')
   push()
-  push(row(['DSH 版本', '安装形态', '安装位置', '在适配范围内', '静态可查', '缺失', '结论']))
-  push(row(['---', '---', '---', '---', '---', '---', '---']))
+  push(row(['DSH 版本', '安装形态', '安装位置', '可挂载', '完整功能', '静态可查', '缺失', '结论']))
+  push(row(['---', '---', '---', '---', '---', '---', '---', '---']))
   for (const host of hosts) {
     const checkable = host.rows.filter((item) => item.state !== 'runtime-only' && item.state !== 'unknown')
     const present = checkable.filter((item) => item.state === 'present')
@@ -289,17 +291,20 @@ function render({ pluginVersion, generatedAt, verifiedVersion, peerRange, hosts,
     const optionalMissing = missing.length - missingRequired.length
     const tail = optionalMissing === 0 ? '' : `（另 ${optionalMissing} 项可选原生入口不存在，走适配器）`
     const verdict = !host.inRange
-      ? `**超出适配范围**（本插件只适配 \`${verifiedVersion}\`）`
-      : missingRequired.length > 0
-        ? `部分能力不可用（必需 ${missingRequired.length} 项）`
-        : host.verified
-          ? `与本插件适配基准一致${tail}`
-          : `成员齐备，行为未实测${tail}`
+      ? `**超出安装范围**（装不上；本版安装范围 \`${installRange}\`）`
+      : !host.supported
+        ? `**仅更新**（可挂载；完整功能范围 \`${supportedRange}\`）`
+        : missingRequired.length > 0
+          ? `部分能力不可用（必需 ${missingRequired.length} 项）`
+          : host.verified
+            ? `与本插件适配基准一致${tail}`
+            : `成员齐备，行为未实测${tail}`
     push(row([
       `\`${host.version}\`${host.verified ? '（基准）' : ''}`,
       installForm(host.root),
       `\`${host.root}\``,
       host.inRange ? '是' : '**否**',
+      host.supported ? '是' : '**否**',
       `${present.length}/${checkable.length}`,
       missing.length === 0 ? '0' : String(missing.length),
       verdict,
@@ -316,7 +321,7 @@ function render({ pluginVersion, generatedAt, verifiedVersion, peerRange, hosts,
   for (const id of capabilityIds) {
     const cells = hosts.map((host) => {
       const found = host.rows.find((item) => item.id === id)
-      return found === undefined ? '未实测' : cellOf(found.state, host.verified, host.inRange)
+      return found === undefined ? '未实测' : cellOf(found.state, host.verified, host.supported, host.inRange)
     })
     const info = meta[id] ?? { kind: '', optional: false }
     push(row([`\`${id}\``, info.kind, info.optional ? '可选' : '', ...cells]))
@@ -333,6 +338,8 @@ function render({ pluginVersion, generatedAt, verifiedVersion, peerRange, hosts,
   const operationNames = hosts[0].routes.map((item) => item.operation)
   for (const operation of operationNames) {
     const cells = hosts.map((host) => {
+      if (!host.inRange) return '未适配'
+      if (!host.supported) return '仅更新'
       const found = host.routes.find((item) => item.operation === operation)
       if (found === undefined) return '待确认'
       if (found.state === 'refuted') return '不可用'
@@ -380,7 +387,7 @@ async function main() {
 
   try {
     const probe = await import('../lib/compat/probe.js')
-    const { VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE } = probe
+    const { VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } = probe
     const pluginVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version
 
     const discovered = await findHosts(realHome)
@@ -429,7 +436,8 @@ async function main() {
       pluginVersion,
       generatedAt: new Date().toISOString().slice(0, 10),
       verifiedVersion: VERIFIED_HOST_VERSION,
-      peerRange: EXPECTED_PEER_RANGE,
+      installRange: EXPECTED_PEER_RANGE,
+      supportedRange: SUPPORTED_HOST_RANGE,
       hosts: sorted,
       meta,
       operations: probe.OPERATION_ROUTES,
@@ -449,9 +457,9 @@ async function main() {
       // 与文档同一口径：可选项缺失是宿主正常形态，不该在终端刷成警告。
       const required = missing.filter((item) => meta[item.id]?.optional !== true)
       const optional = missing.length - required.length
-      const mark = !host.inRange ? 'SKIP' : required.length === 0 ? 'ok  ' : 'WARN'
+      const mark = !host.inRange ? 'SKIP' : !host.supported ? 'UPD ' : required.length === 0 ? 'ok  ' : 'WARN'
       const tail = optional === 0 ? '' : `（另 ${optional} 项可选原生入口不存在）`
-      const range = host.inRange ? '' : ' · **超出适配范围**'
+      const range = !host.inRange ? ' · **超出安装范围**' : !host.supported ? ' · **仅更新模式**' : ''
       console.log(`  [${mark}] ${host.version.padEnd(12)} ${installForm(host.root)} · 必需缺失 ${required.length} 项${tail}${range}`)
       console.log(`         ${host.root}`)
       for (const item of required) console.log(`         - ${item.id}: ${item.detail}`)

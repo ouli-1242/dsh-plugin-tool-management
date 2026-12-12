@@ -2091,28 +2091,26 @@ test('备份名与 peer range：两代时间戳都认、两份范围不漂移', 
   assert.equal(isPatchBackupName('cordis.patch.yml.bak-20260930-120000'), true, '老格式（到秒）')
   assert.equal(isPatchBackupName('cordis.patch.yml.bak-20260930-120000123456'), true, '新格式（毫秒 + 进程内序号）')
   assert.equal(isPatchBackupName('cordis.patch.yml.bak-20260930-12000'), false, '位数不对不误收')
-  // peer range：`probe.ts` 的 EXPECTED_PEER_RANGE 与 package.json 的 peerDependencies 必须
-  // 是同一个字符串 —— 漂移会让"界面/doctor 报的范围"与"安装期实际校验的范围"各说各话
-  // （审查 §5 F9 / §5.4）。不带上界（`^` 隐含 `<0.3.0`，会在宿主发稳定版 0.3.0 时挡安装）。
+  // 安装范围：`probe.ts` 的 EXPECTED_PEER_RANGE 与 package.json 的 peerDependencies 必须
+  // 是同一个字符串 —— 漂移会让"界面/doctor 报的范围"与"安装期实际校验的范围"各说各话。
+  // 上界故意开放（`>=0.3.0-rc.1`）：DSH 升级后插件仍要能挂上、能显示升级入口；能不能改数据
+  // 由 SUPPORTED_HOST_RANGE 单独判定。
   const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8'))
   const ranges = Object.entries(pkg.peerDependencies)
     .filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
     .map(([, range]) => range)
   assert.ok(ranges.length > 0, 'package.json 里应当有 dsh-* 的 peer range')
   for (const range of ranges) assert.equal(range, EXPECTED_PEER_RANGE)
-  assert.ok(!EXPECTED_PEER_RANGE.includes('^'), '范围不得带 caret 上界')
-  // 只有一代：历史上这里是「每适配一代新 rc 就追加一段」，范围于是累积成
-  // 0.1.7 || 0.2.0 || 0.2.1 三代并集，等于向 npm 声明「当前版本支持 0.1.7 起的每一代」——
-  // 而代码是按 0.2.1 的契约写的。那种声明最坏的结果是"装上了但某几个动作悄悄失效"。
-  // 这条断言把「逐段写」和「累积各代」区分开：可以有多段比较器，但只能有一个 `||` 分支。
-  assert.equal(
-    EXPECTED_PEER_RANGE.split('||').length,
-    1,
-    '范围只声明当前适配的那一代，不累积历史各代（旧宿主装旧版本）',
-  )
+  assert.equal(EXPECTED_PEER_RANGE, '>=0.3.0-rc.1')
+  assert.ok(!EXPECTED_PEER_RANGE.includes('^'), '范围不得带 caret')
+  // 仍然只有一个 `||` 分支：开放上界不等于把历史各代累积成并集。
+  assert.equal(EXPECTED_PEER_RANGE.split('||').length, 1, '不得累积历史各代')
   // engines.dsh 与 peer range 也必须同源：前者是 dsh plugin 安装期的检查，后者是 npm 的
   // peer 校验，两处说法不一致时用户会看到「装的时候说支持、跑的时候说不支持」。
   assert.equal(pkg.engines?.dsh, EXPECTED_PEER_RANGE, 'engines.dsh 与 peer range 必须同一个字符串')
+  // 两个范围必须分开：安装范围宽于完整功能范围，否则「仅更新」永远触发不了。
+  assert.equal(SUPPORTED_HOST_RANGE, '>=0.3.0-rc.1 <0.3.1')
+  assert.notEqual(EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE, '安装范围必须比完整功能范围宽')
 })
 
 test('宿主模式：只有完整功能范围内的版本才装配管理写入', () => {

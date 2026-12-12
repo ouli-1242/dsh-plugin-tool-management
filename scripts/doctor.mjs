@@ -31,7 +31,8 @@ import { fileURLToPath } from 'node:url'
 // Single source of truth: the runtime probe itself. A second hand-written
 // capability list here would drift from what the plugin actually gates on, and
 // the doctor would then certify a host the plugin refuses to use.
-import { IDENTITY_PACKAGES, VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE, CAPABILITY_STATIC, HOST_PACKAGE_BASELINES, hostRootCandidates, hostVersionOf, inspectStaticSchemaContracts, inspectStaticSkillAssets, looksLikeHostPackageDir } from '../lib/compat/probe.js'
+import { IDENTITY_PACKAGES, VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE, CAPABILITY_STATIC, HOST_PACKAGE_BASELINES, hostRootCandidates, hostVersionOf, inspectStaticSchemaContracts, inspectStaticSkillAssets, looksLikeHostPackageDir } from '../lib/compat/probe.js'
+import { hostModeOf } from '../lib/compat/host-mode.js'
 import { packageRootOf } from '../lib/compat/host-probe.js'
 // 宿主非 peer 契约（裸模块名 + canary）与兼容页共用同一份清单：此前它们只在这里，命令行
 // 报得出来、界面报不出来。现在是共享层，doctor 从 lib/ import。
@@ -631,9 +632,13 @@ function main() {
     warnings.push(`${AGENTS_MD_REFRESH_PACKAGE}: ${agentsMdRefresh.detail} — ${agentsMdRefresh.impact}`)
     strictFailures.push(`${AGENTS_MD_REFRESH_PACKAGE}: refresh canary missing`)
   }
-  // 宿主版本栅栏（B3）：实际版本高于验证过的版本时显式说明「差异未知、按实际探测走」。
+  // 宿主版本栅栏（B3）：先判完整功能范围。越界时插件会进入仅更新模式，这比"版本与基准不同"
+  // 更严重，必须单独说清楚；范围内的版本差异仍按「差异未知、以实际探测为准」提示。
   const hostVersion = installed.host === null ? null : hostVersionOf(installed.host)
-  if (hostVersion !== null && hostVersion !== VERIFIED_HOST_VERSION) {
+  const hostMode = hostVersion === null ? 'unknown' : hostModeOf(hostVersion)
+  if (hostMode === 'update-only') {
+    warnings.push(`host DSH ${hostVersion} is outside the full-function range ${SUPPORTED_HOST_RANGE} — the plugin will mount in update-only mode: version and upgrade entry only, all management writes disabled`)
+  } else if (hostVersion !== null && hostVersion !== VERIFIED_HOST_VERSION) {
     warnings.push(`host DSH ${hostVersion} differs from the verified ${VERIFIED_HOST_VERSION} — capabilities below are probed against what is actually installed; treat the degraded list as authoritative`)
   }
   // 0.1.5 遗留的 junction 树悬空：不影响判定（宿主已从 npx 缓存找到），但要让用户看得见。
@@ -648,8 +653,10 @@ function main() {
       ok: !failed,
       strict: STRICT,
       host: installed.host,
+      mode: hostMode,
       verifiedVersion: VERIFIED_HOST_VERSION,
       expectedPeerRange: EXPECTED_PEER_RANGE,
+      supportedHostRange: SUPPORTED_HOST_RANGE,
       packages: installed.rows,
       capabilities,
       jsonlLayout,
@@ -676,7 +683,7 @@ function main() {
   } else {
     console.log(`host packages   : ${installed.host}${hostVersion === null ? '' : ` (DSH ${hostVersion})`}`)
   }
-  console.log(`verified against: DSH ${VERIFIED_HOST_VERSION} (peer range ${EXPECTED_PEER_RANGE})`)
+  console.log(`verified against: DSH ${VERIFIED_HOST_VERSION} (install range ${EXPECTED_PEER_RANGE}; full functionality ${SUPPORTED_HOST_RANGE})`)
   console.log('')
   console.log('module identity (plugin vs host):')
   for (const row of installed.rows) {
