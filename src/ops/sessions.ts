@@ -24,6 +24,7 @@ import { defaultPersonasDir, validPersonaName } from '../subagents/service.js'
 import { isInsideRoot } from '../paths.js'
 import { planMemoryExport } from '../memories/service.js'
 import type { ExportDetail, ExportTurn } from '../exports/transcript.js'
+import { createProjectionTitleReader } from '../sessions/projection-cache.js'
 
 /** 批量目标的形状由 parseHistoryBatchTarget 产出、registry 消费，本文件不关心其内部结构。 */
 type SessionsBatchTarget = unknown
@@ -139,25 +140,9 @@ export function buildSessionOps(deps: SessionOpsDeps): Record<string, (args: any
           ? (await registry.archivedSessionDetails()).items
           : (await registry.archivedSessionMetadata()).items
         const archived = new Set(archivedItems.map((i) => i.sessionId))
-        // 官方契约（dsh-session-projection-cache 源码）：cachedSnapshot(meta, keys?) 两参，
-        // keys 缺省 = 全部 wire 键；keys 传非可迭代值会在 viewCheckpoint 里 new Set 抛错。
-        // 旧格式代际的缓存记录过不了 cachedSnapshot 的身份校验，官方另有只认标题的
-        // cachedPredecessorTitle 提示面（api-session-controller 的列表路径正是两者相或）。
-        const cache = deps.host<{
-          cachedSnapshot?(header: unknown, keys?: string[]): { values?: Record<string, unknown> } | undefined
-          cachedPredecessorTitle?(header: unknown): { values?: Record<string, unknown> } | undefined
-        }>('sessionProjectionCache')
-        const titleOf = (header: unknown): string | undefined => {
-          if (!cache) return undefined
-          try {
-            const snap = typeof cache.cachedSnapshot === 'function' ? cache.cachedSnapshot(header, ['title']) : undefined
-            const current = snap && snap.values ? snap.values.title : undefined
-            if (typeof current === 'string') return current
-            const legacy = typeof cache.cachedPredecessorTitle === 'function' ? cache.cachedPredecessorTitle(header) : undefined
-            const legacyTitle = legacy && legacy.values ? legacy.values.title : undefined
-            return typeof legacyTitle === 'string' ? legacyTitle : undefined
-          } catch { return undefined }
-        }
+        // 标题经投影缓存 best-effort：0.3.0 起读 sessionProjections.getProjectionsFromCache，
+        // 旧 cachedSnapshot / cachedPredecessorTitle 只作兜底。任何一步失败只降级为缺字段。
+        const titleOf = createProjectionTitleReader((name) => deps.host(name))
         const items: Array<{ sessionId: string; cwd?: string; createdAt?: number; title?: string; archived: boolean; workspaceId?: string; groupId?: string; cwdMissing?: boolean }> = []
         for (const h of headers) {
           const sessionId = h && typeof h.id === 'string' ? h.id : undefined

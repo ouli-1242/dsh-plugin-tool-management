@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createHistoryDomain } from './sessions/history.js'
 import type { SessionsRegistry } from './sessions/history.js'
+import { createProjectionTitleReader } from './sessions/projection-cache.js'
 import { createSkillsService, pluginLog } from './skills/service.js'
 import { renameWithRetry, resolveDshHome, trashRootPath } from './skills/core.js'
 import { setOfficialPresetId } from './skills/official.js'
@@ -4755,20 +4756,14 @@ export default {
           }
         }
       } catch { owned = null }
-      const cache = ctx.get('sessionProjectionCache') as {
-        cachedSnapshot?(header: unknown, keys?: string[]): { values?: Record<string, unknown> } | undefined
-      } | undefined
+      const readTitle = createProjectionTitleReader((name) => ctx.get(name))
       const headerIndex = registry.headers instanceof Map ? registry.headers : undefined
       const titleOf = (id: string, header: unknown): string | undefined => {
-        if (!cache || typeof cache.cachedSnapshot !== 'function') return undefined
         // 先试宿主索引里的 header：持久化清单给的那份缺少投影缓存校验用的身份字段。
         for (const candidate of [headerIndex ? headerIndex.get(id) : undefined, header]) {
           if (candidate === undefined || candidate === null) continue
-          try {
-            const snap = cache.cachedSnapshot(candidate, ['title'])
-            const title = snap && snap.values ? snap.values.title : undefined
-            if (typeof title === 'string' && title !== '') return title
-          } catch { /* 这一份不认，试下一份 */ }
+          const title = readTitle(candidate)
+          if (title !== undefined && title !== '') return title
         }
         return undefined
       }
@@ -4791,9 +4786,9 @@ export default {
     /**
      * 会话摘要（下拉框用）：真实标题 + 有没有过用户输入。
      *
-     * 为什么直接读 `storages/session_projcache` 的文件：宿主的 `cachedSnapshot(header)`
-     * 只对**已加载**的会话给值，冷会话读出来是空 —— 于是下拉里全是没标题的空壳
-     * 。投影缓存文件是宿主自己在磁盘上的权威副本，布局稳定
+     * 为什么直接读 `storages/session_projcache` 的文件：这里只有会话 id，没有 header；
+     * 官方的零 I/O 读取（`sessionProjections.getProjectionsFromCache(header, ...)`）需要
+     * header 作为身份凭证。投影缓存文件是宿主自己写下的权威副本，布局稳定
      * （`record.rows.title.val` / `record.rows.titleInput.val.count`）。读不到就返回
      * undefined，调用方保留兜底标题、也不做空壳过滤。30 秒 TTL：自动起标题是低频动作。
      */

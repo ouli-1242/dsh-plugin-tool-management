@@ -16,7 +16,7 @@ export interface CapabilityFinding {
   readonly kind: 'read' | 'write' | 'delete'
   /** 这项能力长在哪个宿主服务上。 */
   readonly owner:
-    | 'workspace' | 'projectionCache' | 'sessions' | 'persistence' | 'settings'
+    | 'workspace' | 'projectionCache' | 'sessionProjections' | 'sessions' | 'persistence' | 'settings'
     | 'presetRoster' | 'fs' | 'tools' | 'systemPrompt' | 'agentContext' | 'connection'
     | 'subagents' | 'llm' | 'approval' | 'skills' | 'agents' | 'pluginInventory'
     | 'webServer' | 'sandboxPolicy' | 'plugin'

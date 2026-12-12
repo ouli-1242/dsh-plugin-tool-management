@@ -15,7 +15,7 @@ export interface CapabilitySpec {
   // 如补丁写入校验不可用），而宿主能力表只可能挂在宿主对象上 —— 写宽了会让下面的
   // `targets: Record<CapabilitySpec['owner'], …>` 强制多出一个不存在的宿主对象。
   readonly owner:
-    | 'workspace' | 'projectionCache' | 'sessions' | 'persistence' | 'settings'
+    | 'workspace' | 'projectionCache' | 'sessionProjections' | 'sessions' | 'persistence' | 'settings'
     | 'presetRoster' | 'fs' | 'tools' | 'systemPrompt' | 'agentContext' | 'connection'
     | 'subagents' | 'llm' | 'approval' | 'skills' | 'agents' | 'pluginInventory'
     | 'webServer' | 'sandboxPolicy'
@@ -281,31 +281,35 @@ export const CAPABILITY_SPECS: readonly CapabilitySpec[] = [
   },
   {
     id: 'projection.cached-title',
-    label: '投影缓存标题读取（cachedSnapshot）',
+    label: '投影缓存标题读取（getProjectionsFromCache）',
     kind: 'read',
-    owner: 'projectionCache',
+    owner: 'sessionProjections',
     fallback: 'inform-only',
-    methods: ['cachedSnapshot', 'cachedPredecessorTitle'],
-    // 两个入口都是同步、零 I/O 的列表提示面；用哨兵 header 真调一次，只验证「不抛错」
-    // 与「有值时带 values 对象」—— 真实标题取决于磁盘记录，交给人工核对。
+    methods: ['getProjectionsFromCache'],
+    // 同步、零 I/O 的列表提示面；用哨兵 header 真调一次，只验证「不抛错」与「有值时带
+    // values 对象」—— 真实标题取决于磁盘记录，交给人工核对。低格式选项也走一遍，
+    // 确认签名没丢第三个参数。
     probe: (t) => {
-      const snapshot = (t as { cachedSnapshot?: (meta: unknown, keys?: unknown) => unknown }).cachedSnapshot
-      const predecessor = (t as { cachedPredecessorTitle?: (meta: unknown) => unknown }).cachedPredecessorTitle
-      if (typeof snapshot !== 'function') return '宿主投影缓存缺少 cachedSnapshot()：归档列表读不到标题'
-      if (typeof predecessor !== 'function') return '宿主投影缓存缺少 cachedPredecessorTitle()：旧格式代际的标题提示不可用'
+      const read = (t as {
+        getProjectionsFromCache?: (
+          header: unknown,
+          keys?: readonly string[],
+          options?: { readonly acceptLowerFormatVersion?: boolean },
+        ) => unknown
+      }).getProjectionsFromCache
+      if (typeof read !== 'function') return '宿主投影服务缺少 getProjectionsFromCache()：归档列表读不到标题'
       try {
-        const value = snapshot.call(t, { id: PROBE_SENTINEL }, ['title'])
+        const value = read.call(t, { id: PROBE_SENTINEL }, ['title'])
         if (value !== undefined) {
           const values = value === null ? null : (value as { values?: unknown }).values
           if (typeof value !== 'object' || values === null || typeof values !== 'object') {
-            return 'cachedSnapshot() 的返回值缺少 values 对象：标题读取形状变了'
+            return 'getProjectionsFromCache() 的返回值缺少 values 对象：标题读取形状变了'
           }
         }
+        read.call(t, { id: PROBE_SENTINEL }, ['title'], { acceptLowerFormatVersion: true })
       } catch (error) {
-        return `cachedSnapshot(哨兵 header) 抛错：${String((error as Error)?.message ?? error)}`
+        return `getProjectionsFromCache(哨兵 header) 抛错：${String((error as Error)?.message ?? error)}`
       }
-      try { predecessor.call(t, { id: PROBE_SENTINEL }) }
-      catch (error) { return `cachedPredecessorTitle(哨兵 header) 抛错：${String((error as Error)?.message ?? error)}` }
       return undefined
     },
   },

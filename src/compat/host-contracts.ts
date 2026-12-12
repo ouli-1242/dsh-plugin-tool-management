@@ -343,14 +343,22 @@ export const HOST_BEHAVIOR_CONTRACTS: readonly HostModuleContract[] = [
   },
   {
     package: '@deepseek-ai/dsh-session-projection-cache',
-    feature: '投影缓存快照（会话标题与消息数）',
-    impact: '归档会话列表的标题退化为工作区名或短 id，hasMessages 恒真',
+    feature: '投影缓存记录（会话标题行）',
+    impact: '归档会话列表的标题退化为工作区名或短 id',
     markers: [
-      { needle: 'cachedSnapshot', why: '零 I/O 读取缓存行（标题与 titleInput 行）的入口' },
-      { needle: 'cachedPredecessorTitle', why: '旧格式代际的标题提示面' },
+      { needle: 'checkpointRowsForHeader', why: '按 header 身份读取缓存行的入口' },
       { needle: 'rows', why: '缓存记录里的投影行表' },
     ],
-    manual: 'cachedSnapshot 的真实返回值取决于磁盘上的缓存记录与格式代际；探测只能用哨兵确认方法不抛错，无法验证 title / titleInput 的实际投影形状。',
+    manual: 'checkpointRowsForHeader 只回身份匹配的行，真实标题取决于磁盘记录与格式代际；探测无法验证 title 行的实际投影形状。',
+  },
+  {
+    package: '@deepseek-ai/dsh-session-projection',
+    feature: '零 I/O 投影读取（会话标题）',
+    impact: '归档列表与会话列表读不到标题',
+    markers: [
+      { needle: 'getProjectionsFromCache', why: '按 header 读取缓存投影的入口' },
+    ],
+    manual: 'getProjectionsFromCache 的返回值取决于 sessionData 解码出的存储状态；哨兵 header 只能确认签名与不抛错。',
   },
   {
     package: '@deepseek-ai/dsh-session-title',

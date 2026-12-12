@@ -20,6 +20,7 @@ import type { CapabilityRefusal } from "../compat/probe.js";
 import { noteRuntime } from "../compat/runtime-notes.js";
 import type { SessionHeader } from "@deepseek-ai/dsh-session";
 import type { Context } from "@deepseek-ai/cordis";
+import { createProjectionTitleReader } from "./projection-cache.js";
 
 /**
  * A3-1：宿主补上了原生删除入口时上报一次（**不切换**，理由见 deleteSessionCore）。
@@ -134,23 +135,6 @@ interface ArchivedSessionDetail {
 	archivedAt?: number;
 }
 
-/** 会话原文读取源：完整事件日志 + 存储元数据。 */
-interface StoredProjectionSource {
-	meta?: SessionHeader;
-	inheritedEventCount?: number;
-	events: readonly unknown[];
-}
-
-/** 持久化后端的「读取完整日志」面：新版走 open() 句柄，旧版走 readFrom()。 */
-interface ProjectionReadPersistence {
-	readFrom?(sessionId: string, offset: number): Promise<StoredProjectionSource>;
-	open(sessionId: string, access: "read"): Promise<{
-		header: SessionHeader;
-		inheritedEventCount?: number;
-		read(offset: number): Promise<{ events: readonly unknown[] }>;
-		close(): Promise<void>;
-	}>;
-}
 
 /** 会话存储的冷分支面：`enter` 返回的 detach 与 `announce` 成对使用。 */
 interface ColdSessionSessions {
@@ -725,8 +709,8 @@ var ArchiveWorkspaceRegistry = class {
 	}
 	/**
 	 * 列出已归档会话的展示元数据：sessionId / createdAt / cwd / title / archivedAt。
-	 * title 经投影缓存 best-effort 读取（cachedSnapshot 的标题行，旧格式记录退
-	 * cachedPredecessorTitle）；任何一步失败只降级为缺字段，不阻断列表。
+	 * title 经投影缓存 best-effort 读取（sessionProjections.getProjectionsFromCache，
+	 * 旧格式记录退更低格式或旧缓存）；任何一步失败只降级为缺字段，不阻断列表。
 	 */
 	async archivedSessionDetails(): Promise<{ items: ArchivedSessionDetail[] }> {
 		await this.reconcileArchiveLedger();
@@ -735,6 +719,7 @@ var ArchiveWorkspaceRegistry = class {
 			return { ...result, items: result.items.map((item) => ({ ...item, archivedAt: item.archivedAt ?? this.archivedAtMap.get(item.sessionId) })) };
 		}
 		const items: ArchivedSessionDetail[] = [];
+		const readTitle = createProjectionTitleReader((name) => this.ctx.get(name));
 		for (const sessionId of [...new Set(this.requireState().archivedSessionIds)]) {
 			const entry: ArchivedSessionDetail = { sessionId, archivedAt: this.archivedAtMap.get(sessionId) };
 			try {
@@ -742,20 +727,8 @@ var ArchiveWorkspaceRegistry = class {
 				if (typeof header?.createdAt === "number" && Number.isFinite(header.createdAt))
 					entry.createdAt = header.createdAt;
 				if (typeof header?.cwd === "string" && header.cwd) entry.cwd = header.cwd;
-				const cache = this.ctx.get("sessionProjectionCache");
-				if (cache !== undefined && typeof cache.cachedSnapshot === "function") {
-					// 官方契约是 cachedSnapshot(meta, keys?) 两参；keys 传数字会在
-					// viewCheckpoint 的 new Set 里抛错，被外层 best-effort 吞成"永远没标题"。
-					const snap = cache.cachedSnapshot(header, ["title"]);
-					const title = snap?.values?.title;
-					if (typeof title === "string") entry.title = title;
-					else if (typeof cache.cachedPredecessorTitle === "function") {
-						// 旧格式代际的缓存记录过不了上面的身份校验，官方另有只认标题的提示面。
-						const legacy = cache.cachedPredecessorTitle(header);
-						const legacyTitle = legacy?.values?.title;
-						if (typeof legacyTitle === "string") entry.title = legacyTitle;
-					}
-				}
+				const title = readTitle(header);
+				if (typeof title === "string") entry.title = title;
 			} catch (error) {
 				this.ctx.logger?.warn?.(
 					`history: could not read details for archived session "${sessionId}": ${String(error)}`,
@@ -766,9 +739,10 @@ var ArchiveWorkspaceRegistry = class {
 		return { items };
 	}
 	/**
-	 * 归档设置页创建时间排序所需的最小元数据。老用户可能仍有会话原文和
-	 * 归档标记、却没有投影缓存；这里按需从完整日志重建一次，再通知客户端
-	 * 刷新会话列表。已有缓存不读原文，新老 DSH 的缓存布局都走同一 put。
+	 * 归档设置页创建时间排序所需的最小元数据。
+	 *
+	 * 只读已有投影缓存；缺失时不重建（见 {@link repairArchivedProjection}），创建时间
+	 * 仍从会话头部取。
 	 */
 	async archivedSessionMetadata(): Promise<{ items: Array<{ sessionId: string; createdAt: number }>; repairedSessionIds?: string[] }> {
 		const items: Array<{ sessionId: string; createdAt: number }> = [];
@@ -796,94 +770,15 @@ var ArchiveWorkspaceRegistry = class {
 			...(repairedSessionIds.length === 0 ? {} : { repairedSessionIds }),
 		};
 	}
-	/** 从会话原文补齐缺失的派生缓存；任何失败都只降级为原有无摘要列表。 */
-	async repairArchivedProjection(header: SessionHeader) {
-		const cache = this.ctx.get("sessionProjectionCache");
-		const persistence = this.ctx.get("sessionPersistence");
-		const projections = this.ctx.get("sessionProjections");
-		if (
-			cache === void 0 ||
-			typeof cache.cachedSnapshot !== "function" ||
-			typeof cache.put !== "function"
-		)
-			return false;
-		if (
-			persistence === void 0 ||
-			(typeof persistence.readFrom !== "function" &&
-				typeof persistence.open !== "function") ||
-			projections === void 0 ||
-			typeof projections.restore !== "function"
-		)
-			return false;
-		try {
-			// 未播种会话的继承事件数恒为零，先查缓存可避免读取完整会话原文。
-			// keys 缺省 = 任一 wire 行可用即算已有缓存（官方两参契约，勿再传数字）。
-			if (!header.isSeeded && cache.cachedSnapshot(header) !== void 0)
-				return false;
-			const stored = await this.readStoredProjectionSource(persistence, header.id);
-			const meta = stored.meta ?? header;
-			if (meta.isSeeded === true && stored.inheritedEventCount === void 0) {
-				this.ctx.logger.warn(
-					`archive-manager: projection repair for seeded archived session "${header.id}" skipped because its inherited event count is unavailable`,
-				);
-				return false;
-			}
-			const inheritedEventCount = stored.inheritedEventCount ?? 0;
-			if (meta.isSeeded !== true && inheritedEventCount !== 0) {
-				this.ctx.logger.warn(
-					`archive-manager: projection repair for unseeded archived session "${header.id}" skipped because its inherited event count is not zero`,
-				);
-				return false;
-			}
-			if (cache.cachedSnapshot(meta) !== void 0) return false;
-			const restored = projections.restore(
-				{},
-				stored.events,
-				0,
-				meta,
-				inheritedEventCount,
-			);
-			if (
-				restored === void 0 ||
-				typeof restored !== "object" ||
-				restored.checkpoint === void 0
-			)
-				return false;
-			await cache.put(
-				header.id,
-				{
-					// 支持的宿主头部均有 version；新版缓存校验格式代际，旧版逐字段比较忽略此键。
-					formatVersion: meta.version,
-					createdAt: meta.createdAt,
-					...(meta.cwd === void 0 ? {} : { cwd: meta.cwd }),
-					isSeeded: meta.isSeeded ?? false,
-					inheritedEventCount,
-				},
-				restored.checkpoint,
-			);
-			return true;
-		} catch (error) {
-			this.ctx.logger.warn(
-				`archive-manager: projection repair for archived session "${header.id}" failed: ${String(error)}`,
-			);
-			return false;
-		}
-	}
-	/** 新版读句柄必须关闭；旧版仍沿用 readFrom，避免激活 Agent 或写入会话日志。 */
-	async readStoredProjectionSource(persistence: ProjectionReadPersistence, sessionId: string): Promise<StoredProjectionSource> {
-		if (typeof persistence.readFrom === "function")
-			return persistence.readFrom(sessionId, 0);
-		const handle = await persistence.open(sessionId, "read");
-		try {
-			const { events } = await handle.read(0);
-			return {
-				meta: handle.header,
-				inheritedEventCount: handle.inheritedEventCount,
-				events,
-			};
-		} finally {
-			await handle.close();
-		}
+	/**
+	 * 0.3.0 不再从会话原文重建归档投影。
+	 *
+	 * 新架构里投影状态由 `sessionData` 持有，重建缓存需要以写模式打开归档会话并落盘
+	 * 恢复标记 —— 归档会话不该被列表读取改写。已有缓存照常读取，缺失时标题降级为
+	 * 工作区名或短 id。
+	 */
+	async repairArchivedProjection(_header: SessionHeader): Promise<boolean> {
+		return false
 	}
 	/**
 	 * 把一个会话移出注册表全局归档集合，恢复其正常可见性（其记账位从未

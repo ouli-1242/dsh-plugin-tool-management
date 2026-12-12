@@ -226,6 +226,8 @@ const OBSERVED_HOST_PACKAGES = [
   '@deepseek-ai/dsh-persona',
   '@deepseek-ai/dsh-sandbox-policy',
   '@deepseek-ai/dsh-session-persistence-jsonl',
+  '@deepseek-ai/dsh-session-projection',
+  '@deepseek-ai/dsh-session-store',
   '@deepseek-ai/dsh-skill',
   '@deepseek-ai/dsh-skill-office',
   '@deepseek-ai/dsh-sandbox-windows-acl',
@@ -428,6 +430,7 @@ export function assessHost(ctx: {
 
   const registry = unwrap(get('workspaceRegistry')) as Target
   const cache = unwrap(get('sessionProjectionCache')) as Target
+  const projections = unwrap(get('sessionProjections')) as Target
   const sessions = unwrap(ctx.sessions !== undefined ? ctx.sessions : get('sessions')) as Target
   // tools 走 ctx 属性优先（它在插件 inject 清单里）。它有两层取法：宿主平面的 ctx.tools
   // 与**子代理 scope 里**的那个（restrict 在子 scope 上才作用于该子代理，run-provider.ts
@@ -463,6 +466,7 @@ export function assessHost(ctx: {
   const targets: Record<CapabilitySpec['owner'], { target: Target; reference?: Record<string, unknown> }> = {
     workspace: { target: registry, reference: references.workspace },
     projectionCache: { target: cache, reference: references.cache },
+    sessionProjections: { target: projections, reference: references.projections },
     sessions: { target: sessions, reference: references.sessions },
     persistence: { target: unwrap(get('sessionPersistence')) as Target, reference: undefined },
     settings: { target: settings, reference: references.settings },

@@ -186,10 +186,12 @@ function prototypeOf(instance: unknown): Record<string, unknown> | undefined {
 // 下面的活原型查找与对外的静态表都读它，宿主漂移因此只有一个描述处。
 const WORKSPACE_CLASS = { pkg: '@deepseek-ai/dsh-workspace', target: 'WorkspaceRegistry' } as const
 const PROJECTION_CLASS = { pkg: '@deepseek-ai/dsh-session-projection-cache', target: 'SessionProjectionCache' } as const
-// `sessions.*` 的成员虽然是宿主私有的，但仍声明在官方类上：`@deepseek-ai/dsh-session`
-// 是本插件声明的 peer，`SessionStore` 就是 `flush` / `liveEntryFor` / `detachEntered` /
-// `enter` / `announce` 的所在。少了这一条，doctor 看不见删除路线依赖的那两项能力。
-const SESSIONS_CLASS = { pkg: '@deepseek-ai/dsh-session', target: 'SessionStore' } as const
+// 零 I/O 投影读取（标题）在 0.3.0 迁到 `SessionProjectionRegistry`；旧缓存类只剩按身份取行。
+const SESSION_PROJECTIONS_CLASS = { pkg: '@deepseek-ai/dsh-session-projection', target: 'SessionProjectionRegistry' } as const
+// `sessions.*` 的成员虽然是宿主私有的，但仍声明在官方类上：0.3.0 起 `SessionStore` 的实现
+// 在 `@deepseek-ai/dsh-session-store`，是 `flush` / `liveEntryFor` / `detachEntered` / `enter` /
+// `announce` 的所在。少了这一条，doctor 看不见删除路线依赖的那两项能力。
+const SESSIONS_CLASS = { pkg: '@deepseek-ai/dsh-session-store', target: 'SessionStore' } as const
 // 设置与预设名册两块契约面：类名按官方安装源码核对（dsh-settings 导出 SettingsForms；
 // dsh-agent-preset-registry 导出 AgentPresetRegistry）。不在表里时，这两处契约一变
 // （prepareDocument 返回语义、read 改名 readDocument）只能靠用户实测才发现。
@@ -209,6 +211,7 @@ const SANDBOX_POLICY_CLASS = { pkg: '@deepseek-ai/dsh-sandbox-policy', target: '
 export const OWNER_CLASSES: Partial<Record<CapabilityFinding['owner'], { readonly pkg: string; readonly target: string }>> = {
   workspace: WORKSPACE_CLASS,
   projectionCache: PROJECTION_CLASS,
+  sessionProjections: SESSION_PROJECTIONS_CLASS,
   sessions: SESSIONS_CLASS,
   settings: SETTINGS_CLASS,
   presetRoster: ROSTER_CLASS,
@@ -275,6 +278,7 @@ export function callableWithSentinel(target: Target, name: string, ...args: unkn
 export function referencePrototypes(): {
   workspace?: Record<string, unknown>
   cache?: Record<string, unknown>
+  projections?: Record<string, unknown>
   sessions?: Record<string, unknown>
   settings?: Record<string, unknown>
   roster?: Record<string, unknown>
@@ -286,8 +290,10 @@ export function referencePrototypes(): {
   if (workspace !== undefined) out.workspace = workspace
   const cache = classPrototypeOf(PROJECTION_CLASS)
   if (cache !== undefined) out.cache = cache
-  // sessions 的五个私有方法全声明在官方 SessionStore.prototype 上（本插件 peer 依赖
-  // 同包同版本），与 workspace/cache 同机制接入文本比对 —— 此前该域只有存在性检查。
+  const projections = classPrototypeOf(SESSION_PROJECTIONS_CLASS)
+  if (projections !== undefined) out.projections = projections
+  // sessions 的五个私有方法全声明在官方 SessionStore.prototype 上，与 workspace/cache
+  // 同机制接入文本比对 —— 此前该域只有存在性检查。
   const sessions = classPrototypeOf(SESSIONS_CLASS)
   if (sessions !== undefined) out.sessions = sessions
   // 两块新契约面的参考副本：包不在 devDeps/宿主锚点里时优雅缺省（textMatch 记 undefined），
