@@ -2024,7 +2024,7 @@
               open ? React.createElement('div', { className: 'dsm-source-body' }, bodyNode) : null)
           }
           /**
-           * 快捷那组的「全选 / 取消全选」：只作用于**当前可见**的那几条（与技能页那颗同一条口径），
+           * 快捷那组的「全部启用 / 全部停用」：只作用于**当前可见**的那几条（与技能页那颗同一条口径），
            * 目标集 = 状态与"这一组现在是不是全开"相反的行。点完顺带把卡片展开 —— 收着的话
            * 到底改了哪几条看不见。
            *
@@ -2108,7 +2108,7 @@
             disabled: busy !== null || scopeWriteLocked(state.anyLocked === true) || !visibleQuick.length,
             title: t('prompts.bulk.quick'),
             onClick: toggleQuickBulk,
-          }, bulkPair(t(quickAllOn ? 'bulk.unselectAll' : 'bulk.selectAll'), t(quickAllOn ? 'bulk.selectAll' : 'bulk.unselectAll')))
+          }, bulkPair(t(quickAllOn ? 'bulk.disableAll' : 'bulk.enableAll'), t(quickAllOn ? 'bulk.enableAll' : 'bulk.disableAll')))
           function renderQuick(p) {
             // 列表行两行制（REDESIGN §3.4，切片四）：行 1 状态点 + id，行 2 描述；
             // 开关 + 编辑/删除（quiet 24px，删除 quiet-danger）常驻右侧。
@@ -2360,7 +2360,7 @@
             // 搜索框：页头之下、列表之前（与 MCP / 技能 / 记忆页同一位置与样式）。
             // 只放一个输入框、没有第二个筛选器，就不套 `dsm-source-filter`（宽度交给 CSS）。
             // 列表工具条（REDESIGN §3.3，切片四）：搜索住 children；两类共用一颗搜索框，
-            // 全选（快捷组那颗）按 2026-10-01 裁定留在组头，batch 槽留空。
+            // 批量启停（快捷组那颗）按 2026-10-01 裁定留在组头，batch 槽留空。
             React.createElement(Toolbar, null,
               React.createElement('input', {
                 className: 'dsm-control dsm-search', value: query, 'aria-label': t('search'),

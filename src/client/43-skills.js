@@ -621,7 +621,7 @@
           : intentHere === 'blocked' ? h("span", { key: "intent", className: "dsm-tag dsm-tag-off", title: t("scope.intent.blockedHint") }, t("scope.intent.blocked"))
             : h(react.Fragment, { key: "intent" }, leaseTag({ t: t, domain: 'skillSources', key: rootKeyHere, runtime: true }));
         var section = h("section", { key: root.key, className: "dsm-source" }, h("div", { className: "dsm-source-head dsm-source-head-pin" }, h("button", { type: "button", className: "dsm-source-head-main", "aria-expanded": open, onClick: function () { setExpanded(Object.assign({}, expanded, { [root.key]: !baseOpen })); } }, h("span", { className: "dsm-source-title", title: displayName }, displayName), h("span", { className: "dsm-count" }, String(rootCount)), h("span", { className: "dsm-tag " + (root.scope === "project" ? "dsm-tag-on" : root.defaultSource === true ? "" : srcOnHere ? "dsm-tag-on" : "") }, root.scope === "project" ? t("status.project") : root.defaultSource === true ? t("status.manageable") : t(srcOnHere ? "status.source.on" : "status.source.off")), intentTag, root.scope === "project" ? h("span", { className: "dsm-tag" }, t("status.rank", { rank: root.rank })) : null, h("span", { className: "dsm-path", title: root.path }, root.path)), (function () {
-          // 目录级「全选 / 取消全选」（用户裁定 2026-09-17）：只作用于**这个目录下当前
+          // 目录级「全部启用 / 全部停用」（用户裁定 2026-09-17）：只作用于**这个目录下当前
           // 可见且可切换**的技能 —— 与页头那颗同一套目标集逻辑（bulkTargets 传 rootKey），
           // 同名技能只算生效的那一个（被覆盖的副本跳过）。
           // 默认来源（可管理 / DSH 技能）没有来源开关，这颗按钮就独占右侧位置。
@@ -629,11 +629,11 @@
           var showSwitch = root.scope !== "project" && root.defaultSource !== true && root.toggleable !== false;
           var acts = [];
           // 点这颗按钮**顺带把卡片展开**（用户裁定 2026-09-17）：批量开关的结果就在下面这几行里，
-          // 卡片收着的话点完只剩按钮文案从「全选」变成「取消全选」，到底改了哪几个技能看不见。
-          // 只展开、不收起 —— 两个方向（全选 / 取消全选）都要能看见结果，收起是点卡片头的事。
-          if (bulk.targets.length) acts.push(h("button", { key: "all", type: "button", className: "dsm-btn dsm-btn-quiet dsm-btn-bulk", disabled: busy || scopeWriteLocked(anyLocked), title: t("source.bulk.title"), onClick: function () { setExpanded(Object.assign({}, expanded, { [root.key]: true })); submitBulk(bulk.targets, !bulk.on, root.key); } }, bulkPair(bulk.on ? t("bulk.unselectAll") : t("bulk.selectAll"), bulk.on ? t("bulk.selectAll") : t("bulk.unselectAll"))));
+          // 卡片收着的话点完只剩按钮文案从「全部启用」变成「全部停用」，到底改了哪几个技能看不见。
+          // 只展开、不收起 —— 两个方向（全部启用 / 全部停用）都要能看见结果，收起是点卡片头的事。
+          if (bulk.targets.length) acts.push(h("button", { key: "all", type: "button", className: "dsm-btn dsm-btn-quiet dsm-btn-bulk", disabled: busy || scopeWriteLocked(anyLocked), title: t("source.bulk.title"), onClick: function () { setExpanded(Object.assign({}, expanded, { [root.key]: true })); submitBulk(bulk.targets, !bulk.on, root.key); } }, bulkPair(bulk.on ? t("bulk.disableAll") : t("bulk.enableAll"), bulk.on ? t("bulk.enableAll") : t("bulk.disableAll"))));
           if (showSwitch) {
-            // 开关来源时**顺带把卡片展开**（用户裁定 2026-09-17），与旁边那颗「全选」同口径：
+            // 开关来源时**顺带把卡片展开**（用户裁定 2026-09-17），与旁边那颗批量按钮同口径：
             // 启停的结果就是下面这些技能行（开启 = 整目录可用了，关闭 = 逐行变停用），卡片收着
             // 的话点完只剩标签从「已停用」变「已启用」，目录里到底有什么、哪些真的可用了看不见。
             // 只展开、不收起 —— 两个方向都要能看见结果，收起仍然是点卡片头那一行的事。
@@ -686,7 +686,7 @@
         // 表头已随列表行两行制拆除（REDESIGN §3.4 没有表头行；「来源」列的信息由组头承担，
         // 组头挂 dsm-source-head-pin：滚动长列表时组名 + 计数 + 组内全选吸在页签条下缘，
         // 切片三移交项，样式见 10-css.js 尾段）。
-        // 目录那颗「全选」的撤销条贴在这张卡片上方：它只作用于这个目录，而页头那颗的撤销条
+        // 目录那颗批量按钮的撤销条贴在这张卡片上方：它只作用于这个目录，而页头那颗的撤销条
         // 在搜索框下面（见 content）。撤销条跟着**触发它的按钮**走，别让人回头找。
         return h(react.Fragment, { key: root.key },
           undo && undo.scope === root.key ? h(UndoBar, { key: "undo", undo: undo, busy: busy, t: t, onUndo: undoBulk, onClose: dismissUndo }) : null,
@@ -882,7 +882,7 @@
       }
       var bulkAll = bulkState();
       var stopAllLeaseCount = scopeLeaseKeys('skills').length + scopeLeaseKeys('skillSources').length;
-      // 页头只常驻主操作与导入；导出 / 添加目录 / 全选 / 回收站 / 全部关闭收进「更多」，
+      // 页头只常驻主操作与导入；导出 / 添加目录 / 全部启用停用 / 回收站 / 全部关闭收进「更多」，
       // 统计内联进页头（tabular-nums）。
       var content = [h("style", { key: "css" }, CSS),
       h(PageHead, { key: "head", title: t("title"), desc: t("desc"),
@@ -899,7 +899,7 @@
           h(RowMenu, { key: "more", label: t("more.actions"), items: [
             { key: "export", label: t("export.skills"), disabled: busy, onClick: function () { setResult(null); setModal("export"); } },
             { key: "custom", label: t("btn.custom.add"), disabled: busy, onClick: function () { setResult(null); setCustomForm({ path: "", label: "" }); setModal("custom-add"); } },
-            { key: "bulk", label: bulkAll.on ? t("bulk.unselectAll") : t("bulk.selectAll"), title: t("bulk.head.title"), disabled: busy || scopeWriteLocked(anyLocked) || !bulkAll.targets.length, onClick: function () { submitBulk(bulkAll.targets, !bulkAll.on, null); } },
+            { key: "bulk", label: bulkAll.on ? t("bulk.disableAll") : t("bulk.enableAll"), title: t("bulk.head.title"), disabled: busy || scopeWriteLocked(anyLocked) || !bulkAll.targets.length, onClick: function () { submitBulk(bulkAll.targets, !bulkAll.on, null); } },
             { key: "trash", label: t("trash.btn.open"), onClick: function () { setModal("trash"); } },
             ...(stopAllLeaseCount > 0 ? [{ key: "stopall", label: t("scope.stopAll"), danger: true, disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllLeases }] : []),
           ] }),

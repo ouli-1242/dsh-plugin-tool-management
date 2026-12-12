@@ -285,7 +285,7 @@
           }
 
           /**
-           * 批量写 `rules[*].enabled`（记忆页页头、每个场景卡片共用的「全选 / 取消全选」）。
+           * 批量写 `rules[*].enabled`（记忆页页头、每个场景卡片共用的「全部启用 / 全部停用」）。
            *
            * 顺序提交而不是 Promise.all：宿主侧每次 toggle 都要重写索引文件，并发提交只是排队，
            * 徒增失败时的书写顺序；串行还能「失败即停」并如实报出中止位置。
@@ -548,7 +548,7 @@
           // 空值改由提交按钮的 disabled 兜住（见下方 disabled 表达式）。
           var editorNameInvalid = editor ? String(editor.name || '').trim() !== '' && !isValidSceneSegment(String(editor.name || '').trim()) : false
           var editorGroupInvalid = editor && editor.mode === 'create' ? String(editor.group || '').trim() !== '' && !isValidScenePath(String(editor.group || '').trim()) : false
-          /** 页头「全选 / 取消全选」的作用集 = 当前筛选后可见的、可切换的记忆。 */
+          /** 页头「全部启用 / 全部停用」的作用集 = 当前筛选后可见的、可切换的记忆。 */
           var bulkRules = React.useMemo(function () {
             var list = []
             visibleBuckets.forEach(function (n) { list = list.concat(buckets[n].rules) })
@@ -723,7 +723,7 @@
             var openFlag = collapsed['s:' + name]
             var baseOpen = openFlag === undefined ? meta.active === true : openFlag !== true
             var open = baseOpen || !!q
-            // 卡内「全选」的判据只算一次：同一份数组此前在这一行里被扫了五遍（两遍 allMemoriesOn
+            // 卡内「全部启用 / 全部停用」的判据只算一次：同一份数组此前在这一行里被扫了五遍（两遍 allMemoriesOn
             // + 三遍 toggleableIds），每次重渲染都重来。
             var cardToggles = toggleableIds(bucket.rules)
             var cardAllOn = allMemoriesOn(bucket.rules)
@@ -750,9 +750,9 @@
                   // 挂在卡头左侧那一列里、不是整行之下：整行的话右侧按钮把它和名称隔开，读着像页脚。
                   isOrphan || !meta.description ? null : React.createElement('span', { className: 'dsm-source-desc' }, meta.description)),
                 React.createElement('div', { className: 'dsm-source-actions' },
-                  // 每个场景一张卡：卡内的「全选 / 取消全选」只作用于**这张卡里的**记忆
+                  // 每个场景一张卡：卡内的「全部启用 / 全部停用」只作用于**这张卡里的**记忆
                   // —— 用户说的「记忆的不同场景都缺少全选清空」。
-                  isOrphan || !bucketRows.length ? null : React.createElement('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet dsm-btn-bulk', disabled: busy || scopeWriteLocked(anyLocked) || !cardToggles.length, onClick: function () { setMemories(cardToggles, !cardAllOn, 's:' + name) } }, bulkPair(cardAllOn ? t('bulk.unselectAll') : t('bulk.selectAll'), cardAllOn ? t('bulk.selectAll') : t('bulk.unselectAll'))),
+                  isOrphan || !bucketRows.length ? null : React.createElement('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet dsm-btn-bulk', disabled: busy || scopeWriteLocked(anyLocked) || !cardToggles.length, onClick: function () { setMemories(cardToggles, !cardAllOn, 's:' + name) } }, bulkPair(cardAllOn ? t('bulk.disableAll') : t('bulk.enableAll'), cardAllOn ? t('bulk.enableAll') : t('bulk.disableAll'))),
                   // 卡内的「新建记忆」是写盘动作，锁定态必须置灰（用户 2026-10-12：
                   // 「场景锁定情况下新建记忆应该也是灰色的，不能点击」）—— 原先这里只看了 busy。
                   isOrphan ? null : React.createElement('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy || anyLocked, onClick: function () { openCreate(name) } }, t('memory.scene.new')))),
@@ -762,7 +762,7 @@
                 bucketRows.length
                   ? bucketRows.map(function (r) { return renderRuleRow(r, meta.active !== false) })
                   : React.createElement('div', { className: 'dsm-empty' }, t('memory.scene.empty'))) : null)
-            // 这张卡里那颗「全选」的撤销条贴在这张卡上方 —— 它只作用于这张卡里的记忆，而页头
+            // 这张卡里那颗批量按钮的撤销条贴在这张卡上方 —— 它只作用于这张卡里的记忆，而页头
             // 那颗的撤销条在搜索框下面（见 content）。撤销条跟着**触发它的按钮**走。
             return React.createElement(React.Fragment, { key: 's:' + name },
               undo && undo.scope === 's:' + name ? React.createElement(UndoBar, { key: 'undo', undo: undo, busy: busy, t: t, onUndo: undoMemories, onClose: dismissUndo }) : null,
@@ -2472,7 +2472,7 @@
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy || anyLocked, onClick: function () { openCreate(sceneFilter || '') } }, t('memory.btn.new')),
                 React.createElement('button', { key: 'import', type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: busy || anyLocked, onClick: function () { setResult(null); setImportScene('global'); setModal({ type: 'import' }) } }, t('memory.import')),
-                // 自主记忆是这一页的独立入口，保留常驻；导出 / 全选 / 回收站 / 全部关闭收进「更多」。
+                // 自主记忆是这一页的独立入口，保留常驻；导出 / 全部启用停用 / 回收站 / 全部关闭收进「更多」。
                 React.createElement('button', {
                   key: 'evo', type: 'button', className: 'dsm-btn dsm-btn-secondary' + (evoOn ? ' dsm-evo-head-on' : '') + (evoPending > 0 ? ' dsm-evo-head-pending' : ''),
                   // 有待确认时只换颜色、不再挂数字（用户 2026-11-11）：按钮上的角标会和
@@ -2485,7 +2485,7 @@
                   label: t('more.actions'),
                   items: [
                     { key: 'export', label: t('export.memories'), disabled: busy || !exportableRules.length, onClick: function () { setResult(null); setExportState({ busy: false, result: null }) } },
-                    { key: 'bulk', label: bulkAllOn ? t('bulk.unselectAll') : t('bulk.selectAll'), disabled: busy || scopeWriteLocked(anyLocked) || !bulkIds.length, onClick: function () { setMemories(bulkIds, !bulkAllOn, null) } },
+                    { key: 'bulk', label: bulkAllOn ? t('bulk.disableAll') : t('bulk.enableAll'), disabled: busy || scopeWriteLocked(anyLocked) || !bulkIds.length, onClick: function () { setMemories(bulkIds, !bulkAllOn, null) } },
                     { key: 'trash', label: t('memory.trash.open'), disabled: busy, onClick: openTrash },
                     ...(scopeLeaseKeys('memory').length > 0
                       ? [{ key: 'stopall', label: t('scope.stopAll'), danger: true, disabled: busy || scopeWriteLocked(anyLocked), onClick: stopAllMemories }]
@@ -2497,7 +2497,7 @@
             anyLocked && !scopeIsSession() ? React.createElement('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('lock.banner')) : null,
             // 自主记忆已从本页移走：页头一颗按钮 → 弹窗（见下方 evoOpen）。
             // 工具条（REDESIGN §3.3 + §6 备注，切片四换共享 Toolbar）：搜索 + 场景筛选住 children。
-            // batch 槽已空 —— 「全选」收进页头「更多」，预算上移统计格；空槽不传，
+            // batch 槽已空 —— 「全部启用 / 全部停用」收进页头「更多」，预算上移统计格；空槽不传，
             // 免得渲染出一个没有内容的 .dsm-toolbar-batch 把搜索框往里挤。
             React.createElement(Toolbar, { key: 'filters' },
               React.createElement('input', { className: 'dsm-control dsm-search', type: 'text', placeholder: t('memory.search.placeholder'), value: query, onChange: function (e) { setQuery(e.target.value) } }),
@@ -2514,7 +2514,7 @@
             // 服务端如实说出的"被跳过"清单：与 MCP / 技能页同口径，原样渲染服务端串，
             // 不进 DICT（它不是界面文案，是这一台机器上这份数据的实况）。
             (data.warnings || []).map(function (w, i) { return React.createElement(Notice, { key: 'warn-' + i, kind: 'warn', text: String(w) }) }),
-            // 页头那颗「全选」的撤销条放在搜索框下面（就在这一行）；场景卡那颗的贴在那张卡上方
+            // 页头那颗批量按钮的撤销条放在搜索框下面（就在这一行）；场景卡那颗的贴在那张卡上方
             // （见 renderSceneCard）。撤销条跟着**触发它的按钮**走。
             undo && undo.scope == null ? React.createElement(UndoBar, { key: 'undo', undo: undo, busy: busy, t: t, onUndo: undoMemories, onClose: dismissUndo }) : null,
             data.error ? React.createElement(Notice, { key: 'error', kind: 'err', text: String(data.error) }) : null,
