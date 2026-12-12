@@ -125,6 +125,10 @@ export function applyUpdateOnly(options: UpdateOnlySurfaceOptions): void {
     'plugin-version': async () => ({ ok: true, version }),
     // 面板挂载前的模式判定：只读本地结果，不触发更新检查网络请求。
     'host-mode': async () => ({ ok: true, ...modeFields }),
+    // 客户端 boot 会问这两个入口开关。仅更新模式不挂管理入口：斜杠命令两段都关，
+    // 侧栏入口保留（它就是打开这张升级卡的入口）。写请求一律忽略，不落任何侧车。
+    'slash-settings': async () => ({ ok: true, settings: { tools: false, quickPrompts: false } }),
+    'sidebar-settings': async () => ({ ok: true, settings: { enabled: true } }),
     // 与完整模式同一个响应形状；只多带模式字段。网络失败也返回 ok:true + status:'unknown'。
     'update-status': async (args: any) => {
       try {
