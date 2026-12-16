@@ -127,9 +127,8 @@ import { rememberSessionCwd, scopeKeyOfAgent, scopeKeyOfIdSync, sessionCwdOfId, 
 import { createScopeStore } from './scope/store.js'
 import { createLinkageStore } from './linkage/store.js'
 import { buildLinkageOps, type LinkageCatalog, type LinkageCatalogItem } from './linkage/ops.js'
-import { createLinkageEngine } from './linkage/engine.js'
-import { isToggleDomain, normalizeWorkspace, type LinkageLayer } from './linkage/rules.js'
-import { workspaceBaseName } from './sessions/path-key.js'
+import { createLinkageEngine, type LinkageStateReader } from './linkage/engine.js'
+import { type LinkageEvent, type LinkageLayer } from './linkage/rules.js'
 import { isWorkspaceScopeKey, scopeKeyLabel, workspaceCwdOfScopeKey, workspaceScopeKeyOf } from './scope/workspace-key.js'
 import { createIntentStore } from './scope/intent-store.js'
 import {
@@ -5474,14 +5473,13 @@ export default {
     const linkageOps = buildLinkageOps({
       store: linkageStore,
       catalog: async (): Promise<LinkageCatalog> => {
-        const [mcpView, skill, subagents, quick, memories, prompts, rows] = await Promise.all([
+        const [mcpView, skill, subagents, quick, memories, prompts] = await Promise.all([
           mcp.mcpmListView().catch(() => null),
           skillScan().catch(() => null),
           subagentService.list().catch(() => []),
           quickPromptsService.list().catch(() => null),
           memoriesService.ops['rules-list']({}).catch(() => null),
           promptsService.list().catch(() => null),
-          scopeSessionRows().catch(() => []),
         ])
         const mcpItems: LinkageCatalogItem[] = []
         const seenMcp = new Set<string>()
@@ -5505,16 +5503,8 @@ export default {
             ...(p && p.description ? { hint: String(p.description) } : {}),
           }))
           .filter((item) => item.key !== '')
-        const quickItems: LinkageCatalogItem[] = []
-        if (quick && quick.ok === true && Array.isArray(quick.prompts)) {
-          for (const p of quick.prompts as any[]) {
-            const id = String((p && p.id) || '')
-            if (id === '') continue
-            quickItems.push({ key: id, label: id, ...(p.description ? { hint: String(p.description) } : {}) })
-          }
-        }
         const memoryItems: LinkageCatalogItem[] = []
-        const scenes: string[] = []
+        const sceneItems: LinkageCatalogItem[] = []
         if (memories && memories.ok !== false) {
           for (const r of (Array.isArray(memories.rules) ? memories.rules : []) as any[]) {
             const id = String((r && r.id) || '')
@@ -5523,31 +5513,35 @@ export default {
           }
           for (const s of (Array.isArray(memories.scenes) ? memories.scenes : []) as any[]) {
             const name = String((s && s.name) || '')
-            if (name !== '') scenes.push(name)
+            if (name === '' || s.shared === true || s.global === true) continue
+            sceneItems.push({ key: name, label: name, ...(s && s.description ? { hint: String(s.description) } : {}) })
           }
         }
-        const presetItems: LinkageCatalogItem[] = []
+        const promptItems: LinkageCatalogItem[] = []
         if (prompts && prompts.ok === true && Array.isArray(prompts.presets)) {
           for (const p of prompts.presets as any[]) {
             const id = String((p && p.id) || '')
             if (id === '') continue
-            presetItems.push({ key: id, label: id, ...(p.description ? { hint: String(p.description) } : {}) })
+            promptItems.push({ key: 'preset:' + id, label: id, hint: p.description ? String(p.description) : '提示词预设' })
           }
         }
-        const workspaceItems: LinkageCatalogItem[] = []
-        const seenWorkspace = new Set<string>()
-        for (const row of rows) {
-          const cwd = String((row && row.cwd) || '')
-          const key = normalizeWorkspace(cwd)
-          if (key === '' || seenWorkspace.has(key)) continue
-          seenWorkspace.add(key)
-          workspaceItems.push({ key, label: workspaceBaseName(cwd) || cwd, hint: cwd })
+        if (quick && quick.ok === true && Array.isArray(quick.prompts)) {
+          for (const p of quick.prompts as any[]) {
+            const id = String((p && p.id) || '')
+            if (id === '') continue
+            promptItems.push({ key: 'quick:' + id, label: id, hint: p.description ? String(p.description) : '快捷提示词' })
+          }
         }
         return {
-          toggle: { mcp: mcpItems, skills: skillItems, subagents: subagentItems, quickPrompts: quickItems, memory: memoryItems },
-          scenes,
-          presets: presetItems,
-          workspaces: workspaceItems,
+          domains: {
+            skills: skillItems,
+            mcp: mcpItems,
+            scenes: sceneItems,
+            prompts: promptItems,
+            subagents: subagentItems,
+            memory: memoryItems,
+          },
+          anyLocked: memories !== null && memories.anyLocked === true,
         }
       },
     })
@@ -6418,8 +6412,8 @@ export default {
       }
     }
 
-    // ---------- 联动规则：触发与动作执行 ----------
-    // 必须装在 installHandlerGuards 与 op 对账之后：动作走 handlers 才能沿用冻结闸与场景档案同步。
+    // ---------- 联动分组：同步开关 ----------
+    // 必须装在 installHandlerGuards 与 op 对账之后：同步动作走 handlers 才能沿用冻结闸与场景档案同步。
     async function linkageSkillTarget(key: string): Promise<{ root: string; name: string } | undefined> {
       try {
         const r: any = await rawSkillState({})
@@ -6436,16 +6430,163 @@ export default {
       } catch { /* 扫不到 = 目标不可用 */ }
       return undefined
     }
+    async function linkageActivePromptId(): Promise<string | null | undefined> {
+      try {
+        const r: any = await promptsService.list()
+        if (!r || r.ok === false || !Array.isArray(r.presets)) return undefined
+        const active = r.presets.find((p: any) => p && p.active === true)
+        return active ? String(active.id) : null
+      } catch {
+        return undefined
+      }
+    }
+    async function createLinkageStateReader(layer: LinkageLayer): Promise<LinkageStateReader> {
+      if (layer.kind === 'global') {
+        let memoryState: Promise<{ scene: string | null; flags: Record<string, boolean> }> | undefined
+        const loadMemory = (): Promise<{ scene: string | null; flags: Record<string, boolean> }> => {
+          if (memoryState === undefined) {
+            memoryState = (async () => {
+              const r: any = await memoriesService.ops['rules-list']({})
+              if (!r || r.ok === false) throw new Error('rules-list failed')
+              const flags: Record<string, boolean> = {}
+              for (const rule of (r.rules || []) as any[]) {
+                if (rule && rule.id) flags[String(rule.id)] = rule.enabled !== false
+              }
+              return { scene: r.activeScene ? String(r.activeScene) : null, flags }
+            })()
+          }
+          return memoryState
+        }
+        let subagentFlags: Promise<Record<string, boolean>> | undefined
+        const loadSubagents = (): Promise<Record<string, boolean>> => {
+          if (subagentFlags === undefined) {
+            subagentFlags = (async () => {
+              const r: any = await subagentService.ops['subagent-list']({})
+              if (!r || r.ok === false) throw new Error('subagent-list failed')
+              const flags: Record<string, boolean> = {}
+              for (const p of (r.subagents || []) as any[]) {
+                if (p && p.name) flags[String(p.name)] = p.enabled === true
+              }
+              return flags
+            })()
+          }
+          return subagentFlags
+        }
+        let quickFlags: Promise<Record<string, boolean>> | undefined
+        const loadQuick = (): Promise<Record<string, boolean>> => {
+          if (quickFlags === undefined) {
+            quickFlags = (async () => {
+              const r: any = await quickPromptsService.list()
+              if (!r || r.ok === false) throw new Error('quickprompt-list failed')
+              const flags: Record<string, boolean> = {}
+              for (const p of (r.prompts || []) as any[]) {
+                if (p && p.id) flags[String(p.id)] = p.enabled === true
+              }
+              return flags
+            })()
+          }
+          return quickFlags
+        }
+        let promptPresets: Promise<Array<{ id: string; active?: boolean }>> | undefined
+        const loadPrompts = (): Promise<Array<{ id: string; active?: boolean }>> => {
+          if (promptPresets === undefined) {
+            promptPresets = (async () => {
+              const r: any = await promptsService.list()
+              if (!r || r.ok === false || !Array.isArray(r.presets)) throw new Error('prompts list failed')
+              return r.presets as Array<{ id: string; active?: boolean }>
+            })()
+          }
+          return promptPresets
+        }
+        let snapshot: Promise<{ flags: Record<string, Record<string, boolean>>; scene: string | null }> | undefined
+        const loadSnapshot = (): Promise<{ flags: Record<string, Record<string, boolean>>; scene: string | null }> => {
+          if (snapshot === undefined) {
+            snapshot = (async () => {
+              const snap = await scopeGlobalSnapshot()
+              return { flags: snap.flags, scene: snap.scene }
+            })()
+          }
+          return snapshot
+        }
+        return {
+          async isOn(member) {
+            try {
+              if (member.domain === 'scenes') return (await loadMemory()).scene === member.key
+              if (member.domain === 'memory') return (await loadMemory()).flags[member.key] === true
+              if (member.domain === 'subagents') return (await loadSubagents())[member.key] === true
+              if (member.domain === 'prompts') {
+                if (member.key.startsWith('quick:')) return (await loadQuick())[member.key.slice(6)] === true
+                if (!member.key.startsWith('preset:')) return undefined
+                const id = member.key.slice(7)
+                const presets = await loadPrompts()
+                return presets.some((p) => p && p.id === id && p.active === true)
+              }
+              if (member.domain === 'skills' || member.domain === 'mcp') {
+                const snap = await loadSnapshot()
+                const map = snap.flags[member.domain]
+                return map === undefined ? undefined : map[member.key] === true
+              }
+            } catch { return undefined }
+            return undefined
+          },
+        }
+      }
+      let res: any
+      try {
+        res = await handlers['scope-get']({ sessionId: layer.sessionId })
+      } catch {
+        return { isOn: async () => undefined }
+      }
+      if (!res || res.ok === false) return { isOn: async () => undefined }
+      const globalFlags: Record<string, Record<string, boolean>> = (res.global && res.global.flags) || {}
+      const effective: Record<string, Record<string, boolean>> = res.effective || {}
+      const flagOn = (domain: string, key: string): boolean | undefined => {
+        const diff = effective[domain]
+        if (diff && typeof diff[key] === 'boolean') return diff[key]
+        const glob = globalFlags[domain]
+        if (glob && typeof glob[key] === 'boolean') return glob[key]
+        return undefined
+      }
+      const promptOverride = res.prompt && res.prompt.override ? res.prompt.override : null
+      const promptText = String((res.prompt && res.prompt.effective) || '').trim()
+      return {
+        async isOn(member) {
+          if (member.domain === 'skills' || member.domain === 'mcp' || member.domain === 'subagents' || member.domain === 'memory') {
+            return flagOn(member.domain, member.key) === true
+          }
+          if (member.domain === 'scenes') return res.scene === member.key
+          if (member.domain === 'prompts') {
+            if (member.key.startsWith('quick:')) return flagOn('quickPrompts', member.key.slice(6)) === true
+            if (!member.key.startsWith('preset:')) return undefined
+            const id = member.key.slice(7)
+            if (promptOverride && typeof promptOverride.presetId === 'string') return promptOverride.presetId === id
+            if (promptOverride && typeof promptOverride.content === 'string') return false
+            if (promptText === '') return false
+            try {
+              const r: any = await promptsService.read(id)
+              if (!r || r.ok === false) return false
+              return String(r.content || '').trim() === promptText
+            } catch { return undefined }
+          }
+          return undefined
+        },
+      }
+    }
     const linkageEngine = createLinkageEngine({
       store: linkageStore,
       handlers,
       skillTarget: linkageSkillTarget,
+      stateReader: createLinkageStateReader,
       message,
     })
     const withLinkageWarnings = (res: any, warnings: string[]): any => {
       if (!warnings || warnings.length === 0 || !res || typeof res !== 'object') return res
       const prev = Array.isArray(res.warnings) ? res.warnings : []
       return { ...res, warnings: [...prev, ...warnings] }
+    }
+    const fireLinkageEvent = async (event: LinkageEvent, layer: LinkageLayer): Promise<string[]> => {
+      const result = await linkageEngine.fire(event, layer)
+      return result.warnings
     }
     const wrapOpAfter = (
       table: Record<string, (args: any) => Promise<any>>,
@@ -6471,26 +6612,33 @@ export default {
       const mapped = await skillIntentKeys([{ root, name }])
       const key = mapped.keys.length === 1 ? mapped.keys[0] : ''
       if (key === '') return []
-      const result = await linkageEngine.fire({ kind: 'toggle', domain: 'skills', key, on }, { kind: 'global' })
-      return result.warnings
+      return await fireLinkageEvent({ domain: 'skills', key, on }, { kind: 'global' })
     }
     const fireSubagentSwitch = async (args: any): Promise<string[]> => {
       const name = String((args && args.name) || '').trim()
       if (name === '' || typeof (args && args.enabled) !== 'boolean') return []
-      const result = await linkageEngine.fire({ kind: 'toggle', domain: 'subagents', key: name, on: args.enabled === true }, { kind: 'global' })
-      return result.warnings
+      return await fireLinkageEvent({ domain: 'subagents', key: name, on: args.enabled === true }, { kind: 'global' })
     }
     const fireQuickPromptSwitch = async (args: any): Promise<string[]> => {
       const id = String((args && args.id) || '')
       if (id === '' || typeof (args && args.enabled) !== 'boolean') return []
-      const result = await linkageEngine.fire({ kind: 'toggle', domain: 'quickPrompts', key: id, on: args.enabled === true }, { kind: 'global' })
-      return result.warnings
+      return await fireLinkageEvent({ domain: 'prompts', key: 'quick:' + id, on: args.enabled === true }, { kind: 'global' })
     }
     const fireMemorySwitch = async (args: any): Promise<string[]> => {
       const id = String((args && args.id) || '')
       if (id === '' || typeof (args && args.enabled) !== 'boolean') return []
-      const result = await linkageEngine.fire({ kind: 'toggle', domain: 'memory', key: id, on: args.enabled === true }, { kind: 'global' })
-      return result.warnings
+      return await fireLinkageEvent({ domain: 'memory', key: id, on: args.enabled === true }, { kind: 'global' })
+    }
+    const fireGlobalPromptChange = async (oldId: string | null | undefined, newId: string | null): Promise<string[]> => {
+      if (oldId === undefined) return []
+      let warnings: string[] = []
+      if (oldId !== null && oldId !== newId) {
+        warnings = warnings.concat(await fireLinkageEvent({ domain: 'prompts', key: 'preset:' + oldId, on: false }, { kind: 'global' }))
+      }
+      if (newId !== null && oldId !== newId) {
+        warnings = warnings.concat(await fireLinkageEvent({ domain: 'prompts', key: 'preset:' + newId, on: true }, { kind: 'global' }))
+      }
+      return warnings
     }
     // scope-set：五域开关 + 会话层场景进出。
     {
@@ -6517,22 +6665,27 @@ export default {
               const scopeId = String(res.sessionId || sceneScopeId || rawId)
               if (oldScene !== undefined && scopeId !== '') {
                 if (oldScene !== null && oldScene !== wanted) {
-                  const r = await linkageEngine.fire({ kind: 'scene', scene: oldScene, action: 'exit' }, { kind: 'session', sessionId: scopeId })
-                  warnings = warnings.concat(r.warnings)
+                  warnings = warnings.concat(await fireLinkageEvent({ domain: 'scenes', key: oldScene, on: false }, { kind: 'session', sessionId: scopeId }))
                 }
                 if (wanted !== null && oldScene !== wanted) {
-                  const r = await linkageEngine.fire({ kind: 'scene', scene: wanted, action: 'enter' }, { kind: 'session', sessionId: scopeId })
-                  warnings = warnings.concat(r.warnings)
+                  warnings = warnings.concat(await fireLinkageEvent({ domain: 'scenes', key: wanted, on: true }, { kind: 'session', sessionId: scopeId }))
                 }
               }
             } else {
               const domain = String((args && args.domain) || '')
               const key = String((args && args.key) || '')
-              if (isToggleDomain(domain) && key !== '' && typeof (args && args.value) === 'boolean' && res.cleared !== true) {
+              if (key !== '' && typeof (args && args.value) === 'boolean') {
                 const scopeId = String(res.sessionId || rawId)
                 if (scopeId !== '') {
-                  const r = await linkageEngine.fire({ kind: 'toggle', domain, key, on: args.value === true }, { kind: 'session', sessionId: scopeId })
-                  warnings = warnings.concat(r.warnings)
+                  let event: LinkageEvent | null = null
+                  if (domain === 'skills' || domain === 'mcp' || domain === 'subagents' || domain === 'memory') {
+                    event = { domain, key, on: args.value === true }
+                  } else if (domain === 'quickPrompts') {
+                    event = { domain: 'prompts', key: 'quick:' + key, on: args.value === true }
+                  }
+                  if (event !== null) {
+                    warnings = warnings.concat(await fireLinkageEvent(event, { kind: 'session', sessionId: scopeId }))
+                  }
                 }
               }
             }
@@ -6543,21 +6696,62 @@ export default {
         }
       }
     }
-    // scope-intent-set：全局 MCP 服务器 / 技能的单 key 意图切换。
+    // scope-prompt-set：会话层提示词预设的套用 / 取消套用。
+    {
+      const original = handlers['scope-prompt-set']
+      if (typeof original === 'function') {
+        handlers['scope-prompt-set'] = async (args: any) => {
+          const skip = !!(args && args.noLinkage === true)
+          const rawId = String((args && args.sessionId) || '').trim()
+          let scopeId = ''
+          let oldPreset: string | null = null
+          if (!skip && rawId !== '' && !linkageEngine.active()) {
+            try {
+              scopeId = await scopeKeyForId(rawId)
+              const scope = await scopeStore.scopeOf(scopeId)
+              const override = promptOverrideOf(scope)
+              oldPreset = override && typeof override.presetId === 'string' ? override.presetId : null
+            } catch { oldPreset = null }
+          }
+          const res = await original(args)
+          if (!res || res.ok === false || skip || linkageEngine.active()) return res
+          try {
+            const action = String((args && args.action) || '')
+            if (action !== 'apply' && action !== 'unapply') return res
+            const sid = String(res.sessionId || scopeId || rawId)
+            if (sid === '') return res
+            const wanted = action === 'apply' ? String((args && args.presetId) || '') : null
+            let warnings: string[] = []
+            if (oldPreset !== null && oldPreset !== wanted) {
+              warnings = warnings.concat(await fireLinkageEvent({ domain: 'prompts', key: 'preset:' + oldPreset, on: false }, { kind: 'session', sessionId: sid }))
+            }
+            if (wanted !== null && oldPreset !== wanted) {
+              warnings = warnings.concat(await fireLinkageEvent({ domain: 'prompts', key: 'preset:' + wanted, on: true }, { kind: 'session', sessionId: sid }))
+            }
+            return withLinkageWarnings(res, warnings)
+          } catch (e) {
+            return withLinkageWarnings(res, ['联动执行失败：' + message(e)])
+          }
+        }
+      }
+    }
+    // scope-intent-set：全局 MCP 服务器 / 技能的意图切换。
     wrapOpAfter(handlers, 'scope-intent-set', async (args, res) => {
       const domain = String((args && args.domain) || '')
       if (domain !== 'mcp' && domain !== 'skills') return []
       const list: unknown[] = Array.isArray(args && args.keys)
         ? args.keys
         : (args && args.key !== undefined ? [args.key] : [])
-      if (list.length !== 1) return []
-      const key = String(list[0])
-      if (key === '') return []
+      const keys = [...new Set(list.map((key) => String(key)).filter((key) => key !== ''))]
+      if (keys.length === 0) return []
       const rawState = res && res.value !== undefined ? res.value : (args && args.value)
       const on = rawState === 'on' || rawState === true ? true : rawState === 'off' || rawState === false ? false : null
       if (on === null) return []
-      const result = await linkageEngine.fire({ kind: 'toggle', domain, key, on }, { kind: 'global' })
-      return result.warnings
+      let warnings: string[] = []
+      for (const key of keys) {
+        warnings = warnings.concat(await fireLinkageEvent({ domain, key, on }, { kind: 'global' }))
+      }
+      return warnings
     })
     wrapOpAfter(handlers, 'skill-enable', async (args) => fireSkillSwitch(args, true))
     wrapOpAfter(handlers, 'skill-disable', async (args) => fireSkillSwitch(args, false))
@@ -6569,6 +6763,39 @@ export default {
     wrapOpAfter(skillsService.ops, 'skill-disable', async (args) => fireSkillSwitch(args, false))
     wrapOpAfter(subagentService.ops, 'subagent-toggle', async (args) => fireSubagentSwitch(args))
     wrapOpAfter(memoriesService.ops, 'rules-toggle', async (args) => fireMemorySwitch(args))
+    // agentsmd-apply / agentsmd-unapply：全局提示词预设的套用 / 取消套用。
+    {
+      const original = handlers['agentsmd-apply']
+      if (typeof original === 'function') {
+        handlers['agentsmd-apply'] = async (args: any) => {
+          const skip = !!(args && args.noLinkage === true)
+          const oldId = !skip && !linkageEngine.active() ? await linkageActivePromptId() : undefined
+          const res = await original(args)
+          if (!res || res.ok === false || skip || linkageEngine.active()) return res
+          try {
+            const id = String((args && args.id) || '')
+            if (id === '') return res
+            return withLinkageWarnings(res, await fireGlobalPromptChange(oldId, id))
+          } catch (e) {
+            return withLinkageWarnings(res, ['联动执行失败：' + message(e)])
+          }
+        }
+      }
+      const originalUnapply = handlers['agentsmd-unapply']
+      if (typeof originalUnapply === 'function') {
+        handlers['agentsmd-unapply'] = async (args: any) => {
+          const skip = !!(args && args.noLinkage === true)
+          const oldId = !skip && !linkageEngine.active() ? await linkageActivePromptId() : undefined
+          const res = await originalUnapply(args)
+          if (!res || res.ok === false || skip || linkageEngine.active()) return res
+          try {
+            return withLinkageWarnings(res, await fireGlobalPromptChange(oldId, null))
+          } catch (e) {
+            return withLinkageWarnings(res, ['联动执行失败：' + message(e)])
+          }
+        }
+      }
+    }
     // rules-set-active：全局场景进入 / 退出。
     {
       const original = handlers['rules-set-active']
@@ -6591,12 +6818,10 @@ export default {
             }
             let warnings: string[] = []
             if (oldScene !== null && oldScene !== wanted) {
-              const r = await linkageEngine.fire({ kind: 'scene', scene: oldScene, action: 'exit' }, { kind: 'global' })
-              warnings = warnings.concat(r.warnings)
+              warnings = warnings.concat(await fireLinkageEvent({ domain: 'scenes', key: oldScene, on: false }, { kind: 'global' }))
             }
             if (wanted !== null && oldScene !== wanted) {
-              const r = await linkageEngine.fire({ kind: 'scene', scene: wanted, action: 'enter' }, { kind: 'global' })
-              warnings = warnings.concat(r.warnings)
+              warnings = warnings.concat(await fireLinkageEvent({ domain: 'scenes', key: wanted, on: true }, { kind: 'global' }))
             }
             return withLinkageWarnings(res, warnings)
           } catch (e) {
@@ -6604,49 +6829,6 @@ export default {
           }
         }
       }
-    }
-    // 工作区触发：顶层会话创建时按 cwd 匹配；作用域已钉住场景则跳过，每个作用域每进程只触发一次。
-    const workspaceLinkageFired = new Set<string>()
-    if (typeof ctx.on === 'function') {
-      try {
-        ctx.effect(() => {
-          const stop = (ctx.on as (event: string, cb: (payload: any) => void) => (() => void) | void)('agent/created', (payload) => {
-            const agent = payload && payload.agent
-            if (subagentDepthOf(agent) !== 0) return
-            const identity = sessionIdentityOf(agent)
-            if (identity === null) return
-            const cwd = identity.cwd ?? sessionCwdOfId(identity.sessionId)
-            const workspace = normalizeWorkspace(cwd)
-            if (workspace === '') return
-            const mode = scopeMode()
-            let layer: LinkageLayer
-            if (mode === 'global') {
-              layer = { kind: 'global' }
-            } else {
-              const scopeId = scopeKeyForAgent(agent) ?? scopeKeyOfIdSync(identity.sessionId, mode)
-              if (scopeId === '') return
-              layer = { kind: 'session', sessionId: scopeId }
-            }
-            void (async () => {
-              try {
-                if (layer.kind === 'session') {
-                  if (sessionScenePinOf(scopeStore.scopeOfSync(layer.sessionId)) !== undefined) return
-                } else {
-                  const active = await activeSceneName().catch(() => null)
-                  if (active !== null) return
-                }
-                const fireKey = layer.kind === 'global' ? 'global' : layer.sessionId
-                if (workspaceLinkageFired.has(fireKey)) return
-                workspaceLinkageFired.add(fireKey)
-                const result = await linkageEngine.fire({ kind: 'workspace', workspace }, layer)
-                if (result.fired.length === 0) workspaceLinkageFired.delete(fireKey)
-                if (result.warnings.length > 0) console.warn('[dsh-plugin-tool-management] 联动警告：' + result.warnings.join('；'))
-              } catch { /* 联动失败不影响会话创建 */ }
-            })()
-          })
-          return typeof stop === 'function' ? stop : () => { /* noop */ }
-        }, 'dsh-plugin-tool-management: linkage workspace trigger (agent created)')
-      } catch { /* 事件不可用 → 只是没有工作区联动 */ }
     }
 
     // ---------- agent-facing tools (standard ctx.tools.register + defineTool) ----------
@@ -6811,15 +6993,29 @@ export default {
     // 场景的提示词绑定。
     const applyPresetForModel = async (id: string) => {
       const denied = await frozenGate('agentsmd-apply', { id })
-      return denied ? { ok: false as const, error: denied } : applyPresetGuarded(id)
+      if (denied) return { ok: false as const, error: denied }
+      const oldId = linkageEngine.active() ? undefined : await linkageActivePromptId()
+      const res = await applyPresetGuarded(id)
+      if (!res || (res as any).ok === false || linkageEngine.active()) return res
+      try {
+        return withLinkageWarnings(res, await fireGlobalPromptChange(oldId, id))
+      } catch (e) {
+        return withLinkageWarnings(res, ['联动执行失败：' + message(e)])
+      }
     }
     // 取消应用同理：`agentsmd-unapply` 在冻结清单里，模型侧不经 op 表直调就要在这里显式过
     // 冻结闸（与 apply 同一形状）—— 少了这一层，锁着场景时模型仍能撤掉当前基线。
     const unapplyPresetForModel = async () => {
       const denied = await frozenGate('agentsmd-unapply', {})
-      return denied
-        ? { ok: false as const, error: denied }
-        : (promptOps['agentsmd-unapply'] as () => Promise<{ ok: boolean; error?: string; removed?: boolean }>)()
+      if (denied) return { ok: false as const, error: denied }
+      const oldId = linkageEngine.active() ? undefined : await linkageActivePromptId()
+      const res = await (promptOps['agentsmd-unapply'] as () => Promise<{ ok: boolean; error?: string; removed?: boolean }>)()
+      if (!res || res.ok === false || linkageEngine.active()) return res
+      try {
+        return withLinkageWarnings(res, await fireGlobalPromptChange(oldId, null))
+      } catch (e) {
+        return withLinkageWarnings(res, ['联动执行失败：' + message(e)])
+      }
     }
     buildPromptTools({ ...toolDeps, promptOps: auditOps(promptOps), applyPresetGuarded: applyPresetForModel, unapplyPreset: unapplyPresetForModel, promptsDir })
     const memoryTools = buildMemoryTools({

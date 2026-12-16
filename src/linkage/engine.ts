@@ -1,24 +1,31 @@
-// 联动规则执行器：事件命中启用规则后顺序执行动作，动作不再触发其他规则。
+// 联动执行器：事件命中启用分组后，把组内其余成员同步到事件状态（开或关）。
 //
-// 动作一律走 handlers（或 index 里包装好的 op），保持冻结闸、场景档案同步与审计；
-// 动作执行期间用 AsyncLocalStorage 抑制重入 —— 开关动作改到的条目不会再触发下一轮联动。
+// 成员动作一律走 handlers（或 index 里包装好的 op），保持冻结闸、场景档案同步与审计；
+// 动作执行期间用 AsyncLocalStorage 抑制重入 —— 同步改到的条目不会再触发下一轮联动。
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
-  ruleMatchesEvent,
-  type LinkageAction,
+  groupMatchesEvent,
+  memberMatchesEvent,
+  type LinkageDomain,
   type LinkageEvent,
   type LinkageLayer,
-  type LinkageToggleDomain,
+  type LinkageMember,
 } from './rules.js'
 import type { LinkageStore } from './store.js'
 
-const DOMAIN_LABELS: Record<LinkageToggleDomain, string> = {
-  mcp: 'MCP 服务器',
+const DOMAIN_LABELS: Record<LinkageDomain, string> = {
   skills: '技能',
+  mcp: 'MCP 服务器',
+  scenes: '场景',
+  prompts: '提示词',
   subagents: '子智能体',
-  quickPrompts: '快捷提示词',
   memory: '记忆',
+}
+
+/** 触发层当前状态读取器：只回答成员此刻是开还是关；undefined = 读不到。 */
+export interface LinkageStateReader {
+  isOn(member: LinkageMember): Promise<boolean | undefined>
 }
 
 /** 联动执行器的依赖。 */
@@ -28,120 +35,155 @@ export interface LinkageEngineDeps {
   handlers: Record<string, (args: any) => Promise<any>>
   /** 技能键 `<root>/<声明名>` → core 启停 op 要的 root 与目录名。 */
   skillTarget(key: string): Promise<{ root: string; name: string } | undefined>
+  /** 读取触发层各成员当前状态，用于跳过已在目标状态的成员。 */
+  stateReader(layer: LinkageLayer): Promise<LinkageStateReader>
   /** 错误转人话。 */
   message(e: unknown): string
 }
 
-/** 一次触发的结果：命中规则 id 与需要并进主回执的警告。 */
+/** 一次触发的同步结果：命中分组 id 与需要并进主回执的警告。 */
 export interface LinkageFireResult {
   fired: string[]
   warnings: string[]
 }
 
-/** 联动规则执行器。 */
+/** 联动执行器。 */
 export interface LinkageEngine {
   /** 当前是否在联动动作执行中（用于抑制重入）。 */
   active(): boolean
-  /** 执行命中规则；动作失败 / 被拦截写入 warnings，不回滚已成功的动作。 */
+  /** 同步命中分组；成员失败 / 被拦截写入 warnings，不回滚已成功的成员。 */
   fire(event: LinkageEvent, layer: LinkageLayer): Promise<LinkageFireResult>
 }
 
-function actionLabel(action: LinkageAction): string {
-  if (action.kind === 'toggle') {
-    return `${action.enabled ? '开启' : '关闭'}${DOMAIN_LABELS[action.domain]}「${action.key}」`
+function memberIdentity(member: LinkageMember): string {
+  return member.domain + '\u0000' + member.key
+}
+
+function memberLabel(member: LinkageMember): string {
+  if (member.domain === 'prompts') {
+    if (member.key.startsWith('preset:')) return `提示词预设「${member.key.slice(7)}」`
+    if (member.key.startsWith('quick:')) return `快捷提示词「${member.key.slice(6)}」`
   }
-  if (action.kind === 'scene') {
-    return action.action === 'enter' ? `进入场景「${action.scene ?? ''}」` : '退出当前场景'
-  }
-  return action.action === 'apply' ? `应用提示词「${action.presetId ?? ''}」` : '取消应用提示词'
+  return `${DOMAIN_LABELS[member.domain]}「${member.key}」`
 }
 
 /** 创建联动执行器。 */
 export function createLinkageEngine(deps: LinkageEngineDeps): LinkageEngine {
   const running = new AsyncLocalStorage<boolean>()
 
-  async function runAction(action: LinkageAction, layer: LinkageLayer): Promise<any> {
+  async function runMember(member: LinkageMember, on: boolean, layer: LinkageLayer): Promise<any> {
     const h = deps.handlers
-    if (action.kind === 'toggle') {
+    if (member.domain === 'skills') {
       if (layer.kind === 'session') {
-        return await h['scope-set']({ sessionId: layer.sessionId, domain: action.domain, key: action.key, value: action.enabled })
+        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'skills', key: member.key, value: on })
       }
-      if (action.domain === 'mcp') {
-        return await h['scope-intent-set']({ domain: 'mcp', key: action.key, value: action.enabled ? 'on' : 'off' })
-      }
-      if (action.domain === 'skills') {
-        const target = await deps.skillTarget(action.key)
-        if (target === undefined) return { ok: false, error: `技能不存在：${action.key}` }
-        return await h[action.enabled ? 'skill-enable' : 'skill-disable']({ root: target.root, name: target.name })
-      }
-      if (action.domain === 'subagents') {
-        return await h['subagent-toggle']({ name: action.key, enabled: action.enabled })
-      }
-      if (action.domain === 'quickPrompts') {
-        return await h['quickprompt-toggle']({ id: action.key, enabled: action.enabled })
-      }
-      return await h['rules-toggle']({ id: action.key, enabled: action.enabled })
+      const target = await deps.skillTarget(member.key)
+      if (target === undefined) return { ok: false, error: `技能不存在：${member.key}` }
+      return await h[on ? 'skill-enable' : 'skill-disable']({ root: target.root, name: target.name })
     }
-    if (action.kind === 'scene') {
-      if (action.action === 'enter' && (action.scene === undefined || action.scene === '')) {
-        return { ok: false, error: '缺少场景名' }
-      }
+    if (member.domain === 'mcp') {
       if (layer.kind === 'session') {
-        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'scene', value: action.action === 'enter' ? action.scene : null })
+        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'mcp', key: member.key, value: on })
       }
-      return await h['rules-set-active']({ scenes: action.action === 'enter' && action.scene !== undefined ? [action.scene] : [] })
+      return await h['scope-intent-set']({ domain: 'mcp', key: member.key, value: on ? 'on' : 'off' })
     }
-    if (action.action === 'apply' && (action.presetId === undefined || action.presetId === '')) {
-      return { ok: false, error: '缺少提示词预设 id' }
+    if (member.domain === 'scenes') {
+      if (layer.kind === 'session') {
+        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'scene', value: on ? member.key : null })
+      }
+      return await h['rules-set-active']({ scenes: on ? [member.key] : [] })
+    }
+    if (member.domain === 'prompts') {
+      if (member.key.startsWith('quick:')) {
+        const id = member.key.slice(6)
+        if (layer.kind === 'session') {
+          return await h['scope-set']({ sessionId: layer.sessionId, domain: 'quickPrompts', key: id, value: on })
+        }
+        return await h['quickprompt-toggle']({ id, enabled: on })
+      }
+      if (!member.key.startsWith('preset:') || member.key.slice(7) === '') {
+        return { ok: false, error: `未知提示词条目：${member.key}` }
+      }
+      const presetId = member.key.slice(7)
+      if (layer.kind === 'session') {
+        return on
+          ? await h['scope-prompt-set']({ sessionId: layer.sessionId, action: 'apply', presetId })
+          : await h['scope-prompt-set']({ sessionId: layer.sessionId, action: 'unapply' })
+      }
+      return on
+        ? await h['agentsmd-apply']({ id: presetId })
+        : await h['agentsmd-unapply']({})
+    }
+    if (member.domain === 'subagents') {
+      if (layer.kind === 'session') {
+        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'subagents', key: member.key, value: on })
+      }
+      return await h['subagent-toggle']({ name: member.key, enabled: on })
     }
     if (layer.kind === 'session') {
-      return action.action === 'apply'
-        ? await h['scope-prompt-set']({ sessionId: layer.sessionId, action: 'apply', presetId: action.presetId })
-        : await h['scope-prompt-set']({ sessionId: layer.sessionId, action: 'unapply' })
+      return await h['scope-set']({ sessionId: layer.sessionId, domain: 'memory', key: member.key, value: on })
     }
-    return action.action === 'apply'
-      ? await h['agentsmd-apply']({ id: action.presetId })
-      : await h['agentsmd-unapply']({})
+    return await h['rules-toggle']({ id: member.key, enabled: on })
   }
 
   async function fire(event: LinkageEvent, layer: LinkageLayer): Promise<LinkageFireResult> {
     if (running.getStore() === true) return { fired: [], warnings: [] }
-    let rules
+    let groups
     try {
       const state = await deps.store.read()
-      rules = state.rules.filter((rule) => ruleMatchesEvent(rule, event))
+      groups = state.groups.filter((group) => groupMatchesEvent(group, event))
     } catch (e) {
       return { fired: [], warnings: ['读取联动规则失败：' + deps.message(e)] }
     }
-    if (rules.length === 0) return { fired: [], warnings: [] }
+    if (groups.length === 0) return { fired: [], warnings: [] }
     return running.run(true, async () => {
       const fired: string[] = []
       const warnings: string[] = []
-      for (const rule of rules) {
-        fired.push(rule.id)
-        const name = rule.name !== '' ? rule.name : rule.id
-        for (const action of rule.actions) {
+      let reader: LinkageStateReader
+      try {
+        reader = await deps.stateReader(layer)
+      } catch {
+        reader = { isOn: async () => undefined }
+      }
+      const applied = new Map<string, boolean>()
+      for (const group of groups) {
+        fired.push(group.id)
+        for (const member of group.members) {
+          if (memberMatchesEvent(member, event)) continue
+          const id = memberIdentity(member)
+          let current: boolean | undefined
+          if (applied.has(id)) current = applied.get(id)
+          else {
+            try {
+              current = await reader.isOn(member)
+            } catch {
+              current = undefined
+            }
+          }
+          if (current === event.on) continue
+          const actionText = `同步${event.on ? '开启' : '关闭'}${memberLabel(member)}`
           let res: any
           try {
-            res = await runAction(action, layer)
+            res = await runMember(member, event.on, layer)
           } catch (e) {
-            warnings.push(`联动「${name}」：${actionLabel(action)}失败（${deps.message(e)}）`)
+            warnings.push(`联动：${actionText}失败（${deps.message(e)}）`)
             continue
           }
           if (!res || res.ok === false) {
             const reason = res && typeof res.error === 'string' && res.error !== '' ? res.error : '未知错误'
-            warnings.push(`联动「${name}」：${actionLabel(action)}失败（${reason}）`)
+            warnings.push(`联动：${actionText}失败（${reason}）`)
             continue
           }
+          applied.set(id, event.on)
           if (Array.isArray(res.warnings)) {
             for (const warning of res.warnings) {
               if (typeof warning === 'string' && warning !== '') {
-                warnings.push(`联动「${name}」：${actionLabel(action)}：${warning}`)
+                warnings.push(`联动：${actionText}：${warning}`)
               }
             }
           }
           if (typeof res.sceneSyncError === 'string' && res.sceneSyncError !== '') {
-            warnings.push(`联动「${name}」：${actionLabel(action)}成功，但${res.sceneSyncError}`)
+            warnings.push(`联动：${actionText}成功，但${res.sceneSyncError}`)
           }
         }
       }

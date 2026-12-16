@@ -201,21 +201,20 @@ export function argConditionalConfirmReason(
   if (name === 'linkage_manager') {
     if (action === 'save') {
       const id = text(args.id)
-      const trigger = args.trigger && typeof args.trigger === 'object' ? args.trigger : null
-      const count = Array.isArray(args.actions) ? args.actions.length : 0
-      if (trigger === null || count === 0) return null
-      return (id !== '' ? `Update linkage rule「${id}」` : 'Create a linkage rule')
-        + ` — runs ${count} action(s) automatically when its trigger fires.`
+      const count = Array.isArray(args.members) ? args.members.length : 0
+      if (count < 2) return null
+      return (id !== '' ? `Update linkage group「${id}」` : 'Create a linkage group')
+        + ` — keeps ${count} items in sync: turning any member on or off turns the rest on or off.`
     }
     if (action === 'remove') {
       const id = text(args.id)
       if (id === '') return null
-      return `Delete linkage rule「${id}」 — it will no longer run automatically.`
+      return `Delete linkage group「${id}」 — its members will no longer stay in sync.`
     }
     if (action === 'toggle') {
       const id = text(args.id)
       if (id === '' || typeof args.enabled !== 'boolean') return null
-      return (args.enabled ? 'Enable' : 'Disable') + ` linkage rule「${id}」.`
+      return (args.enabled ? 'Enable' : 'Disable') + ` linkage group「${id}」.`
     }
     return null
   }
