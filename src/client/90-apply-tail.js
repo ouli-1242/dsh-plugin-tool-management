@@ -8,7 +8,7 @@
         _pages.ScenesPage = ScenesPage
         _pages.SubagentsPage = SubagentsPage
         _pages.MemoryPage = MemoryPage
-        _pages.LinkagePage = LinkagePage
+        _pages.LinkageModal = LinkageModal
         _pages.CompatPage = CompatPage
         // 标题旁的版本徽标也导出：其他页面（提示词页）在用它，测试与排版预览需要能单独渲染。
         _pages.VersionBadge = VersionBadgeComponent

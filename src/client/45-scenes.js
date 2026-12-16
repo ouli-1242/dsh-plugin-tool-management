@@ -2108,6 +2108,7 @@
               ],
               actions: [
                 React.createElement('button', { key: 'new', type: 'button', className: 'dsm-btn', disabled: busy, onClick: openCreateScene }, t('memory.btn.newScene')),
+                React.createElement('button', { key: 'linkage', type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: function () { setModal({ type: 'linkage' }) } }, t('linkage.open')),
                 React.createElement('button', {
                   key: 'preview', type: 'button', className: 'dsm-btn dsm-btn-secondary', title: t('scenes.preview.toggle.title'),
                   onClick: function () { saveEnterPreview(!enterPreview) },
@@ -2312,6 +2313,7 @@
                       ),
                     })))
               })),
+            modal && modal.type === 'linkage' ? React.createElement(LinkageModal, { key: 'linkage', onClose: function () { setModal(null) } }) : null,
             modal && modal.type === 'scene-delete' ? React.createElement(Modal, { key: 'sdel', className: 'dsm-modal-sm', title: t('memory.deleteScene.title'), closeLabel: t('btn.close'), onClose: function () { setModal(null) } },
               React.createElement('p', { className: 'dsm-help' }, t('memory.deleteScene.desc', { name: modal.name })),
               React.createElement('div', { className: 'dsm-modal-actions' },

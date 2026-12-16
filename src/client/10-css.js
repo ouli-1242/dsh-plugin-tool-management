@@ -1520,56 +1520,22 @@ button.dsm-rowselect-box:disabled{cursor:default;opacity:.45}
 /* 页签固定一行：九页签在窄面板里平分宽度，不折到第二行。 */
 .dsm-tabs{display:flex}
 .dsm-tab{flex:1 1 0;width:auto;padding-right:2px;padding-left:2px}
-/* 联动规则弹窗：流程卡片（触发条件 → 执行动作）；列表摘要用 chips。 */
-.dsm-modal.dsm-linkage-modal{width:min(680px,100%)!important;padding:24px;gap:16px}
-.dsm-modal .dsm-linkage-form{gap:12px}
-.dsm-linkage-modal .dsm-control,.dsm-linkage-modal .dsm-select-trigger{min-height:34px}
-.dsm-linkage-modal .dsm-select-trigger{padding:0 10px 0 12px}
-.dsm-linkage-modal .dsm-control.dsm-linkage-name{flex:1;width:auto;min-width:0;min-height:38px;padding:0 12px;border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1);font-size:14px;font-weight:500}
-.dsm-linkage-modal .dsm-form-seg{padding:2px;border-radius:var(--dsm-radius-m)}
-.dsm-linkage-modal .dsm-form-seg button{min-height:24px;padding:0 10px;border-radius:var(--dsm-radius-s);font-size:12px;white-space:nowrap}
-.dsm-linkage-modal .dsm-form-seg button:focus-visible{outline-style:solid;outline-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-width:var(--dsw-focus-ring-width,2px);outline-offset:1px}
-.dsm-linkage-modal .dsm-form-seg button:disabled{opacity:.5;cursor:default}
-.dsm-linkage-modal .dsm-form-seg button:disabled:hover:not([aria-pressed="true"]){color:var(--dsw-alias-label-secondary)}
-.dsm-linkage-top{display:flex;align-items:stretch;gap:10px;margin-bottom:4px}
-.dsm-linkage-enabled{display:flex;flex:none;align-items:center;gap:8px;min-height:38px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap}
-.dsm-linkage-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px 16px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-l);background:var(--dsw-alias-bg-layer-1)}
-.dsm-linkage-card:focus-within{border-color:var(--dsw-alias-border-l3)}
-.dsm-linkage-card-head,.dsm-linkage-actions-head{display:flex;align-items:center;gap:8px;min-height:30px}
-.dsm-linkage-card-title{display:inline-flex;min-width:0;flex:1;align-items:center;gap:8px;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;line-height:20px}
-.dsm-linkage-icon-badge{display:inline-flex;width:26px;height:26px;flex:none;align-items:center;justify-content:center;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary)}
-.dsm-linkage-card-action .dsm-linkage-icon-badge,.dsm-linkage-actions-head .dsm-linkage-icon-badge{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent);color:var(--dsw-alias-state-success-primary)}
-.dsm-linkage-card-tools{display:flex;flex:none;align-items:center;gap:6px}
-.dsm-linkage-svg{display:block;flex:none}
-.dsm-linkage-fields{display:grid;gap:12px;align-items:start}
-.dsm-linkage-fields-toggle{grid-template-columns:minmax(0,140px) minmax(0,1fr) max-content}
-.dsm-linkage-fields-select-seg{grid-template-columns:minmax(0,1fr) max-content}
-.dsm-linkage-fields-seg-select{grid-template-columns:max-content minmax(0,1fr)}
-.dsm-linkage-fields-single{grid-template-columns:minmax(0,1fr)}
-.dsm-linkage-field{display:flex;min-width:0;flex-direction:column;gap:6px}
-.dsm-linkage-field-label{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:400;line-height:16px}
-.dsm-linkage-field>.dsm-select{width:100%}
-.dsm-linkage-field>.dsm-form-seg{align-self:flex-start;width:fit-content}
-.dsm-linkage-connector{display:flex;height:26px;align-items:center;justify-content:center;margin:-4px 0;color:var(--dsw-alias-label-secondary)}
-.dsm-linkage-connector-dot{display:inline-flex;width:26px;height:26px;align-items:center;justify-content:center;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-1)}
-.dsm-linkage-actions-section{display:flex;flex-direction:column;gap:10px}
-.dsm-linkage-action-list{display:flex;flex-direction:column;gap:10px}
-.dsm-linkage-add-btn{display:inline-flex;height:28px;flex:none;align-items:center;gap:4px;padding:0 10px 0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;line-height:18px;white-space:nowrap;cursor:pointer}
-.dsm-linkage-add-btn:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dsm-linkage-add-btn:disabled{opacity:.48;cursor:default}
-.dsm-linkage-add-btn:focus-visible,.dsm-linkage-iconbtn:focus-visible{outline-style:solid;outline-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-width:var(--dsw-focus-ring-width,2px);outline-offset:2px}
-.dsm-linkage-iconbtn{display:inline-flex;width:28px;height:28px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsm-radius-m);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.dsm-linkage-iconbtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
-.dsm-linkage-iconbtn:disabled{opacity:.48;cursor:default}
-.dsm-linkage-hint{margin:0}
-.dsm-linkage-save{min-width:72px}
-.dsm-linkage-footer{gap:8px}
-.dsm-linkage-flow{display:flex;min-width:0;align-items:center;gap:6px;overflow:hidden;white-space:nowrap}
-.dsm-linkage-flow-off{opacity:.6}
-.dsm-linkage-chip{flex:0 1 auto;min-width:0;max-width:240px;overflow:hidden;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:16px;text-overflow:ellipsis;white-space:nowrap}
-.dsm-linkage-chip-trigger{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 28%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-label-primary)}
-.dsm-linkage-chip-more{flex:none;color:var(--dsw-alias-label-tertiary)}
-.dsm-linkage-flow-arrow{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:16px}
-@media (max-width:560px){.dsm-modal.dsm-linkage-modal{padding:18px 16px 16px}.dsm-linkage-top{flex-wrap:wrap}.dsm-linkage-fields-toggle{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dsm-linkage-fields-toggle>.dsm-linkage-field:last-child{grid-column:1/-1}.dsm-linkage-fields-select-seg,.dsm-linkage-fields-seg-select{grid-template-columns:minmax(0,1fr)}}
+/* 联动弹窗：分组同步开关的成员摘要与成员编辑。 */
+.dsm-modal.dsm-linkage-modal{width:min(600px,100%)!important}
+.dsm-linkage-body{display:flex;min-height:0;flex-direction:column;gap:12px}
+.dsm-linkage-body .dsm-empty-state{min-height:120px}
+.dsm-linkage-enabled{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1)}
+.dsm-linkage-members{display:flex;max-height:200px;flex-direction:column;gap:6px;overflow:auto}
+.dsm-linkage-member{display:flex;min-height:34px;align-items:center;gap:8px;padding:4px 6px 4px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1)}
+.dsm-linkage-member-label{min-width:0;overflow:hidden;flex:1;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
+.dsm-linkage-remove{display:inline-flex;width:24px;height:24px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsm-radius-s);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:15px;line-height:1;cursor:pointer}
+.dsm-linkage-remove:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
+.dsm-linkage-remove:disabled{opacity:.48;cursor:default}
+.dsm-linkage-add{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) auto;gap:8px;align-items:center}
+.dsm-linkage-add .dsm-select{min-width:0}
+.dsm-linkage-add .dsm-select-trigger{min-height:32px}
+.dsm-linkage-addbtn{min-height:32px;padding:0 12px}
+.dsm-linkage-empty-select{display:flex;min-height:32px;align-items:center;padding:0 10px;border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);color:var(--dsw-alias-label-tertiary);font-size:12px}
+@media (max-width:560px){.dsm-modal.dsm-linkage-modal{padding:18px 16px 16px}.dsm-linkage-add{grid-template-columns:minmax(0,1fr) auto}.dsm-linkage-add>.dsm-select:first-child{grid-column:1/-1}}
 /* 插件内所有滚动容器常驻装订线：滚动条出现或消失都不改变内容宽度，避免页面跳动。 */
 .dsm-modal,.dsm-select-menu,.dsm-pick-list,.dsm-dir-list,.dsm-tools-grid,.dsm-seg-body,.dsm-code,.dsm-audit-list,.dsm-imp-list,.dsm-attach-cap,.dsm-evo-modal,.dsm-evo-review-text,.dsm-lease-pop-body,.dsm-panel,.dsm-trash-pane-scroll,.dsm-preview-files,.dsm-editor-group-body,.dsm-modal-list .dsm-modal-body,.dsm-trash-split-pane>.dsm-trash-list,.dsm-detail-section .dsm-code,.dsm-modal-evo.dsm-modal-evo-review .dsm-evo-review-content,.dsm-export-modal .dsm-pick-list,.dsm-compat-dialog .dsm-audit-list{scrollbar-gutter:stable}`
