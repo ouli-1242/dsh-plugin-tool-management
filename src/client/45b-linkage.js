@@ -464,89 +464,71 @@
             var trigger = form.trigger
             var catalog = data.catalog
             var disabled = busy === 'save' || data.anyLocked
-            var kindField = h('div', { className: 'dsm-field' },
-              h('span', { className: 'dsm-label' }, t('linkage.trigger.kind')),
-              linkageSeg(trigger.kind, [
-                { value: 'toggle', label: t('linkage.trigger.kind.toggle') },
-                { value: 'scene', label: t('linkage.trigger.kind.scene') },
-                { value: 'workspace', label: t('linkage.trigger.kind.workspace') },
-              ], function (kind) { if (!disabled) setTriggerKind(kind) }, disabled, t('linkage.trigger.kind')))
             if (trigger.kind === 'toggle') {
-              return [
-                h('div', { key: 'kind' }, kindField),
-                h('div', { key: 'row', className: 'dsm-field-row' },
-                  h('div', { className: 'dsm-field' },
-                    h('span', { className: 'dsm-label' }, t('linkage.field.domain')),
-                    h(SourceSelect, {
-                      options: LINKAGE_DOMAINS.map(function (d) { return { value: d, label: t('linkage.domain.' + d) } }),
-                      value: trigger.domain, disabled: disabled, ariaLabel: t('linkage.field.domain'),
-                      onChange: function (v) { if (!disabled) setTriggerDomain(v) },
-                    })),
-                  h('div', { className: 'dsm-field' },
-                    h('span', { className: 'dsm-label' }, t('linkage.field.key')),
-                    h(LinkageSelect, {
-                      options: linkageItemOptions(catalog, trigger.domain, trigger.key), value: trigger.key,
-                      disabled: disabled, placeholder: t('linkage.field.key.placeholder'), ariaLabel: t('linkage.field.key'),
-                      onChange: function (v) { if (!disabled) patchTrigger({ key: v }) },
-                    })),
-                  h('div', { className: 'dsm-field' },
-                    h('span', { className: 'dsm-label' }, t('linkage.field.on')),
-                    linkageSeg(trigger.on === true, [
-                      { value: true, label: t('linkage.field.on.true') },
-                      { value: false, label: t('linkage.field.on.false') },
-                    ], function (v) { if (!disabled) patchTrigger({ on: v === true }) }, disabled, t('linkage.field.on'))))
-              ]
+              return h('div', { className: 'dsm-field-row' },
+                h('div', { className: 'dsm-field' },
+                  h('span', { className: 'dsm-label' }, t('linkage.field.domain')),
+                  h(SourceSelect, {
+                    options: LINKAGE_DOMAINS.map(function (d) { return { value: d, label: t('linkage.domain.' + d) } }),
+                    value: trigger.domain, disabled: disabled, ariaLabel: t('linkage.field.domain'),
+                    onChange: function (v) { if (!disabled) setTriggerDomain(v) },
+                  })),
+                h('div', { className: 'dsm-field' },
+                  h('span', { className: 'dsm-label' }, t('linkage.field.key')),
+                  h(LinkageSelect, {
+                    options: linkageItemOptions(catalog, trigger.domain, trigger.key), value: trigger.key,
+                    disabled: disabled, placeholder: t('linkage.field.key.placeholder'), ariaLabel: t('linkage.field.key'),
+                    onChange: function (v) { if (!disabled) patchTrigger({ key: v }) },
+                  })),
+                h('div', { className: 'dsm-field' },
+                  h('span', { className: 'dsm-label' }, t('linkage.field.on')),
+                  linkageSeg(trigger.on === true, [
+                    { value: true, label: t('linkage.field.on.true') },
+                    { value: false, label: t('linkage.field.on.false') },
+                  ], function (v) { if (!disabled) patchTrigger({ on: v === true }) }, disabled, t('linkage.field.on'))))
             }
             if (trigger.kind === 'scene') {
-              return [
-                h('div', { key: 'kind' }, kindField),
-                h('div', { key: 'row', className: 'dsm-field-row' },
-                  h('div', { className: 'dsm-field' },
-                    h('span', { className: 'dsm-label' }, t('linkage.field.scene')),
-                    h(LinkageSelect, {
-                      options: linkageSceneOptions(catalog, trigger.scene), value: trigger.scene,
-                      disabled: disabled, placeholder: t('linkage.field.scene.placeholder'), ariaLabel: t('linkage.field.scene'),
-                      onChange: function (v) { if (!disabled) patchTrigger({ scene: v }) },
-                    })),
-                  h('div', { className: 'dsm-field' },
-                    h('span', { className: 'dsm-label' }, t('linkage.field.scene.action')),
-                    linkageSeg(trigger.sceneAction, [
-                      { value: 'enter', label: t('linkage.scene.enter') },
-                      { value: 'exit', label: t('linkage.scene.exit') },
-                    ], function (v) { if (!disabled) patchTrigger({ sceneAction: v }) }, disabled, t('linkage.field.scene.action'))))
-              ]
-            }
-            return [
-              h('div', { key: 'kind' }, kindField),
-              h('div', { key: 'row', className: 'dsm-field-row' },
+              return h('div', { className: 'dsm-field-row' },
                 h('div', { className: 'dsm-field' },
-                  h('span', { className: 'dsm-label' }, t('linkage.field.workspace')),
+                  h('span', { className: 'dsm-label' }, t('linkage.field.scene')),
                   h(LinkageSelect, {
-                    options: linkageWorkspaceOptions(catalog, trigger.workspace), value: trigger.workspace,
-                    disabled: disabled, placeholder: t('linkage.field.workspace.placeholder'), ariaLabel: t('linkage.field.workspace'),
-                    onChange: function (v) { if (!disabled) patchTrigger({ workspace: v }) },
-                  })))
-            ]
+                    options: linkageSceneOptions(catalog, trigger.scene), value: trigger.scene,
+                    disabled: disabled, placeholder: t('linkage.field.scene.placeholder'), ariaLabel: t('linkage.field.scene'),
+                    onChange: function (v) { if (!disabled) patchTrigger({ scene: v }) },
+                  })),
+                h('div', { className: 'dsm-field' },
+                  h('span', { className: 'dsm-label' }, t('linkage.field.scene.action')),
+                  linkageSeg(trigger.sceneAction, [
+                    { value: 'enter', label: t('linkage.scene.enter') },
+                    { value: 'exit', label: t('linkage.scene.exit') },
+                  ], function (v) { if (!disabled) patchTrigger({ sceneAction: v }) }, disabled, t('linkage.field.scene.action'))))
+            }
+            return h('div', { className: 'dsm-field-row' },
+              h('div', { className: 'dsm-field' },
+                h('span', { className: 'dsm-label' }, t('linkage.field.workspace')),
+                h(LinkageSelect, {
+                  options: linkageWorkspaceOptions(catalog, trigger.workspace), value: trigger.workspace,
+                  disabled: disabled, placeholder: t('linkage.field.workspace.placeholder'), ariaLabel: t('linkage.field.workspace'),
+                  onChange: function (v) { if (!disabled) patchTrigger({ workspace: v }) },
+                })))
           }
 
           function renderActionFields(action, index) {
             var catalog = data.catalog
             var disabled = busy === 'save' || data.anyLocked
-            var head = h('div', { className: 'dsm-adv-group-head' },
-              h('span', null, t('linkage.action.index', { n: index + 1 })),
-              form.actions.length > 1
-                ? h('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: disabled, onClick: function () { removeAction(index) } }, t('linkage.action.remove'))
-                : null)
-            var kindRow = h('div', { className: 'dsm-field' },
-              h('span', { className: 'dsm-label' }, t('linkage.field.action.kind')),
+            var head = h('div', { className: 'dsm-linkage-action-head' },
+              h('span', { className: 'dsm-linkage-action-title' }, t('linkage.action.index', { n: index + 1 })),
               linkageSeg(action.kind, [
                 { value: 'toggle', label: t('linkage.action.kind.toggle') },
                 { value: 'scene', label: t('linkage.action.kind.scene') },
                 { value: 'prompt', label: t('linkage.action.kind.prompt') },
-              ], function (kind) { if (!disabled) setActionKind(index, kind) }, disabled, t('linkage.field.action.kind')))
-            var body = []
+              ], function (kind) { if (!disabled) setActionKind(index, kind) }, disabled, t('linkage.field.action.kind')),
+              form.actions.length > 1
+                ? h('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet dsm-linkage-action-remove', disabled: disabled, onClick: function () { removeAction(index) } }, t('linkage.action.remove'))
+                : null)
+            var body
             if (action.kind === 'toggle') {
-              body.push(h('div', { key: 'row', className: 'dsm-field-row' },
+              body = h('div', { className: 'dsm-field-row' },
                 h('div', { className: 'dsm-field' },
                   h('span', { className: 'dsm-label' }, t('linkage.field.domain')),
                   h(SourceSelect, {
@@ -566,9 +548,9 @@
                   linkageSeg(action.enabled === true, [
                     { value: true, label: t('linkage.field.enabled.true') },
                     { value: false, label: t('linkage.field.enabled.false') },
-                  ], function (v) { if (!disabled) patchAction(index, { enabled: v === true }) }, disabled, t('linkage.field.enabled')))))
+                  ], function (v) { if (!disabled) patchAction(index, { enabled: v === true }) }, disabled, t('linkage.field.enabled'))))
             } else if (action.kind === 'scene') {
-              body.push(h('div', { key: 'row', className: 'dsm-field-row' },
+              body = h('div', { className: 'dsm-field-row' },
                 h('div', { className: 'dsm-field' },
                   h('span', { className: 'dsm-label' }, t('linkage.field.scene.action')),
                   linkageSeg(action.sceneAction, [
@@ -581,9 +563,9 @@
                     options: linkageSceneOptions(catalog, action.scene), value: action.scene,
                     disabled: disabled, placeholder: t('linkage.field.scene.placeholder'), ariaLabel: t('linkage.field.scene'),
                     onChange: function (v) { if (!disabled) patchAction(index, { scene: v }) },
-                  }))))
+                  })))
             } else {
-              body.push(h('div', { key: 'row', className: 'dsm-field-row' },
+              body = h('div', { className: 'dsm-field-row' },
                 h('div', { className: 'dsm-field' },
                   h('span', { className: 'dsm-label' }, t('linkage.field.prompt.action')),
                   linkageSeg(action.promptAction, [
@@ -596,46 +578,56 @@
                     options: linkagePresetOptions(catalog, action.presetId), value: action.presetId,
                     disabled: disabled, placeholder: t('linkage.field.preset.placeholder'), ariaLabel: t('linkage.field.preset'),
                     onChange: function (v) { if (!disabled) patchAction(index, { presetId: v }) },
-                  }))))
+                  })))
             }
-            return h('div', { key: index, className: 'dsm-adv-group' }, head, kindRow, body)
+            return h('div', { key: index, className: 'dsm-linkage-action' }, head, body)
           }
 
           function renderEditor() {
             var disabled = busy === 'save' || data.anyLocked
             var valid = linkageFormValid(form)
             return h(Modal, {
-              key: 'linkage-edit', wide: true,
+              key: 'linkage-edit', wide: true, className: 'dsm-linkage-modal',
               title: form.id ? t('linkage.edit.title') : t('linkage.create.title'),
               closeLabel: t('btn.close'), onClose: closeEditor,
             },
               h('div', { className: 'dsm-form' },
-                h('div', { className: 'dsm-field-row' },
-                  h('label', { className: 'dsm-field' },
+                h('div', { className: 'dsm-linkage-top' },
+                  h('label', { className: 'dsm-field dsm-linkage-name' },
                     h('span', { className: 'dsm-label' }, t('linkage.field.name')),
                     h('input', {
                       className: 'dsm-control', value: form.name, disabled: disabled,
                       placeholder: t('linkage.field.name.placeholder'),
                       onChange: function (e) { patchForm({ name: e.target.value }) },
                     })),
-                  h('div', { className: 'dsm-field' },
-                    h('span', { className: 'dsm-label' }, t('linkage.field.enabled')),
+                  h('div', { className: 'dsm-field dsm-linkage-enabled' },
+                    h('span', { className: 'dsm-label' }, t('linkage.field.ruleEnabled')),
                     h(Switch, {
                       on: form.enabled !== false, disabled: disabled,
-                      label: t('linkage.field.enabled'), title: t('linkage.field.enabled'),
+                      label: t('linkage.field.ruleEnabled'), title: t('linkage.field.ruleEnabled'),
                       onClick: function () { if (!disabled) patchForm({ enabled: !(form.enabled !== false) }) },
                     }))),
-                h('div', { className: 'dsm-adv-group' },
-                  h('div', { className: 'dsm-adv-group-head' }, t('linkage.field.trigger')),
+                h('div', { className: 'dsm-linkage-section' },
+                  h('div', { className: 'dsm-linkage-sec-head' },
+                    h('span', { className: 'dsm-linkage-sec-title' }, t('linkage.field.trigger')),
+                    h('span', { className: 'dsm-linkage-sec-line', 'aria-hidden': 'true' }),
+                    linkageSeg(form.trigger.kind, [
+                      { value: 'toggle', label: t('linkage.trigger.kind.toggle') },
+                      { value: 'scene', label: t('linkage.trigger.kind.scene') },
+                      { value: 'workspace', label: t('linkage.trigger.kind.workspace') },
+                    ], function (kind) { if (!disabled) setTriggerKind(kind) }, disabled, t('linkage.trigger.kind'))),
                   renderTriggerFields()),
-                h('div', { className: 'dsm-adv-group' },
-                  h('div', { className: 'dsm-adv-group-head' }, t('linkage.field.actions')),
-                  form.actions.map(renderActionFields),
-                  h('div', null,
-                    h('button', {
-                      type: 'button', className: 'dsm-btn dsm-btn-secondary',
-                      disabled: disabled || form.actions.length >= 16, onClick: addAction,
-                    }, t('linkage.action.add')))),
+                h('div', { className: 'dsm-linkage-section' },
+                  h('div', { className: 'dsm-linkage-sec-head' },
+                    h('span', { className: 'dsm-linkage-sec-title' }, t('linkage.field.actions')),
+                    h('span', { className: 'dsm-linkage-sec-line', 'aria-hidden': 'true' })),
+                  h('div', { className: 'dsm-linkage-actions' },
+                    form.actions.map(renderActionFields),
+                    h('div', { className: 'dsm-linkage-add' },
+                      h('button', {
+                        type: 'button', className: 'dsm-btn dsm-btn-secondary',
+                        disabled: disabled || form.actions.length >= 16, onClick: addAction,
+                      }, t('linkage.action.add'))))),
                 form.error ? h('div', { className: 'dsm-feedback dsm-error', role: 'alert' }, String(form.error)) : null,
                 data.anyLocked ? h('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('linkage.locked')) : null,
                 !valid && !form.error ? h('p', { className: 'dsm-help' }, t('linkage.form.incomplete')) : null),

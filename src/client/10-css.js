@@ -1516,4 +1516,22 @@ button.dsm-rowselect-box:disabled{cursor:default;opacity:.45}
 .dsm-select-menu .dsm-option-rich{display:flex;align-items:center;gap:6px}
 .dsm-option-check{display:inline-flex;width:14px;height:14px;flex:none;align-items:center;justify-content:center;color:var(--dsw-alias-state-success-primary)}
 .dsm-option-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsm-option-meta{margin-left:auto;flex:none;padding-left:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;font-variant-numeric:tabular-nums}`
+.dsm-option-meta{margin-left:auto;flex:none;padding-left:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;font-variant-numeric:tabular-nums}
+/* 页签固定一行：九页签在窄面板里平分宽度，不折到第二行。 */
+.dsm-tabs{display:flex}
+.dsm-tab{flex:1 1 0;width:auto;padding-right:2px;padding-left:2px}
+/* 联动规则弹窗：顶行名称 + 启用开关；触发 / 动作按分区排列，动作做成卡片。 */
+.dsm-linkage-modal .dsm-label{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:400;line-height:18px}
+.dsm-linkage-top{display:flex;align-items:flex-end;gap:16px}
+.dsm-linkage-top>.dsm-linkage-name{flex:1;min-width:0}
+.dsm-linkage-top>.dsm-linkage-enabled{flex:none;flex-direction:row;align-items:center;gap:8px;padding-bottom:5px}
+.dsm-linkage-section{display:flex;flex-direction:column;gap:10px}
+.dsm-linkage-sec-head{display:flex;align-items:center;gap:10px;min-height:30px}
+.dsm-linkage-sec-title{flex:none;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;line-height:20px}
+.dsm-linkage-sec-line{flex:1;height:1px;background:var(--dsw-alias-border-l1)}
+.dsm-linkage-actions{display:flex;flex-direction:column;gap:10px}
+.dsm-linkage-action{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1)}
+.dsm-linkage-action-head{display:flex;align-items:center;gap:10px}
+.dsm-linkage-action-title{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600;line-height:18px}
+.dsm-linkage-action-remove{margin-left:auto}
+.dsm-linkage-add{display:flex}`
