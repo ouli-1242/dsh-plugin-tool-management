@@ -40,7 +40,7 @@ Hard-refresh the browser after installing for web (Cmd/Ctrl+Shift+R), or restart
 <td width="34%" valign="top"><b>Three scopes</b><br>All global / per workspace / per conversation. By default every conversation has its own settings — two conversations in the same project can run two different environments at once.</td>
 </tr>
 <tr>
-<td valign="top"><b>The agent can drive it</b><br>24 model tools: list, read, create, update, delete, toggle, enter scenes, apply prompts, run personas, configure linkage rules. Writes ask for confirmation (under the host's <code>never</code> policy they are rejected instead). Disabled tools are not in the schema at all.</td>
+<td valign="top"><b>The agent can drive it</b><br>24 model tools: list, read, create, update, delete, toggle, enter scenes, apply prompts, run personas, configure linkage groups. Writes ask for confirmation (under the host's <code>never</code> policy they are rejected instead). Disabled tools are not in the schema at all.</td>
 <td valign="top"><b>The Host page is a control center</b><br>Version and capability checks, access token, scope mode, per-domain injection switches, the model-tool table and the sidebar entry — all on one page.</td>
 <td valign="top"><b>One panel, eight tabs</b><br>Scenes / MCP / Skills / Subagents / Prompts / Memories / Sessions / Host — no more hunting through six different settings pages.</td>
 </tr>
@@ -83,14 +83,13 @@ Scenes work in all three scopes. Under per-conversation, conversation A can sit 
 
 <table>
 <tr><th width="15%" align="left">Tab</th><th align="left">What it does</th></tr>
-<tr><td><b>Scenes</b></td><td>Save the whole environment as a profile; enter and leave with one click; lock it against edits; bind a prompt preset and a model-tool table; deleting it sends its memories to the recycle bin too.</td></tr>
+<tr><td><b>Scenes</b></td><td>Save the whole environment as a profile; enter and leave with one click; lock it against edits; bind a prompt preset and a model-tool table; the header’s “Linkage” button ties items into sync groups; deleting it sends its memories to the recycle bin too.</td></tr>
 <tr><td><b>MCP</b></td><td>Add, edit and remove servers; toggle individual tools; write a note the model sees; inspect the last-known tool list while a server is stopped; import/export with automatic backups.</td></tr>
 <tr><td><b>Skills</b></td><td>Grouped by source; enable, remove, import, edit; same-name skills show which copy is in effect; external directories stay read-only.</td></tr>
 <tr><td><b>Subagents</b></td><td>One <code>.md</code> per persona; delegate work, limit tools, pick a model; only the result comes back, never into your History.</td></tr>
 <tr><td><b>Prompts</b></td><td>Multiple <code>AGENTS.md</code> baselines with one-click apply/undo and five generations of backups; quick prompts paste into the composer from <code>/</code>.</td></tr>
 <tr><td><b>Memories</b></td><td>Global / workspace / scene layers; <code>.md</code> bodies are injected automatically; import/export, recycle bin, injection budget (256 KiB for the memory domain, shared by hand-written and learned notes; skills / MCP / subagents are capped per entry and prompts at 64 KiB, each independent).</td></tr>
 <tr><td><b>Sessions</b></td><td>Archived by project, searchable, batch restore; import Claude Code / Cursor / Codex transcripts; export Markdown / JSONL.</td></tr>
-<tr><td><b>Linkage</b></td><td>Trigger → action rules: when an item is toggled, a scene is entered or left, or a workspace conversation starts, apply switches, scene changes or a prompt once without recursion; rules are global and can be enabled, edited or deleted, and the model can manage them with <code>linkage_manager</code>.</td></tr>
 <tr><td><b>Host</b></td><td>Version and capability checks, access token, scope mode, injection switches, model-tool table, sidebar entry, backup cleanup.</td></tr>
 </table>
 
@@ -111,7 +110,7 @@ Off by default. When on, the agent records preferences, facts and corrections wo
 
 ## Let the agent drive it
 
-**24 model tools**: list, read, create, update, delete, toggle, enter or leave a scene, apply a prompt, run a persona, configure linkage rules. 23 of them can be toggled individually in the tool table; `memory_manager_note` follows the autonomous-memory master switch.
+**24 model tools**: list, read, create, update, delete, toggle, enter or leave a scene, apply a prompt, run a persona, configure linkage groups. 23 of them can be toggled individually in the tool table; `memory_manager_note` follows the autonomous-memory master switch.
 
 - **Only 5 ship enabled** (`tool_manager_switch` / `memory_manager_get` / `memory_manager_remember` / `skill_manager_read` / `subagent_manager_run`); 18 manual toggles stay off by default. `memory_manager_note` follows the master switch separately, so a request carries 5 tools when it is off and 6 when it is on. Off means **not in the schema at all** — the model cannot see them, let alone call them.
 - **Scoped writes**: the model writes to the current layer by default and the receipt says which one; `scope: "global"` is required to touch everything.

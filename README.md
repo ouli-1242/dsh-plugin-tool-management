@@ -40,7 +40,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 <td width="34%" valign="top"><b>三种作用域</b><br>全部全局 / 按工作区 / 按会话。默认每个对话各一份设置——同一个项目里的两个对话，可以同时跑两套环境。</td>
 </tr>
 <tr>
-<td valign="top"><b>Agent 反向控制</b><br>24 条模型工具：列、读、建、改、删、启停、进场景、派子智能体、配置联动规则。写操作弹确认卡；关掉的工具不在 schema 里，模型完全看不到。</td>
+<td valign="top"><b>Agent 反向控制</b><br>24 条模型工具：列、读、建、改、删、启停、进场景、派子智能体、配置联动分组。写操作弹确认卡；关掉的工具不在 schema 里，模型完全看不到。</td>
 <td valign="top"><b>兼容页是总控台</b><br>版本与能力体检、访问令牌、生效层级、注入域开关、模型工具表、侧栏入口，都在这一页。</td>
 <td valign="top"><b>一个面板，八个页签</b><br>场景 / MCP / 技能 / 子智能体 / 提示词 / 记忆 / 会话 / 兼容，不再在六处设置之间来回找。</td>
 </tr>
@@ -83,14 +83,13 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 
 <table>
 <tr><th width="15%" align="left">页签</th><th align="left">做什么</th></tr>
-<tr><td><b>场景</b></td><td>把整套环境存成档案，一键进入 / 退出；可锁定防误改，可绑定提示词预设与模型工具表方案；删除时连同记忆进回收站。</td></tr>
+<tr><td><b>场景</b></td><td>把整套环境存成档案，一键进入 / 退出；可锁定防误改，可绑定提示词预设与模型工具表方案；页头「联动」可把多条配置绑成一组同步开关；删除时连同记忆进回收站。</td></tr>
 <tr><td><b>MCP</b></td><td>增删改服务器、逐工具开关、给模型写备注；没在跑也能看上次见过的工具清单；导入导出，改前自动备份。</td></tr>
 <tr><td><b>技能</b></td><td>按来源分组，启停 / 移除 / 导入 / 编辑；同名技能标出谁在生效，外部目录只读。</td></tr>
 <tr><td><b>子智能体</b></td><td>一个人设一个 <code>.md</code>，可派活、限工具、选模型；跑完只回结果，不占你的会话记录。</td></tr>
 <tr><td><b>提示词</b></td><td>多套 <code>AGENTS.md</code> 一键应用 / 取消应用，保留 5 代备份；快捷提示词从 <code>/</code> 直接贴进输入框。</td></tr>
 <tr><td><b>记忆</b></td><td>分全局 / 工作区 / 场景三层，<code>.md</code> 正文自动进上下文；导入导出、回收站、注入预算（记忆域 256 KiB，手写与自主记忆共用；技能 / MCP / 子智能体按条目数、提示词 64 KiB 各自独立）。</td></tr>
 <tr><td><b>会话</b></td><td>按项目分组归档，可搜索、批量恢复；能导入 Claude Code / Cursor / Codex 的记录，导出 Markdown / JSONL。</td></tr>
-<tr><td><b>联动</b></td><td>一条条「触发 → 动作」规则：开关条目、进出场景或进入某工作区时自动拨开关、切场景或应用提示词，只执行一次不递归；规则全局一份，可启停编辑删除，模型也能经 <code>linkage_manager</code> 配置。</td></tr>
 <tr><td><b>兼容</b></td><td>版本与能力体检、访问令牌、生效层级、注入开关、模型工具表、侧栏入口、清理旧备份。</td></tr>
 </table>
 
@@ -111,7 +110,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 
 ## 让 Agent 管这个插件
 
-共 **24 条模型工具**：列清单、读正文、新建、修改、删除、启停、进出场景、应用提示词、派子智能体、配置联动规则。其中 23 条可在工具表逐条开关，`memory_manager_note` 跟随自主记忆总开关。
+共 **24 条模型工具**：列清单、读正文、新建、修改、删除、启停、进出场景、应用提示词、派子智能体、配置联动分组。其中 23 条可在工具表逐条开关，`memory_manager_note` 跟随自主记忆总开关。
 
 - **默认只发 5 条**（`tool_manager_switch` / `memory_manager_get` / `memory_manager_remember` / `skill_manager_read` / `subagent_manager_run`），18 条手动开关默认关着；`memory_manager_note` 另跟随总开关，关闭时 5 条、打开时 6 条。关掉不是藏起来，是**根本没进 schema**——模型看不到，也调不到。
 - **按层生效**：模型默认只改当前这一层，回执会说清写的是哪一层；带 `scope: "global"` 才动全局。

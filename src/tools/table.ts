@@ -116,7 +116,7 @@ export interface ToolTableSettings {
  *   · **写侧六条** —— 三个 `*_save`（MCP / 技能 / 人设：配置本体在面板上改）+
  *     `prompt_manager_apply`（当前生效的那份本来就在 `Current prompt` 注入段里）+
  *     `plugin_manager_trash`（删除进回收站可恢复，但常态下由面板承担）+
- *     `linkage_manager`（联动规则的配置，常态下由面板的联动页签承担）。
+ *     `linkage_manager`（联动分组的配置，常态下由场景页头的联动弹窗承担）。
  *   · **读侧四条** —— `mcp_manager_list` / `skill_manager_list` / `prompt_manager_list` /
  *     `scene_manager_list`。会话开头注入的那几段目录已经写了当前有什么，模型不必每轮
  *     再带一份查询工具。

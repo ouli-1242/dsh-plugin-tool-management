@@ -1517,7 +1517,7 @@ button.dsm-rowselect-box:disabled{cursor:default;opacity:.45}
 .dsm-option-check{display:inline-flex;width:14px;height:14px;flex:none;align-items:center;justify-content:center;color:var(--dsw-alias-state-success-primary)}
 .dsm-option-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsm-option-meta{margin-left:auto;flex:none;padding-left:8px;color:var(--dsw-alias-label-tertiary);font-size:11px;font-variant-numeric:tabular-nums}
-/* 页签固定一行：九页签在窄面板里平分宽度，不折到第二行。 */
+/* 页签固定一行：八页签在窄面板里平分宽度，不折到第二行。 */
 .dsm-tabs{display:flex}
 .dsm-tab{flex:1 1 0;width:auto;padding-right:2px;padding-left:2px}
 /* 联动弹窗：分组同步开关的成员摘要与成员编辑。 */
