@@ -124,6 +124,10 @@ import { buildTrashRetentionOps } from './ops/trash-retention.js'
 // 会话作用域：侧车 scope-overrides.json / scope-intent.json + 作用域 op + 启动对账。
 import { rememberSessionCwd, scopeKeyOfAgent, scopeKeyOfIdSync, sessionCwdOfId, sessionIdentityOf, sessionIdOf, sessionScopeIdOf } from './scope/resolve.js'
 import { createScopeStore } from './scope/store.js'
+import { createLinkageStore } from './linkage/store.js'
+import { buildLinkageOps, type LinkageCatalog, type LinkageCatalogItem } from './linkage/ops.js'
+import { normalizeWorkspace } from './linkage/rules.js'
+import { workspaceBaseName } from './sessions/path-key.js'
 import { isWorkspaceScopeKey, scopeKeyLabel, workspaceCwdOfScopeKey, workspaceScopeKeyOf } from './scope/workspace-key.js'
 import { createIntentStore } from './scope/intent-store.js'
 import {
@@ -558,6 +562,11 @@ export default {
     // 预热：注入侧的 `scopeOfSync` 在缓存为空时一律按全局算（安全但不隔离）。启动时先读一次，
     // 让「重启后第一轮」也能看到上次钉住的场景 / 覆盖，而不是要等到第二轮。
     void scopeStore.read().catch(() => { /* 读不到 = 空表，注入侧按全局走 */ })
+
+    // ---------- 联动规则：侧车 hub/linkage.json ----------
+    // 规则全局一份，动作落层跟着触发发生的作用域走（见 linkage/engine.ts）。
+    const linkageStore = createLinkageStore({ withWriteLock, message })
+    void linkageStore.read().catch(() => { /* 读不到 = 无联动，开关照常可用 */ })
 
     // ── 作用域键解析────────────────────────────────────────────────
     //
@@ -5421,6 +5430,87 @@ export default {
       /* 维护失败不影响启动：它本来就只是清理 */
     })
 
+    const linkageOps = buildLinkageOps({
+      store: linkageStore,
+      catalog: async (): Promise<LinkageCatalog> => {
+        const [mcpView, skill, subagents, quick, memories, prompts, rows] = await Promise.all([
+          mcp.mcpmListView().catch(() => null),
+          skillScan().catch(() => null),
+          subagentService.list().catch(() => []),
+          quickPromptsService.list().catch(() => null),
+          memoriesService.ops['rules-list']({}).catch(() => null),
+          promptsService.list().catch(() => null),
+          scopeSessionRows().catch(() => []),
+        ])
+        const mcpItems: LinkageCatalogItem[] = []
+        const seenMcp = new Set<string>()
+        for (const row of (mcpView && mcpView.ok !== false && Array.isArray(mcpView.rows) ? mcpView.rows : []) as any[]) {
+          const name = String((row && row.serverName) || '')
+          if (name === '' || seenMcp.has(name)) continue
+          seenMcp.add(name)
+          mcpItems.push({ key: name, label: name, ...(typeof row.level === 'string' ? { hint: row.level } : {}) })
+        }
+        const skillItems: LinkageCatalogItem[] = []
+        if (skill !== null) {
+          for (const key of Object.keys(skill.entryNames)) {
+            if (skill.unloadable.has(key) || skill.shadowed.has(key)) continue
+            skillItems.push({ key, label: key })
+          }
+        }
+        const subagentItems: LinkageCatalogItem[] = (Array.isArray(subagents) ? subagents : [])
+          .map((p: any): LinkageCatalogItem => ({
+            key: String((p && p.name) || ''),
+            label: String((p && p.name) || ''),
+            ...(p && p.description ? { hint: String(p.description) } : {}),
+          }))
+          .filter((item) => item.key !== '')
+        const quickItems: LinkageCatalogItem[] = []
+        if (quick && quick.ok === true && Array.isArray(quick.prompts)) {
+          for (const p of quick.prompts as any[]) {
+            const id = String((p && p.id) || '')
+            if (id === '') continue
+            quickItems.push({ key: id, label: id, ...(p.description ? { hint: String(p.description) } : {}) })
+          }
+        }
+        const memoryItems: LinkageCatalogItem[] = []
+        const scenes: string[] = []
+        if (memories && memories.ok !== false) {
+          for (const r of (Array.isArray(memories.rules) ? memories.rules : []) as any[]) {
+            const id = String((r && r.id) || '')
+            if (id === '') continue
+            memoryItems.push({ key: id, label: String((r && r.name) || id), ...(r && r.group ? { hint: String(r.group) } : {}) })
+          }
+          for (const s of (Array.isArray(memories.scenes) ? memories.scenes : []) as any[]) {
+            const name = String((s && s.name) || '')
+            if (name !== '') scenes.push(name)
+          }
+        }
+        const presetItems: LinkageCatalogItem[] = []
+        if (prompts && prompts.ok === true && Array.isArray(prompts.presets)) {
+          for (const p of prompts.presets as any[]) {
+            const id = String((p && p.id) || '')
+            if (id === '') continue
+            presetItems.push({ key: id, label: id, ...(p.description ? { hint: String(p.description) } : {}) })
+          }
+        }
+        const workspaceItems: LinkageCatalogItem[] = []
+        const seenWorkspace = new Set<string>()
+        for (const row of rows) {
+          const cwd = String((row && row.cwd) || '')
+          const key = normalizeWorkspace(cwd)
+          if (key === '' || seenWorkspace.has(key)) continue
+          seenWorkspace.add(key)
+          workspaceItems.push({ key, label: workspaceBaseName(cwd) || cwd, hint: cwd })
+        }
+        return {
+          toggle: { mcp: mcpItems, skills: skillItems, subagents: subagentItems, quickPrompts: quickItems, memory: memoryItems },
+          scenes,
+          presets: presetItems,
+          workspaces: workspaceItems,
+        }
+      },
+    })
+
     const handlers: Record<string, (args: any) => Promise<any>> = {
       'plugin-version': pluginVersion,
       // 「最近改动」流水的读侧：只读 hub 里的 `audit.jsonl`，倒序、可按域过滤。
@@ -5521,6 +5611,8 @@ export default {
       // 快捷提示词域（ops/quick-prompts.ts）：quickprompt-list / -create / -update /
       // -toggle / -remove 与回收站三条。它**不**碰 AGENTS.md、不进场景、不进注入。
       ...quickPromptOps,
+      // 联动规则域（linkage/ops.ts）：linkage-list / linkage-catalog / linkage-save / linkage-remove / linkage-toggle。
+      ...linkageOps,
       // 归档会话域（ops/history.ts 提供）：history-list / history-sessions /
       // history-export-defaults / dir-list /
       // history-unarchive / history-delete / history-unarchive-batch / history-delete-batch /

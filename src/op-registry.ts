@@ -288,6 +288,13 @@ export const OP_REGISTRY: Readonly<Record<string, OpClass>> = Object.freeze({
   'quickprompt-trash-restore': { write: true, frozen: true },
   'quickprompt-trash-delete': { write: true, frozen: true },
 
+  // ── 联动规则域（5）────────────────────────────────────────────────────────
+  'linkage-list': { readonly: true },
+  'linkage-catalog': { readonly: true },
+  'linkage-save': { write: true, frozen: true },
+  'linkage-remove': { write: true, frozen: true },
+  'linkage-toggle': { write: true, frozen: true },
+
   // ── 历史会话域（14）────────────────────────────────────────────────────────
   'history-list': { readonly: true },
   'history-sessions': { readonly: true },
