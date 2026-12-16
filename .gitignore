@@ -9,8 +9,8 @@ lib/
 Thumbs.db
 npm-debug.log*
 
-# 本地工作文件：整个 review/ 都不进版本库（计划与设计草稿都是过程产物）
-review/
+# 本地工作文件：整个 plan/ 都不进版本库（计划与设计草稿都是过程产物）
+plan/
 
 # 演示视频原片只留本地：README 的内联播放器走 GitHub 附件（见 issue #3），仓库不驮这几十 MB
 docs/videos/
