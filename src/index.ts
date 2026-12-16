@@ -39,6 +39,7 @@ import { createSubagentService, decideToolFilter, defaultPersonasDir, validPerso
 import type { ToolFilterDecision } from './subagents/service.js'
 import { createSubagentCatalog } from './subagents/catalog.js'
 import { createSkillCatalog, skillCatalogNeedsTakeover } from './skills/catalog.js'
+import { SKILL_PROVIDER_NAME } from './skills/provider-registration.js'
 import {
   createContextInjector,
   HOW_NAMED_TOOLS,
@@ -2312,10 +2313,36 @@ export default {
     // 技能目录与提示词两个域是**官方载体的兜底**：预设挂得到官方
     // dsh-tool-skill / dsh-agent-instructions 时注入侧会跳过它们（见 context-inject.ts 的
     // CARRIER_FACT_OF），挂不到（极简）时才由这里送 —— 所以极简下也能按开关决定要不要。
+    // 一次 refresh 会并发重算多个会话的目录；宿主快照全局只有一份，合流避免各扫一遍 provider。
+    let hostSkillsInflight: Promise<Array<{ name: string; description: string; modelInvocable: boolean }> | null> | null = null
+    const readHostSkills = (): Promise<Array<{ name: string; description: string; modelInvocable: boolean }> | null> => {
+      if (hostSkillsInflight !== null) return hostSkillsInflight
+      const pending = (async () => {
+        try {
+          if (typeof ctx.skills?.snapshot !== 'function') return null
+          const snapshot = await ctx.skills.snapshot()
+          if (!snapshot || !Array.isArray(snapshot.skills)) return null
+          return snapshot.skills
+            .filter((skill) => skill && skill.provider !== SKILL_PROVIDER_NAME)
+            .map((skill) => ({
+              name: String(skill.name || ''),
+              description: String(skill.description || ''),
+              modelInvocable: !!(skill.invocation && skill.invocation.modelInvocable === true),
+            }))
+        } catch {
+          return null
+        }
+      })().finally(() => { if (hostSkillsInflight === pending) hostSkillsInflight = null })
+      hostSkillsInflight = pending
+      return pending
+    }
     const skillCatalog = createSkillCatalog({
       // 项目技能根按**本会话的 cwd** 推导：不给 sessionId 时是全部活动会话的
       // cwd 并集，两个对话会看到同一份清单（A 能看到 B 项目的技能）。
       state: (sessionId) => rawSkillState(sessionId === undefined ? {} : { sessionId }),
+      // 宿主注册表里由插件运行时注册 / 官方 provider 提供、不由本插件文件来源管理的技能
+      // （如 dsh-cua 的 computer-use）：接管目录时并入，避免这些技能从模型目录里消失。
+      hostSkills: readHostSkills,
       // 注入侧按 agent 取会话 id；取不到 = 全局口径。
       sessionIdFor: (agent) => sessionScopeIdOf(agent) ?? undefined,
       // 与子智能体目录同一份判据：只看全局开关时，人设用
@@ -2368,6 +2395,18 @@ export default {
         void skillCatalog.refresh().catch(() => { /* 下一轮读会重建，不影响已完成的写 */ })
       }, 120)
     }
+    // 宿主技能注册表变化（插件启停带来运行时技能、官方 provider 增删）时重算目录：
+    // 这类技能不在 skill-state 的写入口里，只能靠宿主事件触发。
+    try {
+      if (typeof ctx.on === 'function') {
+        ctx.effect(() => {
+          const stop = (ctx.on as (event: string, cb: () => void) => (() => void) | void)('skills/change', () => {
+            scheduleSkillCatalogRefresh()
+          })
+          return typeof stop === 'function' ? stop : () => { /* noop */ }
+        }, 'dsh-plugin-tool-management: skill catalog host changes')
+      }
+    } catch { /* 宿主没有 skills/change 事件 → 由 TTL 刷新 */ }
 
     // 三份界面设置侧车（inject / scene / slash）拆到 ./settings-sidecars.ts：读走 3 秒 TTL 缓存，
     // 写共用上面那条串行写锁。工厂只在这里调用一次，三份缓存仍是「每次 apply 一份」。

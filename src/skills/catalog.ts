@@ -44,6 +44,13 @@ export interface SkillCatalogRow {
   shadowedBy?: { root?: string; name?: string } | null
 }
 
+/** 宿主技能注册表里不由本插件文件来源管理的技能（插件运行时注册或官方 provider 提供）。 */
+export interface SkillCatalogHostRow {
+  name: string
+  description: string
+  modelInvocable: boolean
+}
+
 /** 描述归一化 + 截断（与官方 `catalogDescription` 同款：折叠空白、超出补省略号）。 */
 function catalogDescription(value: unknown, maxLength: number): string {
   const normalized = String(value ?? '').replaceAll(/\s+/g, ' ').trim()
@@ -94,6 +101,7 @@ export function renderSkillCatalog(
 ): string {
   const roots = (data && typeof data === 'object' ? (data as { roots?: unknown }).roots : undefined) ?? []
   const byName = new Map<string, { name: string; description: string }>()
+  const managedNames = new Set<string>()
   if (Array.isArray(roots)) {
     for (const root of roots) {
       const skills = (root && typeof root === 'object' ? (root as { skills?: unknown }).skills : undefined) ?? []
@@ -108,9 +116,11 @@ export function renderSkillCatalog(
       for (const raw of skills) {
         if (!raw || typeof raw !== 'object') continue
         const row = raw as SkillCatalogRow
+        const declared = String(row.declaredName || row.name || '').trim()
+        // 受管技能名（含禁用 / 影子）一律不进宿主补充列表：宿主同名候选不能把用户关掉的技能带回来。
+        if (declared !== '') managedNames.add(declared)
         // 影子里那份不可加载（同名只有胜出者生效），启停开关也管不到它 —— 不进目录。
         if (row.shadowedBy) continue
-        const declared = String(row.declaredName || row.name || '').trim()
         // 会话层：本会话这一格有话就以它为准（关掉的照样不进目录）。
         const key = declared !== '' && rootKey !== '' ? rootKey + '/' + declared : ''
         const over = layer?.skill !== undefined && key !== '' ? layer.skill(key, rootKey) : undefined
@@ -126,6 +136,19 @@ export function renderSkillCatalog(
         if (byName.has(name)) continue
         byName.set(name, { name, description: catalogDescription(row.description, maxDescription) })
       }
+    }
+  }
+  // 插件运行时注册 / 官方 provider 提供的技能不在文件来源里；接管目录时并进来，
+  // 否则 `computer-use` 这类随插件启动的技能会从模型目录里消失。
+  const hostSkills = data && typeof data === 'object' ? (data as { hostSkills?: unknown }).hostSkills : undefined
+  if (Array.isArray(hostSkills)) {
+    for (const raw of hostSkills) {
+      if (!raw || typeof raw !== 'object') continue
+      const row = raw as Partial<SkillCatalogHostRow>
+      const name = String(row.name || '').trim()
+      if (name === '' || row.modelInvocable !== true) continue
+      if (managedNames.has(name) || byName.has(name)) continue
+      byName.set(name, { name, description: catalogDescription(row.description, maxDescription) })
     }
   }
   if (byName.size === 0) return ''
@@ -259,6 +282,11 @@ export interface SkillCatalogDeps {
    * 开关不会让 B 会话的缓存失效（键里只有 sessionId 是不够的：同一个会话拨开关也要重算）。
    */
   layerKeyFor?: (agent?: unknown) => string
+  /**
+   * 宿主技能注册表里不由本插件文件来源管理的技能（运行时 / 官方 provider）。
+   * 返回 `null` 表示本轮没取到：沿用上一轮缓存，不把已有条目清掉。
+   */
+  hostSkills?: () => Promise<readonly SkillCatalogHostRow[] | null>
 }
 
 /** 技能目录的对外面：快照、单条详情与同名分组。 */
@@ -351,11 +379,23 @@ export function createSkillCatalog(deps: SkillCatalogDeps, opts: SkillCatalogOpt
     let p: Promise<void>
     p = (async () => {
       try {
-        const result = await deps.state(key === '' ? undefined : key)
+        const [result, host] = await Promise.all([
+          deps.state(key === '' ? undefined : key),
+          deps.hostSkills ? deps.hostSkills().catch(() => null) : Promise.resolve(null),
+        ])
         if (gen !== generation) return
         if (result && result.ok !== false) {
+          const base = result.data ?? result
+          const prev = dataByKey.get(key)
+          const prevHost = prev && prev.data && typeof prev.data === 'object'
+            ? (prev.data as { hostSkills?: unknown }).hostSkills
+            : undefined
+          const hostSkills = host !== null ? host : prevHost
+          const data = base && typeof base === 'object' && Array.isArray(hostSkills)
+            ? { ...(base as Record<string, unknown>), hostSkills }
+            : base
           dataByKey.delete(key)
-          dataByKey.set(key, { at: now(), data: result.data ?? result })
+          dataByKey.set(key, { at: now(), data })
           while (dataByKey.size > SESSION_CACHE_MAX) {
             const oldest = dataByKey.keys().next()
             if (oldest.done === true) break

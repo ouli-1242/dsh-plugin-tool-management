@@ -7,7 +7,8 @@ import { getProviderSkill, listProviderCandidates } from './core.js'
 import { OFFICIAL_SOURCE_KEY } from './official.js'
 import { noteRuntime } from '../compat/runtime-notes.js'
 
-const PROVIDER_NAME = 'dsh-plugin-tool-management-external'
+/** 本插件在宿主技能注册表里的 provider 名；过滤宿主快照时用它排除受管候选。 */
+export const SKILL_PROVIDER_NAME = 'dsh-plugin-tool-management-external'
 const message = (e: unknown): string => String((e && (e as Error).message) || e)
 
 /**
@@ -78,7 +79,7 @@ export function externalSkillProvider(
     control.signal.addEventListener('abort', () => { invalidators.delete(control.invalidate) }, { once: true })
   }
   return {
-    name: PROVIDER_NAME,
+    name: SKILL_PROVIDER_NAME,
     list: async (options: any) => {
       const candidates = await listProviderCandidates(options)
       const listed = scope === 'global'
