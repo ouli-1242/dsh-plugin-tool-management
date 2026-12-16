@@ -779,6 +779,8 @@
         // 五个域的删除合进一条之后，行内只能给一个中性对象词（"条目"）；
         // 具体是哪一类写在悬停那一档的 domain 里。
         "compat.tools.about.plugin_manager_trash": "删除/恢复条目",
+        "compat.tools.about.linkage_manager": "管理联动规则",
+        "compat.tools.hover.linkage_manager": "列出、新建、修改、启停、删除联动规则（全局一份）。规则是「触发 → 动作」：开关条目、场景进出或进入某工作区时，自动执行一次开关、场景切换或提示词应用；动作不会再次触发规则，落在触发发生的作用域层。list 同时返回可用目录与精确键名；保存、删除、启停默认要用户确认。",
         "compat.tools.hover.memory_manager_get": "用户记忆与 Agent 笔记的读取入口。不给参数 = 清单（用户记忆带场景、启停与一句话描述，笔记带层、状态与是否注入）；给 id = 正文（用户记忆 id 形如 <场景>/<名字>，笔记 id 带 note: 前缀；不带前缀时先找用户记忆，再找笔记）；给 query = 两边一起按词过滤。默认只列会注入的条目，all=true 连停用、场景未启用、归档的一起列。只看不改。",
         "compat.tools.hover.memory_manager_switch": "只拨索引里的开关，.md 文件一个字不动，随时能拨回来。停用的记忆不再进上下文，等于把注入预算让给别人 —— 想省 token 优先用它，而不是删。",
         "compat.tools.hover.memory_manager_remember": "用户明确要求记住时用。scope=scene 写进某个场景（只有该场景开着才注入）；scope=global 每个项目都注入；scope=workspace 写成本项目的用户记忆（用户资产，不需要自主记忆开着）。没说范围就先问用户，别猜。给 id 则更新已有记忆或笔记，而不是新建。记忆会进之后每一轮请求，只记从代码、配置、git 推不出来的事；同名的第二条会替换第一条的正文。",
@@ -1887,6 +1889,8 @@
         // One merged delete tool for all five domains: the inline line needs a neutral
         // object noun, the domain values live in the hover tier.
         "compat.tools.about.plugin_manager_trash": "Delete/restore an item",
+        "compat.tools.about.linkage_manager": "Manage linkage rules",
+        "compat.tools.hover.linkage_manager": "List, create, update, enable/disable or delete linkage rules (one global set). A rule is trigger → actions: toggling an item, entering/leaving a scene, or starting a workspace conversation runs switches, scene changes or a prompt once; actions never trigger other rules and apply to the scope layer where the trigger fired. list also returns the catalog of exact keys; save, remove and toggle ask the user to confirm.",
         "compat.tools.hover.memory_manager_get": "The read side for user memories and agent notes. No arguments → catalogs (memories with scene, on/off state and one-line description; notes with layer, status and whether they inject). An id → the full body (user memory ids look like <scene>/<name>; note ids carry the note: prefix, and an unprefixed id is looked up as a memory first, then a note). A query → both catalogs filtered by words. Only injecting entries by default; all=true adds disabled, inactive-scene and archived ones. Read-only.",
         "compat.tools.hover.memory_manager_switch": "Flips the index switch only — the .md file is untouched and it is reversible. A disabled memory stops being injected, which frees byte budget for the others; prefer this over deleting when you want to spend fewer tokens.",
         "compat.tools.hover.memory_manager_remember": "Use when the user explicitly asks you to keep something. scope=scene writes into a scene (injected only when that scene is on); scope=global injects in every project; scope=workspace stores a user memory for this workspace (a user asset, no autonomous memory needed). If the user did not say where, ask — do not guess. Pass id to update an existing memory or note instead of creating one. Memories enter every later request, so record only what cannot be re-derived from code, config or git; a second entry with the same name replaces the first body.",

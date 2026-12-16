@@ -19,8 +19,9 @@ import { renameWithRetry } from './skills/core-util.js'
 import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
 import { hubPath } from './hub.js'
 import type { JsonFileRead } from './mcp/disabled-tools.js'
+import { TOOL_TABLE_DEFAULTS_VERSION } from './tool-defaults.js'
 import {
-  addPreset, applyToolTableToggles, buildToolTableReport, classifyToolTableSettings, DEFAULT_HIDDEN_TOOLS, DEFAULT_TOOL_TABLE_SETTINGS, dropPreset, migrateLegacyToolNames,
+  addPreset, applyToolTableToggles, buildToolTableReport, classifyToolTableSettings, DEFAULT_HIDDEN_TOOLS, DEFAULT_TOOL_TABLE_SETTINGS, dropPreset, migrateLegacyToolNames, migrateToolTableDefaults,
   normalizeToolTableSettings, PRESET_MAX_COUNT, PRESET_NAME_MAX_LENGTH,
   PROACTIVE_MEMORY_TOOL, stripProactiveToolHidden, summarizeToolDescription,
   type ToolTableReport, type ToolTableRow, type ToolTableSettings,
@@ -190,8 +191,9 @@ export function createToolTableSwitch(deps: ToolTableSwitchDeps): ToolTableSwitc
       // 写失败不回滚本次读取：内存里已经是迁移后的值，下次读会再试一次。
       // 存过盘的一律照盘上那份，包括显式的 `hidden: []` —— 那是"我全都要"，不能被默认值盖掉。
       const migrated = migrateLegacyToolNames(checked.value)
-      value = migrated.settings
-      if (migrated.changed) {
+      const defaultsMigrated = migrateToolTableDefaults(migrated.settings)
+      value = defaultsMigrated.settings
+      if (migrated.changed || defaultsMigrated.changed) {
         try { await deps.writeJsonFile(hubPath(TOOL_TABLE_FILE), value) } catch { /* 回写失败：本次仍按迁移后的值生效 */ }
       }
       toolTableStateValue = 'ok'
@@ -264,7 +266,7 @@ export function createToolTableSwitch(deps: ToolTableSwitchDeps): ToolTableSwitc
       return { ok: false as const, error: toolTableRefuseMessage() }
     }
     // 落盘前再摘一次：旧文件 / 旧方案里残留的名字不能借这次写回磁盘。
-    const clean: ToolTableSettings = { ...next, hidden: stripProactiveToolHidden(next.hidden) }
+    const clean: ToolTableSettings = { ...next, hidden: stripProactiveToolHidden(next.hidden), defaultsVersion: TOOL_TABLE_DEFAULTS_VERSION }
     try {
       await deps.writeJsonFile(hubPath(TOOL_TABLE_FILE), clean)
     } catch (e) {
@@ -319,11 +321,11 @@ export function createToolTableSwitch(deps: ToolTableSwitchDeps): ToolTableSwitc
       }
       const clean = normalizeHidden([...DEFAULT_HIDDEN_TOOLS])
       try {
-        await deps.writeJsonFile(abs, { hidden: clean, presets: [] })
+        await deps.writeJsonFile(abs, { hidden: clean, presets: [], defaultsVersion: TOOL_TABLE_DEFAULTS_VERSION })
       } catch (e) {
         return { ok: false as const, error: '原文件已留存为 ' + quarantined + '，但写回出厂名单失败：' + deps.message(e) }
       }
-      toolTableCache = { at: Date.now(), value: { hidden: clean, presets: [] }, off: new Set(clean) }
+      toolTableCache = { at: Date.now(), value: { hidden: clean, presets: [], defaultsVersion: TOOL_TABLE_DEFAULTS_VERSION }, off: new Set(clean) }
       toolTableStateValue = 'ok'
       toolTableIssueValue = null
       clearRuntimeNote('tool-table-file')
@@ -350,7 +352,7 @@ export function createToolTableSwitch(deps: ToolTableSwitchDeps): ToolTableSwitc
       }
       const current = checked.status === 'missing'
         ? DEFAULT_TOOL_TABLE_SETTINGS
-        : migrateLegacyToolNames(checked.value).settings
+        : migrateToolTableDefaults(migrateLegacyToolNames(checked.value).settings).settings
       const outcome = mutate(current)
       if ((outcome as ToolTableMutationFailure).ok === false) return outcome as ToolTableMutationFailure
       const next = outcome as ToolTableSettings

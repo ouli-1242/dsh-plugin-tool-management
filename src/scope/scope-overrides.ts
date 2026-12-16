@@ -50,6 +50,7 @@
 import type { SceneArchive } from '../memories/archive.js'
 import { translateLegacyToolName } from '../legacy-tool-names.js'
 import { normalizePresetId } from '../prompts/preset-id.js'
+import { migrateHiddenDefaults } from '../tool-defaults.js'
 import type { IntentState } from './intent.js'
 
 /** 布尔型覆盖域：一个域一张 `key → 开/关` 表。 */
@@ -489,6 +490,34 @@ export function sessionToolTableHidden(
     ? scope.toolTableHidden
     : scope?.baseline?.toolTableHidden
   return (list === undefined ? globalHidden : list).slice()
+}
+
+/**
+ * 旧版作用域侧车的工具表迁移：给已有的会话 / 工作区名单与基线补进新增的默认关停工具。
+ * 侧车写入时带上默认名单版本标记，迁移只对没有当前标记的旧文件执行一次。
+ */
+export function migrateScopeToolTableDefaults(overrides: ScopeOverrides): ScopeOverrides {
+  let changed = false
+  const sessions: Record<string, SessionScope> = Object.create(null)
+  for (const [id, scope] of Object.entries(overrides.sessions)) {
+    let next = scope
+    if (scope.toolTableHidden !== undefined) {
+      const migrated = migrateHiddenDefaults(scope.toolTableHidden, undefined)
+      if (migrated.changed) {
+        next = { ...next, toolTableHidden: migrated.list }
+        changed = true
+      }
+    }
+    if (scope.baseline?.toolTableHidden !== undefined) {
+      const migrated = migrateHiddenDefaults(scope.baseline.toolTableHidden, undefined)
+      if (migrated.changed) {
+        next = { ...next, baseline: { ...(next.baseline as SessionBaseline), toolTableHidden: migrated.list } }
+        changed = true
+      }
+    }
+    sessions[id] = next
+  }
+  return changed ? { ...overrides, sessions } : overrides
 }
 
 // ── 场景层（按档案实时计算）──────────────────────────────────────────────

@@ -14,6 +14,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { renameWithRetry } from '../skills/core.js'
 import { translateLegacyToolName } from '../legacy-tool-names.js'
 import { normalizePresetId } from '../prompts/preset-id.js'
+import { migrateHiddenDefaults, TOOL_TABLE_DEFAULTS_VERSION } from '../tool-defaults.js'
 import { normalizeArchive } from './archive.js'
 import type { ModeState, SceneArchive } from './archive.js'
 import { DEFAULT_GROUP_ORDER, GLOBAL_SCENE, GLOBAL_SCENE_LABEL, INDEX_VERSION, isValidGroupPath, MEMORIES_INDEX_FILE } from './constants.js'
@@ -189,9 +190,13 @@ export function parseModeState(raw: unknown): ModeState {
   // 与历史上 mcpServers / mcpNotes 被剥掉是同一类 bug）。老快照没有这一栏 → null = 不还原。
   // 旧工具名顺手翻成新名（合并过的删除族在旧快照里是五条）：翻完可能重复，去掉重复项 ——
   // 名单要跟别处的名单逐字比对，重复项会让"变了没有"的判断失真。
-  const toolTableHidden = Array.isArray(snapshotRaw.toolTableHidden)
+  const toolTableRaw = Array.isArray(snapshotRaw.toolTableHidden)
     ? Array.from(new Set(snapshotRaw.toolTableHidden.map((x) => translateLegacyToolName(String(x)))))
     : null
+  const toolTableVersion = typeof snapshotRaw.toolTableDefaultsVersion === 'number'
+    ? snapshotRaw.toolTableDefaultsVersion
+    : undefined
+  const toolTableHidden = toolTableRaw === null ? null : migrateHiddenDefaults(toolTableRaw, toolTableVersion).list
   return {
     scene,
     snapshot: scene
@@ -204,7 +209,7 @@ export function parseModeState(raw: unknown): ModeState {
           ...(subagentsOn.length ? { subagentsOn } : {}),
           ...(Object.keys(subagentsAll).length ? { subagentsAll } : {}),
           ...(mcpNotes.length ? { mcpNotes } : {}),
-          ...(toolTableHidden ? { toolTableHidden } : {}),
+          ...(toolTableHidden ? { toolTableHidden, toolTableDefaultsVersion: TOOL_TABLE_DEFAULTS_VERSION } : {}),
         }
       : null,
   }

@@ -89,34 +89,27 @@ export function buildLinkageTools(deps: LinkageToolDeps): void {
   register(defineTool({
     name: 'linkage_manager',
     description:
-      'Manage linkage rules: when a trigger fires, run its actions once; actions never trigger other rules. '
-      + 'Rules are global; actions land on the scope layer where the trigger happened. '
-      + '`list` returns every rule plus the catalog of exact keys (MCP servers, skills, subagents, quick prompts, memories, scenes, AGENTS.md presets, workspaces). '
-      + '`save` creates a rule (omit id) or replaces one (with id); `remove` deletes one; `toggle` enables or disables one. '
-      + 'Trigger shapes: {kind:"toggle",domain:"mcp"|"skills"|"subagents"|"quickPrompts"|"memory",key,on:boolean}, '
-      + '{kind:"scene",scene,action:"enter"|"exit"}, {kind:"workspace",workspace}. '
-      + 'Action shapes: {kind:"toggle",domain,key,enabled:boolean}, {kind:"scene",action:"enter",scene} or {kind:"scene",action:"exit"}, '
-      + '{kind:"prompt",action:"apply",presetId} or {kind:"prompt",action:"unapply"}. '
-      + 'Saving, removing and toggling ask the user to confirm first; list does not. Only on the user\'s instruction.',
+      'Manage global linkage rules: when a trigger fires, run its actions once; actions never trigger other rules and apply to the scope layer where the trigger fired. '
+      + 'list returns all rules plus the catalog of exact keys. Writes ask the user to confirm; use only on the user\'s instruction.',
     parameters: {
       action: {
         type: 'string',
         required: true,
         enum: ['list', 'save', 'remove', 'toggle'],
-        description: 'list = rules + catalog; save = create or update; remove = delete a rule; toggle = enable/disable a rule.',
+        description: 'list: rules + catalog; save: create/update; remove; toggle.',
       },
-      id: { type: 'string', description: 'Rule id (for save update, remove, toggle). Omit on save to create a new rule.' },
-      name: { type: 'string', description: 'Rule name (optional, ≤80 chars).' },
-      enabled: { type: 'boolean', description: 'For toggle: true/false. For save: rule enabled state (default true on create).' },
+      id: { type: 'string', description: 'Rule id (save update, remove, toggle).' },
+      name: { type: 'string', description: 'Optional name, ≤80 chars.' },
+      enabled: { type: 'boolean', description: 'toggle: target state. save: enabled state (default true on create).' },
       trigger: {
         type: 'object',
         additionalProperties: true,
-        description: 'Trigger: {kind:"toggle",domain,key,on} | {kind:"scene",scene,action} | {kind:"workspace",workspace}. Use exact keys from list.',
+        description: 'Trigger object: {kind:"toggle",domain,key,on} | {kind:"scene",scene,action:"enter"|"exit"} | {kind:"workspace",workspace}. Use exact catalog keys.',
       },
       actions: {
         type: 'array',
         items: { type: 'object', additionalProperties: true },
-        description: 'Actions to run once when the trigger fires: {kind:"toggle",domain,key,enabled} | {kind:"scene",action,scene?} | {kind:"prompt",action,presetId?}. At least one.',
+        description: 'Non-empty action array: {kind:"toggle",domain,key,enabled} | {kind:"scene",action:"enter",scene} | {kind:"scene",action:"exit"} | {kind:"prompt",action:"apply",presetId} | {kind:"prompt",action:"unapply"}.',
       },
     },
     output: { schema: { type: 'string' }, render: (_a, v) => text(String(v)) },

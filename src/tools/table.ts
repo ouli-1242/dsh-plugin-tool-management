@@ -45,6 +45,7 @@
 
 import { INJECT_DOMAIN_KEYS, domainOfTool, type InjectDomainKey } from '../context-inject.js'
 import { LEGACY_TOOL_NAME_MAP } from '../legacy-tool-names.js'
+import { migrateHiddenDefaults, TOOL_TABLE_DEFAULTS_VERSION } from '../tool-defaults.js'
 import { CONTROL_TOOL_NAME } from './deps.js'
 
 /**
@@ -100,6 +101,8 @@ export interface ToolTablePreset {
 export interface ToolTableSettings {
   hidden: string[]
   presets: ToolTablePreset[]
+  /** 默认关停名单的版本标记；旧文件没有这一项，读取时按旧版本迁移一次。 */
+  defaultsVersion?: number
 }
 
 /**
@@ -186,7 +189,7 @@ export const DEFAULT_HIDDEN_TOOLS: readonly string[] = Object.freeze([
  * 出厂默认那份设置：名单十九条（含跟随总开关的自主笔记；落盘 / 读侧都会把它摘掉，
  * 所以用户看到的可恢复项是十八条），方案清单是空的。
  */
-export const DEFAULT_TOOL_TABLE_SETTINGS: ToolTableSettings = { hidden: [...DEFAULT_HIDDEN_TOOLS], presets: [] }
+export const DEFAULT_TOOL_TABLE_SETTINGS: ToolTableSettings = { hidden: [...DEFAULT_HIDDEN_TOOLS], presets: [], defaultsVersion: TOOL_TABLE_DEFAULTS_VERSION }
 
 /** 方案名上限（与 MCP 备注那类输入同风格：短到能在一行里读，长了也没人看）。 */
 export const PRESET_NAME_MAX_LENGTH = 40
@@ -235,7 +238,14 @@ function normalizePresetList(list: unknown): ToolTablePreset[] {
 /** 把任意输入夹成合法设置（缺字段 / 类型不对的条目一律不认，绝不凭空造方案）。 */
 export function normalizeToolTableSettings(raw: unknown): ToolTableSettings {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  return { hidden: normalizeNameList(obj.hidden), presets: normalizePresetList(obj.presets) }
+  const defaultsVersion = typeof obj.defaultsVersion === 'number' && Number.isFinite(obj.defaultsVersion)
+    ? obj.defaultsVersion
+    : undefined
+  return {
+    hidden: normalizeNameList(obj.hidden),
+    presets: normalizePresetList(obj.presets),
+    ...(defaultsVersion === undefined ? {} : { defaultsVersion }),
+  }
 }
 
 /**
@@ -315,6 +325,28 @@ export function migrateLegacyToolNames(settings: ToolTableSettings): { settings:
     return same ? p : { name: p.name, hidden: next }
   })
   return changed ? { settings: { hidden, presets }, changed: true } : { settings, changed: false }
+}
+
+/**
+ * 旧版默认关停名单迁移：给没有当前版本标记的设置补进新增的默认关停工具
+ * （当前名单与各方案都补），并写上版本标记。已带当前版本的数据原样返回。
+ */
+export function migrateToolTableDefaults(settings: ToolTableSettings): { settings: ToolTableSettings; changed: boolean } {
+  if (typeof settings.defaultsVersion === 'number' && settings.defaultsVersion >= TOOL_TABLE_DEFAULTS_VERSION) {
+    return { settings, changed: false }
+  }
+  const hidden = migrateHiddenDefaults(settings.hidden, settings.defaultsVersion)
+  let changed = hidden.changed
+  const presets = settings.presets.map((preset) => {
+    const migrated = migrateHiddenDefaults(preset.hidden, settings.defaultsVersion)
+    if (!migrated.changed) return preset
+    changed = true
+    return { name: preset.name, hidden: migrated.list }
+  })
+  return {
+    settings: { hidden: hidden.list, presets, defaultsVersion: TOOL_TABLE_DEFAULTS_VERSION },
+    changed: changed || settings.defaultsVersion !== TOOL_TABLE_DEFAULTS_VERSION,
+  }
 }
 
 /**

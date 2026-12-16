@@ -18,7 +18,9 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { hubPath } from '../hub.js'
 import { renameWithRetry } from '../skills/core-util.js'
+import { TOOL_TABLE_DEFAULTS_VERSION } from '../tool-defaults.js'
 import {
+  migrateScopeToolTableDefaults,
   normalizeScopeMode,
   normalizeScopeOverrides,
   normalizeSessionScope,
@@ -121,9 +123,19 @@ export function createScopeStore(deps: ScopeStoreDeps): ScopeStore {
     return hubPath(SCOPE_OVERRIDES_FILE)
   }
 
+  function parseOverrides(raw: string): ScopeOverrides {
+    const parsed = JSON.parse(raw)
+    const overrides = normalizeScopeOverrides(parsed)
+    const marker = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>).toolTableDefaultsVersion
+      : undefined
+    if (typeof marker === 'number' && marker >= TOOL_TABLE_DEFAULTS_VERSION) return overrides
+    return migrateScopeToolTableDefaults(overrides)
+  }
+
   async function load(): Promise<ScopeOverrides> {
     try {
-      return normalizeScopeOverrides(JSON.parse(await readFile(file(), 'utf8')))
+      return parseOverrides(await readFile(file(), 'utf8'))
     } catch {
       // 不存在 / 读不动 / JSON 坏 → 空表。**不隔离、不报警**：这份侧车丢了只意味着
       // "所有会话回到全局"，而全局那一份（索引 / 补丁 / 状态文件）一个字都没动。
@@ -146,7 +158,7 @@ export function createScopeStore(deps: ScopeStoreDeps): ScopeStore {
       throw e
     })
     if (raw === null) return { version: 1, mode: 'session', sessions: Object.create(null) }
-    return normalizeScopeOverrides(JSON.parse(raw))
+    return parseOverrides(raw)
   }
 
   function snapshot(): ScopeOverrides {
@@ -182,7 +194,7 @@ export function createScopeStore(deps: ScopeStoreDeps): ScopeStore {
     await mkdir(dirname(abs), { recursive: true })
     const temp = join(dirname(abs), '.' + randomUUID().slice(0, 8) + '.scope-tmp')
     try {
-      await writeFile(temp, JSON.stringify(next, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
+      await writeFile(temp, JSON.stringify({ ...next, toolTableDefaultsVersion: TOOL_TABLE_DEFAULTS_VERSION }, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
       await renameWithRetry(temp, abs)
     } catch (e) {
       await rm(temp, { force: true }).catch(() => undefined)

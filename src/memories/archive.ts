@@ -3,6 +3,8 @@
 // 段未定义 = 该域不碰；段已定义但全不勾 = 合法（全部停用）。清单只对"实时发现"的条目生效。
 // v2：MCP 段为两级——服务器勾选（mcp 键存在）+ 可选工具明细（'*' = 整台，string[] = 指定工具）。
 
+import { TOOL_TABLE_DEFAULTS_VERSION } from '../tool-defaults.js'
+
 /** 一份场景档案：六个域的勾选、绑定与备注。 */
 export interface SceneArchive {
   mcp?: Record<string, '*' | string[]>   // serverName → '*' 整台 | 工具名清单；键存在 = 段已定义
@@ -106,6 +108,8 @@ export interface ModeSnapshot {
    * 记全量而不是「方案名」：用户在场景里自己去兼容页改了工具表，退出仍要回到进场景前的那份。
    */
   toolTableHidden?: string[]
+  /** 这份工具表名单记录的默认关停名单版本；旧快照没有这一项，读取时补一次新增默认关停工具。 */
+  toolTableDefaultsVersion?: number
 }
 /** 当前模式：停在哪个场景，以及进场景前的快照。 */
 export interface ModeState { scene: string | null; snapshot: ModeSnapshot | null }
@@ -454,7 +458,7 @@ export function snapshotRuntime(
     ...(subagentsOn.length ? { subagentsOn: subagentsOn.slice() } : {}),
     ...(subagentStates ? { subagentsAll: { ...subagentStates } } : {}),
     ...(mcpNotes.length ? { mcpNotes: mcpNotes.map((x) => ({ id: x.id, note: x.note })) } : {}),
-    ...(toolTableHidden ? { toolTableHidden: toolTableHidden.slice() } : {}),
+    ...(toolTableHidden ? { toolTableHidden: toolTableHidden.slice(), toolTableDefaultsVersion: TOOL_TABLE_DEFAULTS_VERSION } : {}),
     ...(quickPromptStates ? { quickPromptsAll: { ...quickPromptStates } } : {}),
   }
 }
