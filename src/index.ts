@@ -6498,15 +6498,49 @@ export default {
           }
           return promptPresets
         }
-        let snapshot: Promise<{ flags: Record<string, Record<string, boolean>>; scene: string | null }> | undefined
-        const loadSnapshot = (): Promise<{ flags: Record<string, Record<string, boolean>>; scene: string | null }> => {
-          if (snapshot === undefined) {
-            snapshot = (async () => {
-              const snap = await scopeGlobalSnapshot()
-              return { flags: snap.flags, scene: snap.scene }
+        let mcpFlags: Promise<Record<string, boolean>> | undefined
+        const loadMcp = (): Promise<Record<string, boolean>> => {
+          if (mcpFlags === undefined) {
+            mcpFlags = (async () => {
+              let intentSnapshot = intentStore.snapshot()
+              try { intentSnapshot = await intentStore.read() } catch { /* 读不到 = 没有意见 */ }
+              const states = await mcp.configuredServerStates()
+              const flags: Record<string, boolean> = {}
+              for (const row of states) {
+                const name = String(row.serverName)
+                const state = intentOf(intentSnapshot, 'mcp', name)
+                flags[name] = state === 'on' ? true : (state === 'off' || state === 'blocked') ? false : row.disabled !== true
+              }
+              return flags
             })()
           }
-          return snapshot
+          return mcpFlags
+        }
+        let skillFlags: Promise<Record<string, boolean>> | undefined
+        const loadSkills = (): Promise<Record<string, boolean>> => {
+          if (skillFlags === undefined) {
+            skillFlags = (async () => {
+              let intentSnapshot = intentStore.snapshot()
+              try { intentSnapshot = await intentStore.read() } catch { /* 读不到 = 没有意见 */ }
+              const r: any = await rawSkillState({})
+              if (!r || r.ok === false) throw new Error('skill-state failed')
+              const data = r.data ? r.data : r
+              const flags: Record<string, boolean> = {}
+              for (const root of ((data && data.roots) || []) as any[]) {
+                const rootKey = String((root && root.key) || '')
+                if (rootKey === '') continue
+                for (const sk of ((root && root.skills) || []) as any[]) {
+                  const name = String((sk && (sk.declaredName || sk.name)) || '')
+                  if (name === '') continue
+                  const key = rootKey + '/' + name
+                  const state = intentOf(intentSnapshot, 'skills', key)
+                  flags[key] = state === 'on' ? true : (state === 'off' || state === 'blocked') ? false : sk.enabled === true
+                }
+              }
+              return flags
+            })()
+          }
+          return skillFlags
         }
         return {
           async isOn(member) {
@@ -6521,11 +6555,8 @@ export default {
                 const presets = await loadPrompts()
                 return presets.some((p) => p && p.id === id && p.active === true)
               }
-              if (member.domain === 'skills' || member.domain === 'mcp') {
-                const snap = await loadSnapshot()
-                const map = snap.flags[member.domain]
-                return map === undefined ? undefined : map[member.key] === true
-              }
+              if (member.domain === 'skills') return (await loadSkills())[member.key] === true
+              if (member.domain === 'mcp') return (await loadMcp())[member.key] === true
             } catch { return undefined }
             return undefined
           },
