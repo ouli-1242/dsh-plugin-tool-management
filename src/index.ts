@@ -1604,6 +1604,8 @@ export default {
       unloadable: Set<string>
       /** 键（`<root>/<声明名>`）→ core 启停 op 要的条目名（目录 / 文件名）。 */
       entryNames: Record<string, string>
+      /** 来源 key → 展示元数据（联动目录等界面按它显示可读来源名）。 */
+      roots: Record<string, { key: string; kind?: string; localeKey?: string; label?: string; projectName?: string; path?: string }>
     }> {
       const r: any = await rawSkillState({})
       const states: Record<string, boolean> = {}
@@ -1611,11 +1613,23 @@ export default {
       const shadowed = new Set<string>()
       const unloadable = new Set<string>()
       const entryNames: Record<string, string> = {}
+      const roots: Record<string, { key: string; kind?: string; localeKey?: string; label?: string; projectName?: string; path?: string }> = {}
       for (const root of ((r && r.data && r.data.roots) || [])) {
+        const rootKey = String(root.key || '')
+        if (rootKey !== '') {
+          roots[rootKey] = {
+            key: rootKey,
+            ...(typeof root.kind === 'string' && root.kind !== '' ? { kind: root.kind } : {}),
+            ...(typeof root.localeKey === 'string' && root.localeKey !== '' ? { localeKey: root.localeKey } : {}),
+            ...(typeof root.label === 'string' && root.label !== '' ? { label: root.label } : {}),
+            ...(typeof root.projectName === 'string' && root.projectName !== '' ? { projectName: root.projectName } : {}),
+            ...(typeof root.path === 'string' && root.path !== '' ? { path: root.path } : {}),
+          }
+        }
         for (const sk of (root.skills || [])) {
           const name = String(sk.declaredName || sk.name || '')
           if (!name) continue
-          const key = String(root.key || '') + '/' + name
+          const key = rootKey + '/' + name
           // 结构不完整的技能在 core 里**一律拒绝启停**（error.skill.notLoadable）：
           // 档案里若残留这样的键，旧实现会把 `applySkills` 的"应用失败"抛出去，于是
           // **整个场景进不去**。这里单独收集，与「被覆盖」同口径处理（见 applySkills）。
@@ -1633,7 +1647,7 @@ export default {
           entryNames[key] = String(sk.name || name)
         }
       }
-      return { states, shadowed, all, unloadable, entryNames }
+      return { states, shadowed, all, unloadable, entryNames, roots }
     }
     /**
      * 档案里**能写、且写了有意义**的技能键：既不被同名技能覆盖，结构也完整。
@@ -5493,7 +5507,21 @@ export default {
         if (skill !== null) {
           for (const key of Object.keys(skill.entryNames)) {
             if (skill.unloadable.has(key) || skill.shadowed.has(key)) continue
-            skillItems.push({ key, label: key })
+            const slash = key.indexOf('/')
+            const rootKey = slash > 0 ? key.slice(0, slash) : ''
+            const declared = slash > 0 ? key.slice(slash + 1) : key
+            const source = rootKey !== '' ? skill.roots[rootKey] : undefined
+            const sourceLabel = source
+              ? [source.label || source.kind || source.localeKey || source.key, source.projectName]
+                .filter((part) => typeof part === 'string' && part !== '')
+                .join(' · ')
+              : ''
+            skillItems.push({
+              key,
+              label: declared,
+              ...(sourceLabel !== '' ? { hint: sourceLabel } : {}),
+              ...(source ? { source } : {}),
+            })
           }
         }
         const subagentItems: LinkageCatalogItem[] = (Array.isArray(subagents) ? subagents : [])

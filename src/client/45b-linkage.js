@@ -23,6 +23,16 @@
           return { kind: '', name: s }
         }
 
+        function linkageItemDisplay(t, item) {
+          if (!item) return ''
+          var label = String(item.label || item.key || '')
+          if (item.source && typeof item.source === 'object') {
+            var sourceName = rootDisplayName(t, item.source)
+            if (sourceName && sourceName !== label) return sourceName + ' · ' + label
+          }
+          return label
+        }
+
         function linkageMemberName(t, catalog, member) {
           var domain = String((member && member.domain) || '')
           var item = linkageCatalogItem(catalog, member)
@@ -32,7 +42,7 @@
             var kind = t(parsed.kind === 'quick' ? 'linkage.prompt.kind.quick' : 'linkage.prompt.kind.preset')
             return t('linkage.member.prompt', { kind: kind, name: name })
           }
-          var label = item && item.label ? String(item.label) : String((member && member.key) || '')
+          var label = item ? linkageItemDisplay(t, item) : String((member && member.key) || '')
           var domainLabel = t('linkage.domain.' + domain)
           return t('linkage.member.item', { domain: domainLabel, name: label })
         }
@@ -41,14 +51,15 @@
           var list = linkageCatalogItems(catalog, domain)
           var out = list.map(function (item) {
             var key = String((item && item.key) || '')
-            var label = String((item && item.label) || key)
+            var label = item ? linkageItemDisplay(t, item) : key
             if (domain === 'prompts') {
               var parsed = linkagePromptKey(key)
               var kind = t(parsed.kind === 'quick' ? 'linkage.prompt.kind.quick' : 'linkage.prompt.kind.preset')
               label = kind + ' · ' + (label || parsed.name)
             }
             var hint = item && item.hint ? String(item.hint) : ''
-            return { value: key, label: label, title: hint || key }
+            var title = item && item.source && item.source.path ? String(item.source.path) : (hint || key)
+            return { value: key, label: label, title: title }
           })
           var cur = String(current || '')
           if (cur !== '' && !out.some(function (o) { return o.value === cur })) out.unshift({ value: cur, label: cur, title: cur })

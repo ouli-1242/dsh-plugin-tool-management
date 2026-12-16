@@ -8,6 +8,8 @@ export interface LinkageCatalogItem {
   key: string
   label: string
   hint?: string
+  /** 技能域：来源展示元数据，客户端按 `root.<localeKey>` 本地化来源名。 */
+  source?: { key: string; kind?: string; localeKey?: string; label?: string; projectName?: string; path?: string }
 }
 
 /** 编辑器与模型工具用的可选目录。 */
