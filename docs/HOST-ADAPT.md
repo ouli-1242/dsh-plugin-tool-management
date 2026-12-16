@@ -11,13 +11,14 @@
 
 ## 一、当前生效的口径
 
-### 1.1 三个常量
+### 1.1 常量清单
 
 | 常量 | 位置 | 当前值 |
 | --- | --- | --- |
 | `EXPECTED_PEER_RANGE` | `src/compat/host-ranges.ts` | `>=0.3.0-rc.1` |
 | `SUPPORTED_HOST_RANGE` | `src/compat/host-ranges.ts` | `>=0.3.0-rc.1 <0.3.1` |
-| `VERIFIED_HOST_VERSION` | `src/compat/host-roots.ts` | `0.3.0-rc.1` |
+| `VERIFIED_HOST_VERSIONS` | `src/compat/host-roots.ts` | `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3` |
+| `VERIFIED_HOST_VERSION` | `src/compat/host-roots.ts` | 清单最高一版（`0.3.0-rc.3`），保留给单值载荷 |
 | `EXPECTED_MIN_HOST_VERSION` | `src/compat/probe.ts` | 从 `EXPECTED_PEER_RANGE` 派生，不手写 |
 
 两个范围各管一件事：
@@ -25,7 +26,9 @@
 - `EXPECTED_PEER_RANGE` 是**安装 / 挂载范围**，上界开放：`engines.dsh` 与 11 个 `@deepseek-ai/dsh-*` peer 用它。宿主比它新时插件仍能装上、仍能显示升级入口。
 - `SUPPORTED_HOST_RANGE` 是**完整功能范围**：只有落在这里面的宿主才装配管理服务、注册模型工具、执行启动期对账。越界时插件进入「仅更新」模式（`src/compat/host-mode.ts`），只保留版本与升级键。
 
-`EXPECTED_MIN_HOST_VERSION` 用 `semver.minVersion` 从安装范围派生，避免两处手写漂移（手写正则只认 `-rc.N`，会漏掉 `-alpha.N`）。它取的是安装范围的**下界**（`0.3.0-rc.1`），而 `VERIFIED_HOST_VERSION` 是**最近一次对着做适配验证的那一版**（同为 `0.3.0-rc.1`）。下界是**适配声明**而不是 semver 的要求：更早的 alpha 与 0.2.x 没验证过，安装期直接拒掉，交给旧插件版本。这个导出仍然保留是因为它进了 `compat-status` 的载荷。
+`VERIFIED_HOST_VERSIONS` 是展示与诊断用的已验证清单：清单内版本在兼容页、兼容矩阵与 doctor 中显示为已验证；不在清单内但落在完整功能范围内的版本仍以完整功能模式运行，只提示未实测。不改成「只有最后一版才算已验证」，否则同代较早的 rc 会被显示成不能用。
+
+`EXPECTED_MIN_HOST_VERSION` 用 `semver.minVersion` 从安装范围派生，避免两处手写漂移（手写正则只认 `-rc.N`，会漏掉 `-alpha.N`）。它取的是安装范围的**下界**（`0.3.0-rc.1`），而 `VERIFIED_HOST_VERSIONS` 是**对着做过适配验证的各宿主版本**（同为同代 rc）；`VERIFIED_HOST_VERSION` 取清单最后一版供单值载荷沿用。下界是**适配声明**而不是 semver 的要求：更早的 alpha 与 0.2.x 没验证过，安装期直接拒掉，交给旧插件版本。这个导出仍然保留是因为它进了 `compat-status` 的载荷。
 
 ### 1.2 三处同源
 
@@ -43,7 +46,7 @@
 
 ### 1.3 兼容矩阵是生成物
 
-`docs/COMPATIBILITY.md` 由 `node scripts/compat-matrix.mjs` 生成，**不要手改**。三档口径（「已验证」/「未实测」/「未适配」）与清单展示都只在 `scripts/compat-matrix.mjs` 里改。
+`docs/COMPATIBILITY.md` 由 `node scripts/compat-matrix.mjs` 生成，**不要手改**。验证清单内版本都标「已验证」、清单外但在完整功能范围内标「未实测」、范围外标「未适配」/「仅更新」，这些口径与清单展示都只在 `scripts/compat-matrix.mjs` 里改。
 
 ---
 
@@ -104,9 +107,9 @@ ERESOLVE 是**同一元组内**的版本冲突（两个依赖要互相冲突的�
 
 ## 三、目标态：清单制（**未实现**）
 
-> 以下整节描述的是设计目标，**代码里还没有**。当前 `package.json` 没有 `dsh.verifiedHostVersions` 字段，`VERIFIED_HOST_VERSION` 仍是单值，`EXPECTED_PEER_RANGE` 只写一代，`test/contracts.test.mjs` 钉着单 `||` 分支，`scripts/compat-matrix.mjs` 按越界标「未适配」。
+> 以下整节描述的是设计目标，**代码里还没有**。当前 `package.json` 没有 `dsh.verifiedHostVersions` 字段；已验证版本清单是 `src/compat/host-roots.ts` 里的代码常量 `VERIFIED_HOST_VERSIONS`（`VERIFIED_HOST_VERSION` 取清单最后一版供单值载荷沿用），`EXPECTED_PEER_RANGE` 只写一代，`test/contracts.test.mjs` 钉着单 `||` 分支，`scripts/compat-matrix.mjs` 按越界标「未适配」。
 >
-> 这些是**待迁移项，不是现行规则**。切换代码时把单值常量改成由清单派生，并按本节口径一并调整。
+> 这些是**待迁移项，不是现行规则**。切换代码时把代码常量改成由 `package.json` 派生，并按本节口径一并调整。
 
 ### 3.1 清单是什么
 
@@ -171,8 +174,8 @@ agent 不自判、不代替用户验证功能 —— 这两项检测都得由用
 这 4 步与 `AGENTS.md`「宿主适配」节同源（那边是正本，改一处要改另一处）：
 
 1. 先升级宿主 dsh，**不动插件**。旧插件会以「仅更新」模式挂载；这一模式不渲染兼容页，验证改用仓库里的 `node scripts/doctor.mjs` 与 `node scripts/compat-matrix.mjs`（或一次开发构建里的兼容页），并拉取官方源码做契约对比。
-2. 两项都过：记下结论，不改源码；在下一次插件发版时把 `VERIFIED_HOST_VERSION` 与 `SUPPORTED_HOST_RANGE` 前移到该宿主，安装范围下界同步前移。
-3. 任一项报不适配：在下一次发版时重置 `VERIFIED_HOST_VERSION`、`SUPPORTED_HOST_RANGE`、`EXPECTED_PEER_RANGE`、`engines.dsh` 与 11 个 peer，然后 `npm install --package-lock-only`。
+2. 两项都过：记下结论，不改源码；在下一次插件发版时把该宿主版本加入 `VERIFIED_HOST_VERSIONS`（`src/compat/host-roots.ts`）。同代内安装范围与完整功能范围不动；换到新代或重置时才改 `EXPECTED_PEER_RANGE` / `SUPPORTED_HOST_RANGE` 并同步 `engines.dsh` 与 11 个 peer。
+3. 任一项报不适配：在下一次发版时把 `VERIFIED_HOST_VERSIONS` 重置为仅该宿主，并重置 `SUPPORTED_HOST_RANGE`、`EXPECTED_PEER_RANGE`、`engines.dsh` 与 11 个 peer，然后 `npm install --package-lock-only`。
 4. 按插件版本号规则发新版本（换代则换段归零）；`npm run build` 全量同步；`node scripts/compat-matrix.mjs` 重生成 `docs/COMPATIBILITY.md`；`CHANGELOG.md` 记录前移或重置。
 
 ---

@@ -103,18 +103,18 @@
 
 当前生效的口径：
 
-- **两层范围**：`EXPECTED_PEER_RANGE`（`src/compat/host-ranges.ts`）是安装 / 挂载范围，上界开放；`SUPPORTED_HOST_RANGE` 是完整功能范围，只覆盖已验证的这一代。宿主在安装范围内、完整功能范围外时，插件进入「仅更新」模式：只显示版本与升级键，不装配管理服务、模型工具与启动期对账。`VERIFIED_HOST_VERSION`（`src/compat/host-roots.ts`）仍是精确验证基准。
+- **两层范围**：`EXPECTED_PEER_RANGE`（`src/compat/host-ranges.ts`）是安装 / 挂载范围，上界开放；`SUPPORTED_HOST_RANGE` 是完整功能范围，只覆盖已验证的这一代。宿主在安装范围内、完整功能范围外时，插件进入「仅更新」模式：只显示版本与升级键，不装配管理服务、模型工具与启动期对账。`VERIFIED_HOST_VERSIONS`（`src/compat/host-roots.ts`）是已验证宿主版本清单（当前 `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3`）；`VERIFIED_HOST_VERSION` 取清单最后一版，只保留给单值载荷。
 - **安装范围三处同源**：`EXPECTED_PEER_RANGE` = `package.json` 的 `engines.dsh` = 全部 11 个 `@deepseek-ai/dsh-*` 的 peer 范围。`test/contracts.test.mjs` 钉住这条关系，同时钉住完整功能范围严格窄于安装范围。不许用 `^`。
 - **预发布只在同元组内匹配**：官方预发布走 `x.y.z-alpha.N` / `x.y.z-rc.N`，范围要逐段写。同元组内的预发布被一个分支天然覆盖，追加同代 alpha / rc 不必改范围；跨元组才需要新增 `||` 分支。
 - **版本比较分语义**：挂载判定跟官方 `dsh-app-boot` 的 `includePrerelease: true`；完整功能判定（`src/compat/host-mode.ts`、`scripts/compat-matrix.mjs` 的 `supported`）与 npm 默认语义一致，跨元组预发布一律拒；`src/update-check.ts` 的 `pickBestCompatible` 也用 `includePrerelease: true`。完整对照见 `docs/HOST-ADAPT.md` §2.3。
-- **目标态尚未实现**：`package.json` 还没有 `dsh.verifiedHostVersions` 清单字段，`VERIFIED_HOST_VERSION` 仍是单值。清单制的设计在 `docs/HOST-ADAPT.md` 第三节，那是待迁移项、不是现行规则。
+- **目标态尚未实现**：`package.json` 还没有 `dsh.verifiedHostVersions` 清单字段，已验证清单仍是 `src/compat/host-roots.ts` 的代码常量。清单制的设计在 `docs/HOST-ADAPT.md` 第三节，那是待迁移项、不是现行规则。
 - **更新检查的约束**写在 `src/update-check.ts` 的源码头注释里，改那块先读它 —— 别拿本文件当它的真相。
 
 ### 升级宿主后的动作
 
 1. 先升级宿主 dsh，**不动插件**。旧插件会以「仅更新」模式挂载；该模式不渲染兼容页，验证改用仓库里的 `node scripts/doctor.mjs` 与 `node scripts/compat-matrix.mjs`（或一次开发构建里的兼容页），并拉取官方源码做契约对比。
-2. 两项都过：记下结论，不改源码；在下一次插件发版时把 `VERIFIED_HOST_VERSION` 与 `SUPPORTED_HOST_RANGE` 前移到该宿主，安装范围下界同步前移。
-3. 任一项报不适配：在下一次发版时重置 `VERIFIED_HOST_VERSION`、`SUPPORTED_HOST_RANGE`、`EXPECTED_PEER_RANGE`、`engines.dsh` 与 11 个 peer，然后 `npm install --package-lock-only --ignore-scripts`。
+2. 两项都过：记下结论，不改源码；在下一次插件发版时把该宿主版本加入 `VERIFIED_HOST_VERSIONS`（`src/compat/host-roots.ts`）。同代内安装范围与完整功能范围不动；换到新代或重置时才改 `EXPECTED_PEER_RANGE` / `SUPPORTED_HOST_RANGE` 并同步 `engines.dsh` 与 11 个 peer。
+3. 任一项报不适配：在下一次发版时把 `VERIFIED_HOST_VERSIONS` 重置为仅该宿主，并重置 `SUPPORTED_HOST_RANGE`、`EXPECTED_PEER_RANGE`、`engines.dsh` 与 11 个 peer，然后 `npm install --package-lock-only --ignore-scripts`。
 4. 按插件版本号规则发新版本（换代则换段归零）；`npm run build` 全量同步；`node scripts/compat-matrix.mjs` 重生成 `docs/COMPATIBILITY.md`；`CHANGELOG.md` 记录前移或重置。
 
 `docs/COMPATIBILITY.md` 是生成物，不要手改；四档口径（已验证 / 未实测 / 仅更新 / 未适配）与展示只在 `scripts/compat-matrix.mjs` 里改。
