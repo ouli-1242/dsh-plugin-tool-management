@@ -1525,8 +1525,7 @@
               }
               return React.createElement('div', { className: 'dsm-inject-preset', key: 'preset-' + presetId },
                 React.createElement('div', { className: 'dsm-inject-preset-head' },
-                  React.createElement('span', { className: 'dsm-inject-preset-name', title: label }, label),
-                  row.suppressing ? React.createElement('span', { className: 'dsm-tag dsm-tag-off' }, t('compat.reach.suppressing')) : null),
+                  React.createElement('span', { className: 'dsm-inject-preset-name', title: label }, label)),
                 renderChips('chips-' + presetId, effective, togglePresetDomain, label))
             })))
         } else {
