@@ -36,6 +36,7 @@
     // 预设（宿主以后新增的、自建的）仍显示原名。
     var PRESET_MODE_NAME_KEYS = {
       standard: 'preset.name.standard',
+      chat: 'preset.name.chat',
       ptc: 'preset.name.ptc',
       minimal: 'preset.name.minimal',
       cordis: 'preset.name.cordis',

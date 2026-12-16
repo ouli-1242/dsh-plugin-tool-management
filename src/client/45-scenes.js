@@ -1397,7 +1397,7 @@
           function scenePresetLabel(id, short) {
             var presets = (modal.inventory && modal.inventory.presets) || []
             var hit = presets.filter(function (p) { return p.id === id })[0]
-            var shipped = { minimal: 1, standard: 1, ptc: 1, cordis: 1 }
+            var shipped = { minimal: 1, chat: 1, standard: 1, ptc: 1, cordis: 1 }
             if (shipped[id] === 1 && (!hit || String(hit.trust || 'system') !== 'user')) {
               return t((short ? 'preset.short.' : 'preset.name.') + id)
             }

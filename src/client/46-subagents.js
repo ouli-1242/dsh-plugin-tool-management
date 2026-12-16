@@ -405,11 +405,11 @@
             })
           }
           /**
-           * 官方四个预设的中英名走插件词典（官方 preset.yml 里只有中文名，直接用会让英文界面
+           * 官方预设的中英名走插件词典（官方 preset.yml 里只有中文名，直接用会让英文界面
            * 露出中文）；**自建预设用它自己的名字，不翻译** —— 与官方 display 规则一致。
-           * 四个预设 id → 词典键的映射只认官方发布的这四个 id。
+           * 预设 id → 词典键的映射只认官方发布的这些 id。
            */
-          var SHIPPED_PRESET_IDS = { minimal: 1, standard: 1, ptc: 1, cordis: 1 }
+          var SHIPPED_PRESET_IDS = { minimal: 1, chat: 1, standard: 1, ptc: 1, cordis: 1 }
           function presetLabel(p) {
             if (!p) return ''
             var id = String(p.id || '')

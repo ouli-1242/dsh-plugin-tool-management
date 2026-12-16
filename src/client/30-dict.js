@@ -613,7 +613,6 @@
         "compat.reach": "预设注入边界",
         "compat.reach.suppressing": "压制型",
         "compat.inject": "注入", "compat.inject.hint": "注入给模型的内容",
-        "compat.inject.force": "极简模式开启注入功能",
         "compat.inject.caps": "目录上限",
         "compat.inject.caps.entries": "最多注入", "compat.inject.caps.entriesUnit": "条",
         "compat.inject.caps.descLen": "描述最多显示", "compat.inject.caps.descLenUnit": "字符",
@@ -976,8 +975,8 @@
         // 收起态摘要最多两行、只报有值的项：第一行模型 / 思考强度（+ 允许追问），第二行工具限制。
         // 目录注入不进摘要 —— 它只决定目录出现在哪些会话，不影响委派本身。
         "subagents.adv.title": "高级选项", "subagents.adv.inherit": "继承主会话", "subagents.adv.summary": "模型：{model}；思考强度：{effort}{tail}", "subagents.adv.summary2": "模式限制：{modes} 项{tail}", "subagents.adv.loadFailed": "读取候选数据失败（模型目录 / 工具清单）；仍可手动填写。", "subagents.adv.group.model": "模型", "subagents.adv.group.runtime": "运行方式", "subagents.adv.group.tools": "工具限制",
-        "preset.name.standard": "标准模式", "preset.name.ptc": "PTC模式", "preset.name.minimal": "极简模式", "preset.name.cordis": "创造模式",
-        "preset.short.standard": "标准", "preset.short.ptc": "PTC", "preset.short.minimal": "极简", "preset.short.cordis": "创造",
+        "preset.name.standard": "标准模式", "preset.name.chat": "Chat 模式", "preset.name.ptc": "PTC模式", "preset.name.minimal": "极简模式", "preset.name.cordis": "创造模式",
+        "preset.short.standard": "标准", "preset.short.chat": "Chat", "preset.short.ptc": "PTC", "preset.short.minimal": "极简", "preset.short.cordis": "创造",
         "subagents.field.body": "人设提示词", "subagents.field.body.placeholder": "写下这个人设的身份、职责与工作方式…",
         "subagents.field.output": "输出要求（硬性）", "subagents.field.output.placeholder": "每行一条硬要求，例如：每条问题一个块：[P0|P1|P2] 文件:行 — 问题 — 后果 — 修复方向",
         "subagents.field.output.hint": "写入子代理系统提示词的「产出」一节，只写可检验的要求。",
@@ -1746,7 +1745,6 @@
         "compat.token.noHost": "Remembered, but the host has no token configured yet: click Set token to write it into the config.",
         "compat.token.mismatch": "Does not match the host-side token: enter the value that is in the config.",
         "compat.token.failed": "Could not read the token status; refresh and retry.",
-        "compat.inject.force": "Enable injection in Minimal mode",
         "compat.inject.caps": "Catalog caps",
         "compat.inject.caps.entries": "Inject up to", "compat.inject.caps.entriesUnit": "items",
         "compat.inject.caps.descLen": "Description up to", "compat.inject.caps.descLenUnit": "chars",
@@ -2060,8 +2058,8 @@
         // model / effort (+ continuable), line 2 is the tool limits. Catalog injection is left out —
         // it only decides which sessions see the catalogue, not how a delegation runs.
         "subagents.adv.title": "Advanced options", "subagents.adv.inherit": "inherit", "subagents.adv.summary": "model: {model}; effort: {effort}{tail}", "subagents.adv.summary2": "preset limits: {modes}{tail}", "subagents.adv.loadFailed": "Could not read the candidate data (model catalogue / tool list); you can still fill the fields by hand.", "subagents.adv.group.model": "Model", "subagents.adv.group.runtime": "Runtime", "subagents.adv.group.tools": "Tool limits",
-        "preset.name.standard": "Standard mode", "preset.name.ptc": "PTC mode", "preset.name.minimal": "Minimal mode", "preset.name.cordis": "Creator mode",
-        "preset.short.standard": "Standard", "preset.short.ptc": "PTC", "preset.short.minimal": "Minimal", "preset.short.cordis": "Creator",
+        "preset.name.standard": "Standard mode", "preset.name.chat": "Chat mode", "preset.name.ptc": "PTC mode", "preset.name.minimal": "Minimal mode", "preset.name.cordis": "Creator mode",
+        "preset.short.standard": "Standard", "preset.short.chat": "Chat", "preset.short.ptc": "PTC", "preset.short.minimal": "Minimal", "preset.short.cordis": "Creator",
         "subagents.field.body": "Persona prompt", "subagents.field.body.placeholder": "Describe the persona's role, responsibilities, and working style…",
         "subagents.field.output": "Output requirements (hard)", "subagents.field.output.placeholder": "One hard requirement per line, e.g. — one block per finding: [P0|P1|P2] file:line — problem — impact — fix",
         "subagents.field.output.hint": "A separate section in the subagent's system prompt; state checkable output requirements.",

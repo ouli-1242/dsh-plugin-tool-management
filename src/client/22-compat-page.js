@@ -11,6 +11,9 @@
     ]
     function CompatPage(props) {
       const t = props.t
+      const presetDisplayName = function (row) {
+        return PRESET_MODE_NAME_KEYS[row.presetId] ? t(PRESET_MODE_NAME_KEYS[row.presetId]) : (row.name || row.presetId)
+      }
       // 会话作用域（0.21.2）：工具表是**每个对话自己的整份名单**，这一页跟着顶部下拉走。
       // 全局那一层只编辑"新对话的默认模板"。
       const scopeSnap = React.useSyncExternalStore(subscribeScope, scopeSnapshot, scopeSnapshot)
@@ -728,6 +731,9 @@
       const saveInject = function (patch) {
         if (!inject) return
         const next = Object.assign({}, inject, patch)
+        if (patch && patch.presetDomains) {
+          next.presetDomains = Object.assign({}, inject.presetDomains || {}, patch.presetDomains)
+        }
         setInject(next)
         setSaveError(null)
         // **只发这次改的那几个字段**，不发整份快照。
@@ -1398,8 +1404,8 @@
       }
 
       // 注入设置块：本插件注入给模型哪些内容的开关 + 对话输入框的斜杠命令入口（`/` 菜单里的
-      // 「工具」与「快捷提示词」两段）。总开关只管"极简这类预设下要不要破例"，各域勾选在任何
-      // 预设下都生效。
+      // 「工具」与「快捷提示词」两段）。域开关按预设逐行独立配置：给 chat 开的域不会影响
+      // 极简或其他预设；压制型预设默认全关，勾任意域即视为允许该预设注入。
       //
       // 排版口径（用户裁定 2026-09-16）：勾选**横排**（短标签一行放得下，不再一人一行竖着排），
       // 文案只说到"有这个内容"为止 —— 用户是普通使用者，不解释 persona/载体/路径这些内部机制。
@@ -1439,6 +1445,8 @@
       const injectParts = []
       if (inject) {
         const domains = (inject && inject.domains) || {}
+        const presetDomains = inject.presetDomains || {}
+        const presetRows = (presetReach && Array.isArray(presetReach.rows)) ? presetReach.rows : []
         // 域名与顺序都取响应里的 `domains`：服务端已按注入域清单规范化成完整的七个键，
         // 界面再写一份字面量就会在加域 / 调序时与注入通道对不上。
         //
@@ -1450,55 +1458,93 @@
           out.push(key === 'memoryGlobal' ? 'memory' : key)
           return out
         }, [])
+        // 多域**挤在一块**（用户 2026-10-12：「分六行很占用空间，能不能一行显示，而且还能美观、
+        // 简洁、高级」）：每颗 chip 等宽排开，开 = 成功色描边 + 实心点、关 = 默认描边 + 灰点。
+        // 不用一排 32px 开关 —— 名字与开关并排要 ~105px，七份就是 700px；chip 把「名字」本身
+        // 变成控件，列宽由 CSS 的 auto-fit 决定，窄栏折成两三行而不是缩小字号硬塞。
+        // a11y：role=switch + aria-checked 挂在 chip 上（它就是一个开关，只是长成了标签的样子），
+        // 键盘可聚焦、Enter/Space 由 button 语义自带。
+        const renderChips = function (rowKey, effective, onToggle, ariaPrefix) {
+          return React.createElement('div', { className: 'dsm-inject-domains', key: rowKey },
+            chipKeys.map(function (key) {
+              const merged = key === 'memory'
+              // 技能与提示词两域在标准类预设下由宿主送、本插件让位 —— 关掉它们时本插件会连
+              // 宿主那条一起拦下（见 context-inject.ts 的 officialKindsToSuppress）。这里给
+              // 那两项一句 title，免得用户以为"关了没用"。
+              const carrier = key === 'skills' || key === 'prompt'
+              const on = merged
+                ? effective.memoryGlobal === true || effective.memoryWorkspace === true
+                : effective[key] === true
+              // 有专属说明的域用自己的 title，其余回落到通用的 carrier 说明。
+              const tipKey = 'compat.inject.domain.' + key + '.title'
+              const tip = t(tipKey)
+              const title = tip !== tipKey ? tip : carrier ? t('compat.inject.domain.carrier.title') : undefined
+              return React.createElement('button', {
+                key: 'domain-' + key,
+                type: 'button',
+                role: 'switch',
+                'aria-checked': on,
+                className: 'dsm-inject-chip' + (on ? ' dsm-inject-chip-on' : ''),
+                title: title,
+                'aria-label': (ariaPrefix ? ariaPrefix + ' · ' : '') + t('compat.inject.domain.' + key),
+                onClick: function () { onToggle(key, !on, merged) },
+              },
+                React.createElement('span', { className: 'dsm-inject-chip-dot' }),
+                React.createElement('span', { className: 'dsm-inject-chip-name' }, t('compat.inject.domain.' + key)))
+            }))
+        }
         injectParts.push(
-            // 开关行（REDESIGN §5.2，切片五换装）：总开关一行。
-            React.createElement(SettingsRow, { key: 'force', name: t('compat.inject.force'),
-              control: React.createElement(Switch, { on: inject.underSuppressingPresets === true, label: t('compat.inject.force'), onClick: function () { saveInject({ underSuppressingPresets: inject.underSuppressingPresets !== true }) } }) }),
-            React.createElement('div', { key: 'domains-head', className: 'dsm-seg-group' },
-              React.createElement('span', null, t('compat.inject.domains')),
-              React.createElement('span', { className: 'dsm-seg-group-line' })),
-            // 多域**挤在一块**（用户 2026-10-12：「分六行很占用空间，能不能一行显示，而且还能美观、
-            // 简洁、高级」）：每颗 chip 等宽排开，开 = 成功色描边 + 实心点、关 = 默认描边 + 灰点。
-            // 不用一排 32px 开关 —— 名字与开关并排要 ~105px，七份就是 700px；chip 把「名字」本身
-            // 变成控件，列宽由 CSS 的 auto-fit 决定，窄栏折成两三行而不是缩小字号硬塞。
-            // a11y：role=switch + aria-checked 挂在 chip 上（它就是一个开关，只是长成了标签的样子），
-            // 键盘可聚焦、Enter/Space 由 button 语义自带。
-            React.createElement('div', { key: 'domains', className: 'dsm-inject-domains' },
-              chipKeys.map(function (key) {
-                const merged = key === 'memory'
-                // 技能与提示词两域在标准类预设下由宿主送、本插件让位 —— 关掉它们时本插件会连
-                // 宿主那条一起拦下（见 context-inject.ts 的 officialKindsToSuppress）。这里给
-                // 那两项一句 title，免得用户以为"关了没用"。
-                const carrier = key === 'skills' || key === 'prompt'
-                const on = merged
-                  ? domains.memoryGlobal !== false || domains.memoryWorkspace !== false
-                  : domains[key] !== false
-                // 有专属说明的域用自己的 title，其余回落到通用的 carrier 说明。
-                const tipKey = 'compat.inject.domain.' + key + '.title'
-                const tip = t(tipKey)
-                const title = tip !== tipKey ? tip : carrier ? t('compat.inject.domain.carrier.title') : undefined
-                return React.createElement('button', {
-                  key: 'domain-' + key,
-                  type: 'button',
-                  role: 'switch',
-                  'aria-checked': on,
-                  className: 'dsm-inject-chip' + (on ? ' dsm-inject-chip-on' : ''),
-                  title: title,
-                  'aria-label': t('compat.inject.domain.' + key),
-                  onClick: function () {
-                    const nextDomains = Object.assign({}, domains)
-                    if (merged) {
-                      nextDomains.memoryGlobal = !on
-                      nextDomains.memoryWorkspace = !on
-                    } else {
-                      nextDomains[key] = !on
-                    }
-                    saveInject({ domains: nextDomains })
-                  },
-                },
-                  React.createElement('span', { className: 'dsm-inject-chip-dot' }),
-                  React.createElement('span', { className: 'dsm-inject-chip-name' }, t('compat.inject.domain.' + key)))
-              })))
+          React.createElement('div', { key: 'domains-head', className: 'dsm-seg-group' },
+            React.createElement('span', null, t('compat.inject.domains')),
+            React.createElement('span', { className: 'dsm-seg-group-line' })))
+        if (presetRows.length) {
+          injectParts.push(React.createElement('div', { key: 'presets', className: 'dsm-inject-presets' },
+            presetRows.map(function (row) {
+              const presetId = String(row.presetId || '')
+              const label = presetDisplayName(row)
+              const explicit = Object.prototype.hasOwnProperty.call(presetDomains, presetId)
+              const configuredList = explicit && Array.isArray(presetDomains[presetId]) ? presetDomains[presetId] : []
+              const effective = /** @type {Record<string, boolean>} */ ({})
+              Object.keys(domains).forEach(function (key) {
+                effective[key] = explicit
+                  ? configuredList.indexOf(key) >= 0
+                  : (row.suppressing ? false : domains[key] !== false)
+              })
+              const togglePresetDomain = function (key, nextOn, merged) {
+                const nextEffective = /** @type {Record<string, boolean>} */ (Object.assign({}, effective))
+                if (merged) {
+                  nextEffective.memoryGlobal = nextOn
+                  nextEffective.memoryWorkspace = nextOn
+                } else {
+                  nextEffective[key] = nextOn
+                }
+                const list = Object.keys(domains).filter(function (k) { return nextEffective[k] === true })
+                const patch = {}
+                patch[presetId] = list
+                saveInject({ presetDomains: patch })
+              }
+              return React.createElement('div', { className: 'dsm-inject-preset', key: 'preset-' + presetId },
+                React.createElement('div', { className: 'dsm-inject-preset-head' },
+                  React.createElement('span', { className: 'dsm-inject-preset-name', title: label }, label),
+                  row.suppressing ? React.createElement('span', { className: 'dsm-tag dsm-tag-off' }, t('compat.reach.suppressing')) : null),
+                renderChips('chips-' + presetId, effective, togglePresetDomain, label))
+            })))
+        } else {
+          // 预设名单读不到（宿主未挂预设服务）时退回旧口径：只能改默认域开关。
+          const effective = /** @type {Record<string, boolean>} */ ({})
+          Object.keys(domains).forEach(function (key) { effective[key] = domains[key] !== false })
+          const toggleDefaultDomain = function (key, nextOn, merged) {
+            const nextDomains = Object.assign({}, domains)
+            if (merged) {
+              nextDomains.memoryGlobal = nextOn
+              nextDomains.memoryWorkspace = nextOn
+            } else {
+              nextDomains[key] = nextOn
+            }
+            saveInject({ domains: nextDomains })
+          }
+          injectParts.push(renderChips('domains', effective, toggleDefaultDomain, ''))
+        }
         const caps = inject.catalogCaps || {}
         // 键 = `catalogCaps` 里的字段名（skills / skillsDescription / mcp / subagents /
         // subagentsDescription），五域各一个，天然唯一 —— 编辑态直接用数据键，不做二次拼接。
@@ -1743,7 +1789,7 @@
               else if (row.reason) tags.push(React.createElement('span', { className: 'dsm-tag', key: 'reason' }, t('compat.reach.whyUnknown')))
               return React.createElement('div', { className: 'dsm-compat-mod-row', key: row.presetId },
                 React.createElement('span', { className: 'dsm-compat-name dsm-reach-name' },
-                  React.createElement('span', null, (PRESET_MODE_NAME_KEYS[row.presetId] ? t(PRESET_MODE_NAME_KEYS[row.presetId]) : (row.name || row.presetId)) + (row.isDefault ? ' · ' + t('compat.reach.default') : '')),
+                  React.createElement('span', null, presetDisplayName(row) + (row.isDefault ? ' · ' + t('compat.reach.default') : '')),
                   tags.length ? React.createElement('span', { className: 'dsm-tags' }, tags) : null),
                 // 芯片顺序与「注入」块的勾选顺序一致（用户裁定 2026-09-16；2026-09-23 起
                 // 场景与记忆是两个域，各占一枚）：场景 → 记忆 → MCP → 技能 → 子智能体 → 提示词。
