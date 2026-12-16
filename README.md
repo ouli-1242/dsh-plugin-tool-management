@@ -40,7 +40,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 <td width="34%" valign="top"><b>三种作用域</b><br>全部全局 / 按工作区 / 按会话。默认每个对话各一份设置——同一个项目里的两个对话，可以同时跑两套环境。</td>
 </tr>
 <tr>
-<td valign="top"><b>Agent 反向控制</b><br>23 条模型工具覆盖六个域：列、读、建、改、删、启停、进场景、派子智能体。写操作弹确认卡；关掉的工具不在 schema 里，模型完全看不到。</td>
+<td valign="top"><b>Agent 反向控制</b><br>24 条模型工具：列、读、建、改、删、启停、进场景、派子智能体、配置联动规则。写操作弹确认卡；关掉的工具不在 schema 里，模型完全看不到。</td>
 <td valign="top"><b>兼容页是总控台</b><br>版本与能力体检、访问令牌、生效层级、注入域开关、模型工具表、侧栏入口，都在这一页。</td>
 <td valign="top"><b>一个面板，八个页签</b><br>场景 / MCP / 技能 / 子智能体 / 提示词 / 记忆 / 会话 / 兼容，不再在六处设置之间来回找。</td>
 </tr>
@@ -90,6 +90,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 <tr><td><b>提示词</b></td><td>多套 <code>AGENTS.md</code> 一键应用 / 取消应用，保留 5 代备份；快捷提示词从 <code>/</code> 直接贴进输入框。</td></tr>
 <tr><td><b>记忆</b></td><td>分全局 / 工作区 / 场景三层，<code>.md</code> 正文自动进上下文；导入导出、回收站、注入预算（记忆域 256 KiB，手写与自主记忆共用；技能 / MCP / 子智能体按条目数、提示词 64 KiB 各自独立）。</td></tr>
 <tr><td><b>会话</b></td><td>按项目分组归档，可搜索、批量恢复；能导入 Claude Code / Cursor / Codex 的记录，导出 Markdown / JSONL。</td></tr>
+<tr><td><b>联动</b></td><td>一条条「触发 → 动作」规则：开关条目、进出场景或进入某工作区时自动拨开关、切场景或应用提示词，只执行一次不递归；规则全局一份，可启停编辑删除，模型也能经 <code>linkage_manager</code> 配置。</td></tr>
 <tr><td><b>兼容</b></td><td>版本与能力体检、访问令牌、生效层级、注入开关、模型工具表、侧栏入口、清理旧备份。</td></tr>
 </table>
 
@@ -110,12 +111,12 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 
 ## 让 Agent 管这个插件
 
-六个操作域共 **23 条模型工具**：列清单、读正文、新建、修改、删除、启停、进出场景、应用提示词、派子智能体。其中 22 条可在工具表逐条开关，`memory_manager_note` 跟随自主记忆总开关。
+共 **24 条模型工具**：列清单、读正文、新建、修改、删除、启停、进出场景、应用提示词、派子智能体、配置联动规则。其中 23 条可在工具表逐条开关，`memory_manager_note` 跟随自主记忆总开关。
 
-- **默认只发 5 条**（`tool_manager_switch` / `memory_manager_get` / `memory_manager_remember` / `skill_manager_read` / `subagent_manager_run`），17 条手动开关默认关着；`memory_manager_note` 另跟随总开关，关闭时 5 条、打开时 6 条。关掉不是藏起来，是**根本没进 schema**——模型看不到，也调不到。
+- **默认只发 5 条**（`tool_manager_switch` / `memory_manager_get` / `memory_manager_remember` / `skill_manager_read` / `subagent_manager_run`），18 条手动开关默认关着；`memory_manager_note` 另跟随总开关，关闭时 5 条、打开时 6 条。关掉不是藏起来，是**根本没进 schema**——模型看不到，也调不到。
 - **按层生效**：模型默认只改当前这一层，回执会说清写的是哪一层；带 `scope: "global"` 才动全局。
 - **写操作有确认卡**：停机、删除、开关落到机器级等都会先问一句；恢复动作（重启 / 还原 / 取消应用）不拦。会话处于「完全权限」审批策略（`never`）时不会弹卡，需要确认的写操作会被宿主直接拒绝；可恢复动作照常放行。
-- **逐条可开关**：兼容页的「模型工具表」按层调整，22 条全开约 6k token/轮；可以按任务存成不同方案，跟场景一起切。
+- **逐条可开关**：兼容页的「模型工具表」按层调整，23 条全开约 6k token/轮；可以按任务存成不同方案，跟场景一起切。
 - **关掉的模型自己能开**：常驻的那条 `tool_manager_switch` 能列出这个对话关着的工具（名字 + 用途 + ≈token）并按需打开 —— 用户说「进入某个场景」而场景工具恰好关着时，模型有路走，不用回头找用户。
 
 ## 兼容页
@@ -127,7 +128,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 - **访问令牌**：设置 / 关闭 / 修改 / 删除；写操作与明文密钥都走它。
 - **生效层级**：全部全局 / 按工作区 / 按会话，一键切。
 - **注入**：七个域的开关（全局记忆与工作区记忆在界面上合并为一颗）、极简模式兜底注入、技能 / MCP / 子智能体的目录上限（超出的折叠为一行，描述字符数也可配）、斜杠命令两段入口、侧栏入口。
-- **模型工具表**：22 条逐条可见性，另有 `memory_manager_note` 跟随自主记忆总开关；按层保存方案。
+- **模型工具表**：23 条逐条可见性，另有 `memory_manager_note` 跟随自主记忆总开关；按层保存方案。
 - **维护**：清理旧备份、功能总览、最近改动。
 
 <details>
@@ -159,7 +160,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 | 现象                  | 解决                                                                                        |
 |:--------------------- |:------------------------------------------------------------------------------------------- |
 | 装完没有页面          | 硬刷新浏览器；还不行就重启 DSH。                                                            |
-| 模型调不到某条工具    | 兼容页 →「模型工具表」，先选对当前对话 / 工作区（出厂默认关着 17 条手动开关；`memory_manager_note` 另看自主记忆总开关）。面板和脚本不受影响。 |
+| 模型调不到某条工具    | 兼容页 →「模型工具表」，先选对当前对话 / 工作区（出厂默认关着 18 条手动开关；`memory_manager_note` 另看自主记忆总开关）。面板和脚本不受影响。 |
 | 升级 DSH 后动作不可用 | 兼容页看降级原因；`node scripts/doctor.mjs`，再 `node scripts/host-deps.mjs --fix`。        |
 | 版本对不上            | 安装范围是 DSH **>=0.3.0-rc.1**；完整功能只覆盖 **0.3.0** 这一代（`>=0.3.0-rc.1 <0.3.1`）。更新的 DSH 上插件会挂载为「仅更新」模式，用右上角升级键装适配版本后恢复；`0.2.3` 宿主装 0.23.0，`0.2.2` 装 0.22.8，`0.2.2-rc.1` 装 0.22.5，更早装 0.21.x。 |
 | 重复 MCP 页签         | 删掉 `cordis.patch.yml` 里的旧 loader 行，再重启。                                          |
