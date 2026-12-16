@@ -232,7 +232,7 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
     // 预设可达性矩阵：每个 Agent 预设下，本插件的注入类能力到不到得了模型。
     // 只读预设组合文本，不挂载任何预设、不改任何数据。回答的是"面板上说注入了，
     // 模型真的看得到吗" —— 压制型预设（persona complete / includeRuntimeContext:false，
-    // 如极简）默认不注入，可在「注入」设置里改成强制注入。
+    // 如极简、chat）默认不注入，可在「注入」设置里按预设分别开启域。
     'preset-reach': async () => {
       try {
         // 宿主平面的 MCP 工具数：四个官方预设都不在组合里挂 MCP，MCP 由
@@ -255,13 +255,13 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
         }
         const report = await assessPresetReach(deps.presetRoster(), {
           mcpTools,
-          inject: { underSuppressingPresets: settings.underSuppressingPresets, domains: settings.domains },
+          inject: { domains: settings.domains, presetDomains: settings.presetDomains },
           ...(patchCarriers === undefined ? {} : { patchCarriers }),
         })
         return { ok: true, ...report }
       } catch (e) { return { ok: false, error: deps.message(e) } }
     },
-    // 注入设置（读 / 写）：压制型预设下是否仍然注入 + 各域开关。界面在「兼容」页。
+    // 注入设置（读 / 写）：默认域开关 + 各预设的显式域清单。界面在「兼容」页。
     'inject-settings': (args: any) => deps.injectSettingsOp(args),
     // 模型工具表（读 / 写）：哪些工具**根本不发**给模型。工具表按每个请求付钱，关掉的
     // 整份不进请求（与 MCP 停用那半边的区别：那些是宿主工具、关掉仍留在表里；这些是

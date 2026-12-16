@@ -6,6 +6,7 @@ import type { PresetInjectionFacts } from './compat/preset-reach.js'
 import {
   CARRIER_FACT_OF,
   DEFAULT_INJECT_SETTINGS,
+  effectiveInjectDomains,
   INJECT_DOMAIN_KEYS,
   type IncrementalSnapshot,
   type InjectDomain,
@@ -61,12 +62,24 @@ export function normalizeInjectSettings(raw: unknown): InjectSettings {
       ? DEFAULT_INJECT_SETTINGS.domains[key]
       : domainsRaw[inherited] as boolean
   }
+  const presetDomainsRaw = (obj.presetDomains && typeof obj.presetDomains === 'object' && !Array.isArray(obj.presetDomains))
+    ? obj.presetDomains as Record<string, unknown>
+    : undefined
+  const presetDomains: Record<string, InjectDomainKey[]> = {}
+  if (presetDomainsRaw !== undefined) {
+    for (const [presetId, rawList] of Object.entries(presetDomainsRaw)) {
+      if (presetId === '' || !Array.isArray(rawList)) continue
+      const chosen = new Set(rawList.filter((key): key is InjectDomainKey => typeof key === 'string' && (INJECT_DOMAIN_KEYS as readonly string[]).includes(key)))
+      presetDomains[presetId] = INJECT_DOMAIN_KEYS.filter((key) => chosen.has(key))
+    }
+  } else if (obj.underSuppressingPresets === true) {
+    // 旧配置只有一个开关，标签承诺的是极简模式；迁移成极简的显式域清单，不波及 chat 等其他预设。
+    presetDomains.minimal = INJECT_DOMAIN_KEYS.filter((key) => domains[key] === true)
+  }
   const capsRaw = (obj.catalogCaps && typeof obj.catalogCaps === 'object' ? obj.catalogCaps : {}) as Record<string, unknown>
   return {
-    underSuppressingPresets: typeof obj.underSuppressingPresets === 'boolean'
-      ? obj.underSuppressingPresets
-      : DEFAULT_INJECT_SETTINGS.underSuppressingPresets,
     domains,
+    presetDomains,
     catalogCaps: {
       skills: clampCap(capsRaw.skills, 1, CAP_ENTRIES_MAX),
       skillsDescription: clampCap(capsRaw.skillsDescription, CAP_DESCRIPTION_MIN, CAP_DESCRIPTION_MAX),
@@ -134,11 +147,13 @@ export function selectInjections(
   onError?: (key: InjectDomainKey, error: unknown) => void,
 ): InjectSection[] {
   const suppressing = facts !== undefined && facts.suppressing
-  if (suppressing && !settings.underSuppressingPresets) return []
+  const presetId = facts?.presetId
+  if (suppressing && !Object.prototype.hasOwnProperty.call(settings.presetDomains ?? {}, presetId ?? '')) return []
+  const allowed = effectiveInjectDomains(settings, presetId, suppressing)
   const out: InjectSection[] = []
   const seen = new Set<string>()
   for (const domain of domains) {
-    if (settings.domains[domain.key] !== true) continue
+    if (allowed[domain.key] !== true) continue
     // 域自己不成立就不发（如人设目录的 catalogDepth 没覆盖到本会话的深度）。**这里没有开关，是刻意的**：
     // 曾经有个 `suppressInSubagentSessions` 想让这一步可选，但它是个空开关 —— 域不成立时
     // 正文自己也被过滤成空的（见 `subagents/catalog.ts` 的按深度过滤），两道闸条件相同，
@@ -243,8 +258,9 @@ export function explainInjections(
   failed?: ReadonlySet<InjectDomainKey>,
 ): Partial<Record<InjectDomainKey, InjectReason>> {
   const reasons: Partial<Record<InjectDomainKey, InjectReason>> = {}
+  const allowed = effectiveInjectDomains(settings, facts?.presetId, facts?.suppressing === true)
   for (const domain of domains) {
-    if (settings.domains[domain.key] !== true) { reasons[domain.key] = 'off'; continue }
+    if (allowed[domain.key] !== true) { reasons[domain.key] = 'off'; continue }
     if (domain.applicableTo !== undefined && !domain.applicableTo(agent)) { reasons[domain.key] = 'child'; continue }
     const carrier = CARRIER_FACT_OF[domain.key]
     if (carrier !== undefined && facts?.[carrier] !== false) {

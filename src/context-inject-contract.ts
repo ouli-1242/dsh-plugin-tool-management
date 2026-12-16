@@ -278,27 +278,82 @@ export interface CatalogCaps {
 /** 注入设置（插件侧车 `inject-settings.json`；界面在兼容页）。 */
 export interface InjectSettings {
   /**
-   * 压制型预设（persona `complete: true` 或 `includeRuntimeContext: false`）下是否仍然注入。
-   * 默认 `false` = 跟随预设（尊重"这个预设只要它自己的内容"）。
-   */
-  underSuppressingPresets: boolean
-  /**
-   * 各域开关（任何预设下都生效；默认全开）。
+   * 默认域开关：只在预设没有单独配置时生效（压制型预设除外，它默认全关）。
    *
-   * 一张表管所有会话，但**深度判据逐域写在域声明上**（`InjectDomain.applicableTo`）：场景与
-   * 两块记忆只在顶层注入，子智能体目录按人设的 `catalogDepth` 注入，其余三域不分深度。
-   * 此前另有一张 `subagentDomains` 给子代理会话单独开路，已删除：它需要按会话分流，而分流
-   * 所需的人设身份在官方机制里取不到（descriptor 字段是白名单、冷恢复只还原
-   * provider/model/effort），只能靠一份 childId → 人设名的持久映射，代价远超收益。
+   * 旧版的全局域开关，保留给未在 `presetDomains` 里出现的非压制型预设沿用。
    */
   domains: Record<InjectDomainKey, boolean>
+  /**
+   * 预设 id → 该预设显式开启的域清单。
+   *
+   * 键存在就表示该预设已单独配置（空数组 = 全关）；缺失的键走默认：压制型预设
+   * （persona `complete: true` 或 `includeRuntimeContext: false`）默认全关，其他预设沿用
+   * `domains`。压制型预设一旦出现在这里，就视为用户明确允许它注入。
+   */
+  presetDomains: Record<string, InjectDomainKey[]>
   /** 条数型目录的渲染上限；缺省项落回各目录模块的出厂常量。 */
   catalogCaps: CatalogCaps
 }
 
-/** 出厂注入设置：七个域全开，目录上限全走出厂值，由用户或档案再收窄。 */
+/** 出厂注入设置：默认域全开，未单独配置任何预设，目录上限全走出厂值。 */
 export const DEFAULT_INJECT_SETTINGS: InjectSettings = {
-  underSuppressingPresets: false,
   domains: { scene: true, memoryGlobal: true, memoryWorkspace: true, mcp: true, skills: true, subagents: true, prompt: true },
+  presetDomains: {},
   catalogCaps: {},
+}
+
+/** 某个预设是否在设置里有显式的域清单。 */
+export function hasPresetDomainSelection(
+  settings: { readonly presetDomains?: Readonly<Record<string, readonly string[]>> },
+  presetId: string | undefined,
+): boolean {
+  return typeof presetId === 'string' && presetId !== ''
+    && settings.presetDomains !== undefined
+    && Object.prototype.hasOwnProperty.call(settings.presetDomains, presetId)
+}
+
+/** 把显式域清单转成完整七域表；缺失的域为关闭。 */
+export function domainMapOfList(list: readonly string[]): Record<InjectDomainKey, boolean> {
+  const enabled = new Set(list)
+  const out = {} as Record<InjectDomainKey, boolean>
+  for (const key of INJECT_DOMAIN_KEYS) out[key] = enabled.has(key)
+  return out
+}
+
+/** 注入设置的域开关视角（兼容只带部分字段的调用方）。 */
+export interface InjectDomainSettings {
+  readonly domains?: Readonly<Record<string, boolean>>
+  readonly presetDomains?: Readonly<Record<string, readonly string[]>>
+}
+
+/**
+ * 某个预设实际生效的域开关。
+ *
+ * 显式配置优先；压制型预设没有显式配置时全关（跟随预设）；其余沿用默认 `domains`。
+ */
+export function effectiveInjectDomains(
+  settings: InjectDomainSettings,
+  presetId: string | undefined,
+  suppressing: boolean,
+): Record<InjectDomainKey, boolean> {
+  if (hasPresetDomainSelection(settings, presetId)) {
+    return domainMapOfList(settings.presetDomains?.[String(presetId)] ?? [])
+  }
+  if (suppressing) {
+    const off = {} as Record<InjectDomainKey, boolean>
+    for (const key of INJECT_DOMAIN_KEYS) off[key] = false
+    return off
+  }
+  return (settings.domains ?? {}) as Record<InjectDomainKey, boolean>
+}
+
+/** 官方载体拦截用的域口径：显式配置优先，未配置沿用旧全局开关（不因压制型默认全关改变拦截策略）。 */
+export function configuredOrGlobalDomains(
+  settings: InjectDomainSettings,
+  presetId: string | undefined,
+): Record<InjectDomainKey, boolean> {
+  if (hasPresetDomainSelection(settings, presetId)) {
+    return domainMapOfList(settings.presetDomains?.[String(presetId)] ?? [])
+  }
+  return (settings.domains ?? {}) as Record<InjectDomainKey, boolean>
 }

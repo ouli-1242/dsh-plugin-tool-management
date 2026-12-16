@@ -76,6 +76,8 @@ import {
   CARRIER_FACT_OF,
   DEFAULT_INJECT_SETTINGS,
   domainOfTool,
+  effectiveInjectDomains,
+  hasPresetDomainSelection,
   INJECT_DOMAIN_KEYS,
   INJECT_KIND_OF,
   type CatalogCaps,
@@ -588,10 +590,12 @@ export function createContextInjector(deps: ContextInjectorDeps): {
       const skillTakeover = skillDiverged || visible.has('skills')
       // 被关掉的官方载体域 + 两种会话接管：后者由插件送整份。域开关关掉时照样拦 ——
       // 官方被拦 + 本插件不发 = 本会话没有这一域（用户自己的选择，如实执行）。
-      const suppressedKinds = suppressedKindsForSession(settings, promptTakeover, skillTakeover)
+      // 域开关按当前 agent 所在的预设取，预设级配置与全局默认不能混用。
+      const facts = await deps.factsFor(agent)
+      const suppressedKinds = suppressedKindsForSession(settings, promptTakeover, skillTakeover, facts)
       // B4 自检只守**用户关掉的域**。技能接管持续期间，官方可能因摘要仍未变化而压根不再
       // 尝试发送 —— 把它算成"该拦却没拦到"会在接管稳定后每 5 轮亮一条假警报。
-      const watchUserOff = officialKindsToSuppress(settings).size > 0
+      const watchUserOff = officialKindsToSuppress(settings, facts).size > 0
       let messages: readonly unknown[] = messagesOf(decision)
       if (suppressedKinds.size > 0) {
         let dropped = 0
@@ -606,12 +610,12 @@ export function createContextInjector(deps: ContextInjectorDeps): {
       } else {
         suppressionVerdict(false, 0, suppressionCounter)
       }
-      const facts = await deps.factsFor(agent)
       // 本插件接管提示词 / 技能目录时，对应的官方载体对本会话等同缺席：整份由该域送。
       // 其余沿用原事实（读不到时按"官方在送 / 未压制"处理，与既有口径一致）。
       // 两个接管互不影响：只接管技能时提示词照旧让位给官方。
       const injectionFacts: PresetInjectionFacts | undefined = promptTakeover || skillTakeover
         ? {
+            presetId: facts?.presetId ?? '',
             suppressing: facts?.suppressing === true,
             carriesAgentsMd: promptTakeover ? false : facts?.carriesAgentsMd !== false,
             carriesSkillCatalog: skillTakeover ? false : facts?.carriesSkillCatalog !== false,
@@ -624,11 +628,12 @@ export function createContextInjector(deps: ContextInjectorDeps): {
       // （用户实测：对话中途拨开一条技能，那一拍模型被告知技能目录失效）。
       // 与 failed 同口径处理：这一轮沉默，不说它空了。
       pendingKeys = new Set()
+      const activeDomains = effectiveInjectDomains(settings, injectionFacts?.presetId, injectionFacts?.suppressing === true)
       for (const domain of domains) {
         if (domain.pending === undefined) continue
         // 用户把这个域关掉了：不需要"还在加载"的保护 —— 那是明确的选择，不是暂时读不到，
         // 「已清空（不在此发送）」应当立刻发出去，而不是被宽限期拖住。
-        if (settings.domains[domain.key] !== true) continue
+        if (activeDomains[domain.key] !== true) continue
         try {
           if (domain.pending(agent) === true) pendingKeys.add(domain.key)
         } catch { /* 判据自己出错 = 不 pending：宁可多试一次，也不把域永久静音 */ }
@@ -779,7 +784,8 @@ export function createContextInjector(deps: ContextInjectorDeps): {
       const clearedKeys = new Set<InjectDomainKey>()
       // 压制型预设且没开「仍然注入」时，`selectInjections` 一个域都不送 —— 新增的「技能目录
       // 接管但会话版为空」通知也要跟着安静，否则等于绕过预设的"什么都别送"。
-      const presetSilent = injectionFacts !== undefined && injectionFacts.suppressing && !settings.underSuppressingPresets
+      const presetSilent = injectionFacts !== undefined && injectionFacts.suppressing
+        && !hasPresetDomainSelection(settings, injectionFacts.presetId)
       for (const key of INJECT_DOMAIN_KEYS) {
         if (published.has(key)) continue
         // 该域在表面上"曾经有内容、此刻没有" → 发一条「已清空」。四个判据缺一不可：
@@ -795,7 +801,7 @@ export function createContextInjector(deps: ContextInjectorDeps): {
         // 「已清空」—— 否则模型手里只剩历史里那份已经不对的清单。只在这条新路径上放宽
         // `previous === undefined`；域开关关掉时不发（与提示词域同口径：官方被拦、插件不送）。
         const takeoverEmpty = key === 'skills' && skillTakeover && skillOnSurface
-          && settings.domains.skills === true && !presetSilent
+          && activeDomains.skills === true && !presetSilent
         if (!shouldAnnounceCleared({
           published: false,
           failed: failedKeys.has(key),

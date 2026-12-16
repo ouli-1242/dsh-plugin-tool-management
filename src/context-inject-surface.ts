@@ -4,7 +4,7 @@
 // 它写的是跨模块的运行时备注全局态，不属于这一层）。注入实况展示与「内容变了才重发」的
 // 判据都读这里，两处必须同一份口径，否则界面说的和模型收到的会分家。
 import { SessionSeq } from '@deepseek-ai/dsh-session'
-import { INJECT_DOMAIN_KEYS, INJECT_KIND_OF, LEGACY_INJECT_KIND_OF, type InjectDomainKey, type InjectSettings } from './context-inject-contract.js'
+import { configuredOrGlobalDomains, INJECT_DOMAIN_KEYS, INJECT_KIND_OF, LEGACY_INJECT_KIND_OF, type InjectDomainKey, type InjectSettings } from './context-inject-contract.js'
 
 /** 取一条消息的正文（只认单 text 块；形如官方 RuntimeContextProjection.textOf）。 */
 export function textOf(message: unknown): string | undefined {
@@ -74,10 +74,12 @@ export const OFFICIAL_KIND_OF: Readonly<Record<string, InjectDomainKey>> = {
  */
 export function officialKindsToSuppress(
   settings: InjectSettings,
+  preset?: { readonly presetId?: string },
 ): ReadonlySet<string> {
   const out = new Set<string>()
+  const domains = configuredOrGlobalDomains(settings, preset?.presetId)
   for (const [kind, key] of Object.entries(OFFICIAL_KIND_OF)) {
-    if (settings.domains[key] === false) out.add(kind)
+    if (domains[key] === false) out.add(kind)
   }
   return out
 }
@@ -96,8 +98,9 @@ export function suppressedKindsForSession(
   settings: InjectSettings,
   promptTakeover: boolean,
   skillCatalogDiverged: boolean = false,
+  preset?: { readonly presetId?: string },
 ): ReadonlySet<string> {
-  const out = new Set(officialKindsToSuppress(settings))
+  const out = new Set(officialKindsToSuppress(settings, preset))
   if (promptTakeover) out.add('agent-instructions')
   if (skillCatalogDiverged) out.add('skill-catalog')
   return out

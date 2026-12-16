@@ -9,7 +9,7 @@
 import { hubPath } from './hub.js'
 import { CATALOG_CAP_DEFAULTS } from './catalog-caps.js'
 import type { JsonFileRead } from './mcp/disabled-tools.js'
-import { DEFAULT_INJECT_SETTINGS, normalizeInjectSettings, type InjectSettings } from './context-inject.js'
+import { DEFAULT_INJECT_SETTINGS, INJECT_DOMAIN_KEYS, normalizeInjectSettings, type InjectSettings } from './context-inject.js'
 import { normalizeSceneSettings, type SceneSettings } from './scene-settings.js'
 import { normalizeSlashSettings, type SlashSettings } from './slash-settings.js'
 import { normalizeSidebarSettings, type SidebarSettings } from './sidebar-settings.js'
@@ -31,7 +31,7 @@ export interface SettingsSidecarDeps {
 export interface SettingsSidecars {
   readInjectSettings(force?: boolean): Promise<InjectSettings>
   injectSettingsSync(): InjectSettings
-  injectNoticeOptions(): { underSuppressingPresets: boolean; domains: Record<string, boolean> }
+  injectNoticeOptions(): { domains: Record<string, boolean>; presetDomains: Record<string, string[]> }
   injectSettingsOp(args: any): Promise<any>
   readSceneSettings(force?: boolean): Promise<SceneSettings>
   sceneSettingsOp(args: any): Promise<any>
@@ -59,10 +59,9 @@ export function createSettingsSidecars(deps: SettingsSidecarDeps): SettingsSidec
   }
 
   // 注入设置（侧车 `inject-settings.json`，界面在「兼容」页）：
-  //   - underSuppressingPresets：压制型预设（persona complete / 关运行时上下文，如极简）
-  //     下是否仍然注入。默认 false = 跟随预设。
-  //   - domains：各域开关（任何预设下都生效；界面六个勾选，两块记忆共用一个。深度判据不在这里 —— 见
-  //     `InjectDomain.applicableTo`：场景与两块记忆只在顶层，子智能体目录按人设 catalogDepth）。
+  //   - domains：默认域开关（旧全局开关；未单独配置的非压制型预设沿用）。
+  //   - presetDomains：预设 id → 该预设显式开启的域清单；压制型预设默认全关，键存在即视为
+  //     用户明确允许该预设注入。每个预设各自独立，互不影响。
   // 注入器每个 step 都要同步读一次设置 → 走 TTL 缓存；未加载时先给默认值并异步预热。
   const INJECT_SETTINGS_FILE = 'inject-settings.json'
   const INJECT_SETTINGS_TTL_MS = 3000
@@ -80,10 +79,10 @@ export function createSettingsSidecars(deps: SettingsSidecarDeps): SettingsSidec
     void readInjectSettings().catch(() => {})
     return DEFAULT_INJECT_SETTINGS
   }
-  /** 边界提示要的注入设置快照（总开关 + 各域开关）。 */
-  const injectNoticeOptions = (): { underSuppressingPresets: boolean; domains: Record<string, boolean> } => {
+  /** 边界提示要的注入设置快照（默认域开关 + 各预设的显式域清单）。 */
+  const injectNoticeOptions = (): { domains: Record<string, boolean>; presetDomains: Record<string, string[]> } => {
     const s = injectSettingsSync()
-    return { underSuppressingPresets: s.underSuppressingPresets, domains: s.domains }
+    return { domains: s.domains, presetDomains: s.presetDomains }
   }
   async function injectSettingsOp(args: any): Promise<any> {
     // 回包带一份**出厂值**：兼容页的输入框用它当 placeholder 灰显（没配 = 出厂值）。
@@ -95,11 +94,24 @@ export function createSettingsSidecars(deps: SettingsSidecarDeps): SettingsSidec
       const read = await readForWrite(hubPath(INJECT_SETTINGS_FILE), '注入设置')
       if (!read.ok) return read
       const current = normalizeInjectSettings(read.raw)
+      const domains = { ...current.domains, ...(args.domains && typeof args.domains === 'object' ? args.domains : {}) }
+      const presetDomains = { ...current.presetDomains }
+      if (args.presetDomains && typeof args.presetDomains === 'object' && !Array.isArray(args.presetDomains)) {
+        // 按预设 id 逐项合并：两个窗口分别改不同预设时互不覆盖。
+        for (const [presetId, list] of Object.entries(args.presetDomains)) {
+          if (presetId !== '' && Array.isArray(list)) presetDomains[presetId] = list as InjectSettings['presetDomains'][string]
+        }
+      } else if (typeof args.underSuppressingPresets === 'boolean') {
+        // 旧快照恢复：旧单开关按标签语义只代表极简模式。
+        if (args.underSuppressingPresets) {
+          presetDomains.minimal = INJECT_DOMAIN_KEYS.filter((key) => (domains as Record<string, boolean>)[key] === true)
+        } else {
+          delete presetDomains.minimal
+        }
+      }
       const next = normalizeInjectSettings({
-        underSuppressingPresets: typeof args.underSuppressingPresets === 'boolean'
-          ? args.underSuppressingPresets
-          : current.underSuppressingPresets,
-        domains: { ...current.domains, ...(args.domains && typeof args.domains === 'object' ? args.domains : {}) },
+        domains,
+        presetDomains,
         // 目录上限逐项合并（与 domains 同一条规则）：请求里没带的项沿用当前值。
         // 整个字段缺席（旧客户端）= 完全沿用 current，一行都不动。
         catalogCaps: { ...current.catalogCaps, ...(args.catalogCaps && typeof args.catalogCaps === 'object' ? args.catalogCaps : {}) },

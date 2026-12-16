@@ -41,6 +41,12 @@
  * 想要的结果；插件的职责是把这件事说出来，并指向能覆盖它的开关。
  */
 import { MCP_CLIENT_MODULE } from '../host-names.js'
+import {
+  domainMapOfList,
+  hasPresetDomainSelection,
+  type InjectDomainKey,
+  type InjectDomainSettings,
+} from '../context-inject-contract.js'
 import { noteRuntime } from './runtime-notes.js'
 
 // 本模块扫描的客户端名是 `MCP_CLIENT_MODULE`（见 `host-names.ts`）：它指**装在一个组合
@@ -129,13 +135,10 @@ export interface ReachContext {
   /** 宿主平面上活的 `mcp__*` 工具数；探测失败时缺省。 */
   readonly mcpTools?: number
   /**
-   * 插件的注入设置（调用方已加载时传入）：打开 `underSuppressingPresets` 后，压制型预设不再
-   * 藏起插件的文本；被关掉的域如实报 `absent`，而不是 `ok`。
+   * 插件的注入设置（调用方已加载时传入）：预设显式配置了域清单后，压制型预设不再藏起
+   * 插件的文本；被关掉的域如实报 `absent`，而不是 `ok`。
    */
-  readonly inject?: {
-    readonly underSuppressingPresets: boolean
-    readonly domains: Readonly<Record<string, boolean>>
-  }
+  readonly inject?: InjectDomainSettings
   /**
    * 宿主平面 patch 里两条官方载体行的在场性（调用方读好传入）：组合文本里缺席的载体行，
    * patch 挂了也算挂着 —— 与注入侧（`presetFactsForAgent`）同一口径，矩阵不能跟注入各说各话。
@@ -149,6 +152,8 @@ export interface ReachContext {
  * 两边因此不会把同一份文本送两次。
  */
 export interface PresetInjectionFacts {
+  /** 该 agent 跑在哪个预设上；注入设置按它取本次生效的域清单。 */
+  readonly presetId: string
   /** persona `complete: true` 或 `includeRuntimeContext: false` —— 预设不要额外文本。 */
   readonly suppressing: boolean
   /** 组合挂了 `@deepseek-ai/dsh-agent-instructions`（`~/.dsh/AGENTS.md` 载体）。 */
@@ -163,9 +168,10 @@ export function isSuppressingPreset(facts: CompositionFacts): boolean {
 }
 
 /** 把组合事实映射成注入决策要的形状（解析失败 = 不算压制）。 */
-export function injectionFactsOf(facts: CompositionFacts | undefined): PresetInjectionFacts | undefined {
+export function injectionFactsOf(facts: CompositionFacts | undefined, presetId: string): PresetInjectionFacts | undefined {
   if (facts === undefined) return undefined
   return {
+    presetId,
     suppressing: isSuppressingPreset(facts),
     carriesAgentsMd: facts.agentInstructions === 'mounted',
     carriesSkillCatalog: facts.toolSkill === 'mounted',
@@ -361,12 +367,19 @@ export function readCompositionFacts(text: string): CompositionFacts {
 /** 把解析出的事实映射成用户可见的那五列能力。 */
 export function deriveReach(
   facts: CompositionFacts,
-  ctx?: ReachContext,
+  ctx: ReachContext | undefined,
+  presetId: string,
 ): Pick<PresetReachRow, 'scene' | 'memory' | 'agentsMd' | 'skillCatalog' | 'subagent' | 'mcp'> {
   const suppressed = isSuppressingPreset(facts)
   const personaUnknown = facts.personaComplete === 'unknown'
-  const forceUnderSuppressing = ctx?.inject?.underSuppressingPresets === true
-  const domainOff = (key: string): boolean => ctx?.inject?.domains?.[key] === false
+  const configured = ctx?.inject !== undefined && hasPresetDomainSelection(ctx.inject, presetId)
+  const forceUnderSuppressing = configured
+  const allowed = configured
+    ? domainMapOfList(ctx.inject?.presetDomains?.[presetId] ?? [])
+    : undefined
+  const domainOff = (key: string): boolean => configured
+    ? (allowed as Record<string, boolean>)[key] !== true
+    : ctx?.inject?.domains?.[key] === false
 
   /**
    * 本插件自己的文本（场景 / 记忆 / MCP 服务器与备注 / 技能目录 / 子智能体目录 / 提示词）
@@ -541,7 +554,7 @@ async function composeRow(roster: PresetRosterLike, meta: Record<string, unknown
     agentInstructions: combinePresence(facts.agentInstructions, patch.agentInstructions),
     toolSkill: combinePresence(facts.toolSkill, patch.toolSkill),
   }
-  const reach = deriveReach(merged, ctx)
+  const reach = deriveReach(merged, ctx, presetId)
   return {
     ...base,
     personaComplete: facts.personaComplete,
@@ -636,11 +649,16 @@ export async function assessPresetReach(roster: PresetRosterLike | undefined, ct
 export function reachNoticeFor(
   presetId: string,
   facts: CompositionFacts,
-  inject?: { readonly underSuppressingPresets?: boolean; readonly domains?: Readonly<Record<string, boolean>> },
+  inject?: InjectDomainSettings,
 ): string {
   const parts: string[] = []
-  const domainOff = (key: string): boolean => inject?.domains?.[key] === false
-  if (isSuppressingPreset(facts) && inject?.underSuppressingPresets !== true) {
+  const configured = inject !== undefined && hasPresetDomainSelection(inject, presetId)
+  const selected = configured ? (inject?.presetDomains?.[presetId] ?? []) : undefined
+  const domainOff = (key: InjectDomainKey): boolean => configured
+    ? !(selected ?? []).includes(key)
+    : inject?.domains?.[key] === false
+  const suppressedWithoutDomains = isSuppressingPreset(facts) && (!configured || (selected?.length ?? 0) === 0)
+  if (suppressedWithoutDomains) {
     // 不写「（想让它在这类预设下也注入：插件的「兼容」页 → 注入。）」：那是给人看的操作路径
     // （界面怎么点），而这段文字进的是工具回执 —— 回执留在 transcript 里，比工具 schema 还贵
     // （每次调用都会带一份）。判据与场景锁定守卫一致：守卫 / 提示只陈述事实，「怎么改」由模型
@@ -670,7 +688,7 @@ export function reachNoticeFor(
 export async function reachNoticeForAgent(
   roster: PresetRosterLike | undefined,
   agentCtx: unknown,
-  inject?: { readonly underSuppressingPresets?: boolean; readonly domains?: Readonly<Record<string, boolean>> },
+  inject?: InjectDomainSettings,
 ): Promise<string> {
   if (roster === undefined || typeof roster.composedPreset !== 'function' || agentCtx === undefined || agentCtx === null) return ''
   let presetId = ''

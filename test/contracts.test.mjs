@@ -1373,7 +1373,7 @@ test('档案切片写：只声明写的字段才动，场景档案按增量落�
 // 破了它的症状是"同一份 AGENTS.md 在上下文里出现两遍"或"一遍都没有"。
 test('提示词投递：官方载体在时让位，不在时兜底；钉住场景时强制让位', () => {
   const domains = [{ key: 'prompt', name: 'x', label: '提示词', form: 'instructions', text: () => 'PLUGIN-PROMPT' }]
-  const settings = { underSuppressingPresets: true, domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
+  const settings = { domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
 
   // 官方在 → 本插件不发（否则同一份正文进两遍）。
   const withCarrier = selectInjections(domains, settings, { suppressing: false, carriesAgentsMd: true, carriesSkillCatalog: false })
@@ -1388,8 +1388,23 @@ test('提示词投递：官方载体在时让位，不在时兜底；钉住场�
   const off = { ...settings, domains: { ...settings.domains, prompt: false } }
   assert.equal(selectInjections(domains, off, { suppressing: false, carriesAgentsMd: false, carriesSkillCatalog: false }).length, 0, '域关掉时不发')
 
-  // 压制型预设 + 没开「仍然注入」→ 一个都不发（跟随预设）。
-  assert.equal(selectInjections(domains, { ...settings, underSuppressingPresets: false }, { suppressing: true, carriesAgentsMd: false, carriesSkillCatalog: false }).length, 0, '压制型预设下跟随')
+  // 压制型预设没有显式域清单 → 一个都不发（跟随预设）。
+  const minimalFacts = { presetId: 'minimal', suppressing: true, carriesAgentsMd: false, carriesSkillCatalog: false }
+  assert.equal(selectInjections(domains, settings, minimalFacts).length, 0, '压制型预设默认跟随')
+  // 按预设独立：给 chat 只开 skills，不改变 minimal 与其他预设。
+  const twoDomains = [domains[0], { key: 'skills', name: 's', label: '技能', form: 'catalog', text: () => 'PLUGIN-SKILLS' }]
+  const chatOnlySkills = { ...settings, presetDomains: { chat: ['skills'] } }
+  assert.deepEqual(
+    selectInjections(twoDomains, chatOnlySkills, { presetId: 'chat', suppressing: true, carriesAgentsMd: false, carriesSkillCatalog: false }).map((s) => s.key),
+    ['skills'],
+    'chat 显式只开 skills 时只注入 skills',
+  )
+  assert.equal(selectInjections(twoDomains, chatOnlySkills, minimalFacts).length, 0, 'chat 的配置不影响 minimal')
+  assert.deepEqual(
+    selectInjections(twoDomains, chatOnlySkills, { presetId: 'standard', suppressing: false, carriesAgentsMd: false, carriesSkillCatalog: false }).map((s) => s.key),
+    ['prompt', 'skills'],
+    '普通预设仍用默认全开',
+  )
 })
 test('项目指令链：候选名 / 祖先链顺序 / 同目录去重 / 段前缀与官方同构', () => {
   const home = mkdtempSync(join(tmpdir(), 'dsh-proj-instr-'))
@@ -1602,7 +1617,7 @@ test('技能目录：重算进行中再 refresh 会另起一次，不会并到�
 // 各再进一遍 —— 接管整份会拦下官方，但只拦得住之后的步骤，官方第 1 轮那条已经在历史里
 // 收不回，于是模型手里两份。这两条钉住：同文/无差异时**一条都不发**，有差异时只发差异。
 test('差异行通道：官方在送整份时只补本会话差异，无差异时不发', () => {
-  const settings = { underSuppressingPresets: true, domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
+  const settings = { domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
   const officialOn = { suppressing: false, carriesAgentsMd: true, carriesSkillCatalog: true }
   const officialOff = { suppressing: false, carriesAgentsMd: false, carriesSkillCatalog: false }
   const domains = [{
@@ -1663,7 +1678,7 @@ test('记忆增量差集的标题标出 changes；目录兜底差异行保持原
 // —— 模型先看到技能、再被告知不可用。新口径与提示词域同一哲学：有差异时拦下官方那份，
 // 由插件送会话版整份；没有差异时一条都不动（官方照送、插件不出声）。
 test('技能目录接管判据：delta 非空才拦官方，空 / 纯空白都不拦', () => {
-  const settings = { underSuppressingPresets: true, domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
+  const settings = { domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
   const data = { roots: [{ key: 'dsh', enabled: true, skills: [{ declaredName: 'alpha', description: 'A', enabled: true, modelInvocable: true }] }] }
   const diff = renderSkillCatalogDelta(data, { skill: () => false })
   assert.ok(diff.trim() !== '', '夹具必须真的有差异')
@@ -1698,7 +1713,7 @@ test('「已清空」判定：取数失败 / 数据未到手 / 已经通知过 /
 })
 
 test('技能目录接管：官方被摘掉后送会话版整份，差异行只作兜底', () => {
-  const settings = { underSuppressingPresets: true, domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
+  const settings = { domains: { scene: true, memory: true, mcp: true, skills: true, subagents: true, prompt: true } }
   const domains = [{ key: 'skills', name: 'x', label: '技能目录', form: 'catalog', text: () => 'SESSION-CATALOG', delta: () => 'DELTA-LINE' }]
   const carrier = { suppressing: false, carriesAgentsMd: true, carriesSkillCatalog: true }
   // 正常装配：有差异时注入器把 carriesSkillCatalog 改成 false（见 context-inject.ts）。

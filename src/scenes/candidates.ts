@@ -296,7 +296,7 @@ export function createCandidates(deps: CandidateDeps): Candidates {
           }
         } catch { /* patch 读不到 = 维持组合口径 */ }
       }
-      const value = injectionFactsOf(facts)
+      const value = injectionFactsOf(facts, presetId)
       presetFactsCache.set(presetId, { at: Date.now(), value })
       return value
     } catch { return undefined }
