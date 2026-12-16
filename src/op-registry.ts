@@ -289,7 +289,7 @@ export const OP_REGISTRY: Readonly<Record<string, OpClass>> = Object.freeze({
   'quickprompt-trash-delete': { write: true, frozen: true },
 
   // ── 联动规则域（5）────────────────────────────────────────────────────────
-  'linkage-list': { readonly: true },
+  'linkage-list': { readonly: true, annotatesLock: true },
   'linkage-catalog': { readonly: true },
   'linkage-save': { write: true, frozen: true },
   'linkage-remove': { write: true, frozen: true },

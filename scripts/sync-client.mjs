@@ -41,6 +41,7 @@ const SLICES = [
   '43-skills.js',       // SkillManagerSection + historyView
   '44-sessions.js',     // SessionsPage + 场景纯函数（sceneLabel / clipText / …）
   '45-scenes.js',       // ScenesPage
+  '45b-linkage.js',     // LinkagePage
   '46-subagents.js',    // SubagentsPage（含 effort 缓存）
   '46b-memory-view.js', // memoryView：把记忆数据整理成场景分组的纯渲染函数
   '47-memory.js',       // MemoryPage
