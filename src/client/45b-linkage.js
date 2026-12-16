@@ -2,6 +2,7 @@
         var LINKAGE_DOMAINS = ['skills', 'mcp', 'scenes', 'prompts', 'subagents', 'memory']
         var LINKAGE_MEMBERS_MIN = 2
         var LINKAGE_MEMBERS_MAX = 16
+        var LINKAGE_NAME_MAX = 80
 
         function linkageCatalogItems(catalog, domain) {
           return catalog && catalog.domains && Array.isArray(catalog.domains[domain]) ? catalog.domains[domain] : []
@@ -47,49 +48,37 @@
           return t('linkage.member.item', { domain: domainLabel, name: label })
         }
 
-        function linkageItemOptions(t, catalog, domain, current) {
-          var list = linkageCatalogItems(catalog, domain)
-          var out = list.map(function (item) {
-            var key = String((item && item.key) || '')
-            var label = item ? linkageItemDisplay(t, item) : key
-            if (domain === 'prompts') {
-              var parsed = linkagePromptKey(key)
-              var kind = t(parsed.kind === 'quick' ? 'linkage.prompt.kind.quick' : 'linkage.prompt.kind.preset')
-              label = kind + ' · ' + (label || parsed.name)
-            }
-            var hint = item && item.hint ? String(item.hint) : ''
-            var title = item && item.source && item.source.path ? String(item.source.path) : (hint || key)
-            return { value: key, label: label, title: title }
-          })
-          var cur = String(current || '')
-          if (cur !== '' && !out.some(function (o) { return o.value === cur })) out.unshift({ value: cur, label: cur, title: cur })
-          return out
-        }
-
-        function linkageFirstAvailableItem(t, catalog, domain, members) {
-          var options = linkageItemOptions(t, catalog, domain, '')
-          var list = Array.isArray(members) ? members : []
-          for (var i = 0; i < options.length; i += 1) {
-            var value = options[i].value
-            if (!list.some(function (m) { return m && m.domain === domain && m.key === value })) return value
-          }
-          return ''
-        }
-
-        function linkageDefaultDomain(t, catalog, members) {
+        function linkageDefaultDomain(catalog) {
           for (var i = 0; i < LINKAGE_DOMAINS.length; i += 1) {
-            if (linkageFirstAvailableItem(t, catalog, LINKAGE_DOMAINS[i], members) !== '') return LINKAGE_DOMAINS[i]
+            if (linkageCatalogItems(catalog, LINKAGE_DOMAINS[i]).length > 0) return LINKAGE_DOMAINS[i]
           }
           return 'skills'
         }
 
+        function linkagePickerLabel(t, domain, item) {
+          var key = String((item && item.key) || '')
+          var label = item ? linkageItemDisplay(t, item) : key
+          if (domain === 'prompts') {
+            var parsed = linkagePromptKey(key)
+            var kind = t(parsed.kind === 'quick' ? 'linkage.prompt.kind.quick' : 'linkage.prompt.kind.preset')
+            label = kind + ' · ' + (label || parsed.name)
+          }
+          return label
+        }
+
+        function linkagePickerDesc(domain, item) {
+          if (domain === 'skills') return ''
+          return item && item.hint ? String(item.hint) : ''
+        }
+
         function linkageEmptyForm() {
-          return { id: '', enabled: true, members: [], error: null }
+          return { id: '', name: '', enabled: true, members: [], error: null }
         }
 
         function linkageFormFromGroup(group) {
           return {
             id: String((group && group.id) || ''),
+            name: String((group && group.name) || ''),
             enabled: !(group && group.enabled === false),
             members: (Array.isArray(group && group.members) ? group.members : []).map(function (m) {
               return { domain: String((m && m.domain) || ''), key: String((m && m.key) || '') }
@@ -123,17 +112,15 @@
           var view = vs[0], setView = vs[1]
           var fs = React.useState(null)
           var form = fs[0], setForm = fs[1]
-          var ps = React.useState({ domain: '', item: '' })
-          var picker = ps[0], setPicker = ps[1]
+          var ds = React.useState('')
+          var pickDomain = ds[0], setPickDomain = ds[1]
+          var qs = React.useState('')
+          var query = qs[0], setQuery = qs[1]
 
           var catalog = data.catalog
           var anyLocked = !!(catalog && catalog.anyLocked === true)
           var members = form && Array.isArray(form.members) ? form.members : []
-          var pickDomain = picker.domain || linkageDefaultDomain(t, catalog, members)
-          var pickOptions = linkageItemOptions(t, catalog, pickDomain, '')
-          var pickItem = picker.item && pickOptions.some(function (o) { return o.value === picker.item })
-            ? picker.item
-            : linkageFirstAvailableItem(t, catalog, pickDomain, members)
+          var activeDomain = LINKAGE_DOMAINS.indexOf(pickDomain) >= 0 ? pickDomain : linkageDefaultDomain(catalog)
 
           function refresh(silent) {
             if (!silent) setData(function (prev) { return Object.assign({}, prev, { loading: true, error: null }) })
@@ -166,15 +153,19 @@
             if (busy !== null || anyLocked) return
             setResult(null)
             setForm(linkageEmptyForm())
-            setPicker({ domain: '', item: '' })
+            setPickDomain(linkageDefaultDomain(data.catalog))
+            setQuery('')
             setView({ type: 'edit', create: true })
           }
 
           function openEdit(group) {
             if (busy !== null || anyLocked) return
             setResult(null)
-            setForm(linkageFormFromGroup(group))
-            setPicker({ domain: '', item: '' })
+            var next = linkageFormFromGroup(group)
+            setForm(next)
+            var first = next.members.length ? next.members[0].domain : ''
+            setPickDomain(LINKAGE_DOMAINS.indexOf(first) >= 0 ? first : linkageDefaultDomain(data.catalog))
+            setQuery('')
             setView({ type: 'edit', create: false, group: group })
           }
 
@@ -194,26 +185,27 @@
             setForm(function (prev) { return prev ? Object.assign({}, prev, patch, { error: null }) : prev })
           }
 
-          function addMember() {
+          function toggleMember(domain, key) {
             if (!form || busy === 'save' || anyLocked) return
-            if (pickItem === '' || members.length >= LINKAGE_MEMBERS_MAX) return
-            if (members.some(function (m) { return m && m.domain === pickDomain && m.key === pickItem })) return
-            var next = members.concat([{ domain: pickDomain, key: pickItem }])
-            var nextItem = linkageFirstAvailableItem(t, catalog, pickDomain, next)
-            patchForm({ members: next })
-            setPicker({ domain: pickDomain, item: nextItem })
+            var exists = members.some(function (m) { return m && m.domain === domain && m.key === key })
+            if (exists) {
+              patchForm({ members: members.filter(function (m) { return !(m && m.domain === domain && m.key === key) }) })
+              return
+            }
+            if (members.length >= LINKAGE_MEMBERS_MAX) return
+            patchForm({ members: members.concat([{ domain: domain, key: key }]) })
           }
 
           function removeMember(index) {
             if (!form || busy === 'save' || anyLocked) return
             patchForm({ members: members.filter(function (_, i) { return i !== index }) })
-            setPicker({ domain: pickDomain, item: '' })
           }
 
           function submitForm() {
             if (!form || !linkageFormValid(form) || busy === 'save' || anyLocked) return
             setBusy('save')
             var payload = {
+              name: String(form.name || '').trim(),
               enabled: form.enabled !== false,
               members: form.members.map(function (m) { return { domain: m.domain, key: m.key } }),
             }
@@ -282,20 +274,24 @@
                 var first = names.length ? names[0] : t('linkage.unnamed')
                 var rest = names.slice(1)
                 var summary = names.join(t('linkage.summary.sep'))
+                var customName = typeof group.name === 'string' ? group.name.trim() : ''
+                var title = customName !== '' ? customName : first
+                var metaText = customName !== '' ? (summary || customName) : (rest.length ? rest.join(t('linkage.summary.sep')) : summary)
+                var summaryForAria = customName !== '' ? customName + (summary ? t('linkage.summary.sep') + summary : '') : summary
                 return h(ListRow, {
                   key: group.id,
                   dots: [h(StatusDot, { key: 'dot', tone: group.enabled === true ? 'ok' : 'idle', title: group.enabled === true ? t('linkage.enabled') : t('linkage.disabled') })],
-                  name: first,
-                  nameTitle: summary,
-                  meta: rest.length ? rest.join(t('linkage.summary.sep')) : summary,
-                  metaTitle: summary,
+                  name: title,
+                  nameTitle: summary || title,
+                  meta: metaText,
+                  metaTitle: summary || title,
                   side: h(Switch, {
                     on: group.enabled === true, disabled: busy !== null || anyLocked,
-                    label: t('linkage.toggle') + ' ' + summary,
+                    label: t('linkage.toggle') + ' ' + summaryForAria,
                     onClick: function () { toggleGroup(group) },
                   }),
                   actions: [h(RowMenu, {
-                    key: 'menu', label: t('row.menu', { name: summary }),
+                    key: 'menu', label: t('row.menu', { name: summaryForAria }),
                     items: [
                       { key: 'edit', label: t('linkage.edit'), disabled: busy !== null || anyLocked, onClick: function () { openEdit(group) } },
                       { key: 'delete', label: t('linkage.delete'), danger: true, disabled: busy !== null || anyLocked, onClick: function () { setResult(null); setView({ type: 'delete', group: group }) } },
@@ -322,55 +318,94 @@
           function renderEditModal() {
             var disabled = busy === 'save' || anyLocked
             var valid = linkageFormValid(form)
-            var domainOptions = LINKAGE_DOMAINS.map(function (d) { return { value: d, label: t('linkage.domain.' + d) } })
+            var items = linkageCatalogItems(catalog, activeDomain)
+            var needle = String(query || '').trim().toLowerCase()
+            var visible = needle === ''
+              ? items
+              : items.filter(function (item) {
+                var hay = linkagePickerLabel(t, activeDomain, item) + ' ' + linkagePickerDesc(activeDomain, item) + ' ' + String((item && item.key) || '')
+                return hay.toLowerCase().indexOf(needle) >= 0
+              })
+            var domainTabs = LINKAGE_DOMAINS.map(function (d) {
+              return h('button', {
+                key: d, type: 'button', 'aria-pressed': activeDomain === d ? 'true' : 'false',
+                disabled: disabled,
+                onClick: function () { if (!disabled) { setPickDomain(d); setQuery('') } },
+              }, t('linkage.domain.' + d))
+            })
             var memberNode = members.length
-              ? h('div', { className: 'dsm-linkage-members' }, members.map(function (m, index) {
+              ? h('div', { className: 'dsm-linkage-chips' }, members.map(function (m, index) {
                 var label = linkageMemberName(t, data.catalog, m)
                 var removeLabel = t('linkage.member.removeN', { n: index + 1, name: label })
-                return h('div', { key: m.domain + '\u0000' + m.key, className: 'dsm-linkage-member' },
-                  h('span', { className: 'dsm-linkage-member-label', title: label }, label),
+                return h('span', { key: m.domain + '\u0000' + m.key, className: 'dsm-linkage-chip', title: label },
+                  h('span', { className: 'dsm-linkage-chip-text' }, label),
                   h('button', {
-                    type: 'button', className: 'dsm-linkage-remove', disabled: disabled,
+                    type: 'button', className: 'dsm-linkage-chip-x', disabled: disabled,
                     'aria-label': removeLabel, title: removeLabel,
                     onClick: function () { removeMember(index) },
                   }, '×'))
               }))
-              : h('p', { className: 'dsm-help' }, t('linkage.members.empty'))
-            var canAdd = !disabled && pickItem !== '' && members.length < LINKAGE_MEMBERS_MAX
-              && !members.some(function (m) { return m && m.domain === pickDomain && m.key === pickItem })
+              : h('p', { className: 'dsm-help dsm-linkage-hint' }, t('linkage.members.empty'))
+            var pickBody
+            if (data.loading && !catalog) pickBody = h(ListStates, { t: t, state: 'loading' })
+            else if (!items.length) pickBody = h('div', { className: 'dsm-linkage-pick-empty' }, t('linkage.items.none'))
+            else if (!visible.length) pickBody = h('div', { className: 'dsm-linkage-pick-empty' }, t('linkage.search.empty'))
+            else {
+              pickBody = visible.map(function (item) {
+                var key = String((item && item.key) || '')
+                var checked = members.some(function (m) { return m && m.domain === activeDomain && m.key === key })
+                var full = !checked && members.length >= LINKAGE_MEMBERS_MAX
+                var label = linkagePickerLabel(t, activeDomain, item)
+                var desc = linkagePickerDesc(activeDomain, item)
+                return h(RowSelect, {
+                  key: activeDomain + '\u0000' + key,
+                  checked: checked,
+                  disabled: disabled || full,
+                  name: label,
+                  desc: desc || undefined,
+                  descTitle: desc || undefined,
+                  onChange: function () { toggleMember(activeDomain, key) },
+                })
+              })
+            }
+            var countText = t('linkage.members.count', { count: members.length, max: LINKAGE_MEMBERS_MAX })
+              + (members.length < LINKAGE_MEMBERS_MIN ? ' · ' + t('linkage.members.minHint') : '')
             return h(Modal, {
               key: 'linkage-edit', className: 'dsm-linkage-modal',
               title: form.id ? t('linkage.edit.title') : t('linkage.create.title'),
               closeLabel: t('btn.close'), onClose: closeView,
             },
               h('div', { className: 'dsm-linkage-body' },
-                h('div', { className: 'dsm-linkage-enabled' },
-                  h('span', { className: 'dsm-label' }, t('linkage.field.enabled')),
-                  h(Switch, {
-                    on: form.enabled !== false, disabled: disabled,
-                    label: t('linkage.field.enabled'), title: t('linkage.field.enabled'),
-                    onClick: function () { if (!disabled) patchForm({ enabled: !(form.enabled !== false) }) },
+                h('div', { className: 'dsm-field dsm-linkage-name' },
+                  h('label', { className: 'dsm-label', htmlFor: 'dsm-linkage-name-input' }, t('linkage.field.name')),
+                  h('input', {
+                    id: 'dsm-linkage-name-input', className: 'dsm-control', type: 'text',
+                    value: form.name || '', maxLength: LINKAGE_NAME_MAX, disabled: disabled,
+                    placeholder: t('linkage.field.name.placeholder'),
+                    onChange: function (e) { patchForm({ name: e.target.value }) },
                   })),
-                h('div', { className: 'dsm-field' },
-                  h('span', { className: 'dsm-label' }, t('linkage.field.members')),
-                  memberNode,
-                  h('div', { className: 'dsm-linkage-add' },
-                    h(SourceSelect, {
-                      options: domainOptions, value: pickDomain, disabled: disabled,
-                      ariaLabel: t('linkage.field.domain'),
-                      onChange: function (v) { if (!disabled) setPicker({ domain: v, item: '' }) },
-                    }),
-                    pickOptions.length
-                      ? h(SourceSelect, {
-                        options: pickOptions, value: pickItem, disabled: disabled,
-                        ariaLabel: t('linkage.field.item'),
-                        onChange: function (v) { if (!disabled) setPicker({ domain: pickDomain, item: v }) },
-                      })
-                      : h('div', { className: 'dsm-linkage-empty-select' }, t('linkage.items.none')),
-                    h('button', { type: 'button', className: 'dsm-btn dsm-btn-secondary dsm-linkage-addbtn', disabled: !canAdd, onClick: addMember }, t('linkage.member.add')))),
+                h('p', { className: 'dsm-help dsm-linkage-hint' }, t('linkage.edit.hint')),
+                h('div', { className: 'dsm-linkage-head' },
+                  h('span', { className: 'dsm-linkage-head-title' },
+                    h('span', { className: 'dsm-linkage-section' }, t('linkage.field.members')),
+                    h('span', { className: 'dsm-linkage-count' }, countText)),
+                  h('span', { className: 'dsm-linkage-enabled' },
+                    h('span', null, t('linkage.field.enabled')),
+                    h(Switch, {
+                      on: form.enabled !== false, disabled: disabled,
+                      label: t('linkage.field.enabled'), title: t('linkage.field.enabled'),
+                      onClick: function () { if (!disabled) patchForm({ enabled: !(form.enabled !== false) }) },
+                    }))),
+                memberNode,
+                h('div', { className: 'dsm-form-seg dsm-linkage-domains', role: 'group', 'aria-label': t('linkage.field.members') }, domainTabs),
+                h('input', {
+                  className: 'dsm-control dsm-linkage-search', value: query, disabled: disabled,
+                  placeholder: t('linkage.search.placeholder'), 'aria-label': t('linkage.search.placeholder'),
+                  onChange: function (e) { setQuery(e.target.value) },
+                }),
+                h('div', { className: 'dsm-linkage-pick' }, pickBody),
                 form.error ? h('div', { className: 'dsm-feedback dsm-error', role: 'alert' }, String(form.error)) : null,
-                anyLocked ? h('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('linkage.locked')) : null,
-                !valid && !form.error ? h('p', { className: 'dsm-help' }, t('linkage.form.incomplete')) : null),
+                anyLocked ? h('div', { className: 'dsm-feedback dsm-warning', role: 'status' }, t('linkage.locked')) : null),
               h('div', { className: 'dsm-modal-actions' },
                 h('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy === 'save', onClick: backToList }, t('btn.cancel')),
                 h('button', { type: 'button', className: 'dsm-btn', disabled: disabled || !valid, onClick: submitForm }, t('btn.save'))))

@@ -26,7 +26,8 @@ function formatGroups(groups: any[]): string {
   if (!groups || groups.length === 0) return 'Linkage groups: (none)'
   return 'Linkage groups (' + groups.length + '):\n' + groups.map((group) => {
     const members = Array.isArray(group && group.members) ? group.members.map(formatMember).join(', ') : ''
-    return `- ${group.id} [${group.enabled ? 'on' : 'off'}] members: ${members}`
+    const name = group && typeof group.name === 'string' && group.name !== '' ? ` name: ${clip(group.name, 80)}` : ''
+    return `- ${group.id} [${group.enabled ? 'on' : 'off'}]${name} members: ${members}`
   }).join('\n')
 }
 
@@ -70,6 +71,7 @@ export function buildLinkageTools(deps: LinkageToolDeps): void {
         description: 'list: groups + catalog; save: create/update; remove; toggle.',
       },
       id: { type: 'string', description: 'Group id (save update, remove, toggle).' },
+      name: { type: 'string', description: 'save: optional display name (max 80 chars); empty clears it on update.' },
       enabled: { type: 'boolean', description: 'toggle: target state. save: enabled state (default true on create).' },
       members: {
         type: 'array',
@@ -84,6 +86,7 @@ export function buildLinkageTools(deps: LinkageToolDeps): void {
       if (action === 'save') {
         const payload: Record<string, unknown> = {}
         if (args && args.id !== undefined && args.id !== null && String(args.id).trim() !== '') payload.id = String(args.id).trim()
+        if (args && args.name !== undefined && args.name !== null) payload.name = String(args.name)
         if (args && args.enabled !== undefined && args.enabled !== null) payload.enabled = args.enabled
         if (args && args.members !== undefined) payload.members = args.members
         const r: any = await deps.linkageOps['linkage-save'](payload)

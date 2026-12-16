@@ -20,6 +20,8 @@ export interface LinkageMember {
 /** 一组联动：members 里的条目保持同步开关。 */
 export interface LinkageGroup {
   id: string
+  /** 用户可选的展示名；空串表示未命名，界面退回用成员摘要。 */
+  name: string
   enabled: boolean
   members: LinkageMember[]
   updatedAt: string
@@ -50,6 +52,8 @@ export const MEMBERS_MIN = 2
 export const MEMBERS_MAX = 16
 /** 组 id 上限。 */
 const GROUP_ID_MAX = 64
+/** 组名上限：列表标题与确认卡单行展示，超出截断。 */
+export const GROUP_NAME_MAX = 80
 
 function hasControlChars(value: string): boolean {
   return /[\u0000-\u001f\u007f]/.test(value)
@@ -102,6 +106,7 @@ export function parseMember(raw: unknown): ParseResult<LinkageMember> {
 /** 组输入（`linkage-save` 的校验结果）。 */
 export interface LinkageGroupInput {
   id?: string
+  name?: string
   enabled?: boolean
   members: LinkageMember[]
 }
@@ -124,6 +129,12 @@ export function validateGroupInput(raw: unknown): ParseResult<LinkageGroupInput>
     if (typeof obj.enabled !== 'boolean') return { ok: false, error: 'enabled 必须是布尔值' }
     enabled = obj.enabled
   }
+  let name: string | undefined
+  if (obj.name !== undefined && obj.name !== null) {
+    if (typeof obj.name !== 'string') return { ok: false, error: 'name 必须是字符串' }
+    if (hasControlChars(obj.name)) return { ok: false, error: 'name 不能包含控制字符' }
+    name = obj.name.trim().slice(0, GROUP_NAME_MAX).trim()
+  }
   if (!Array.isArray(obj.members)) return { ok: false, error: '缺少 members（成员数组）' }
   if (obj.members.length < MEMBERS_MIN) return { ok: false, error: `一组联动至少需要 ${MEMBERS_MIN} 个成员` }
   if (obj.members.length > MEMBERS_MAX) return { ok: false, error: `一组联动最多 ${MEMBERS_MAX} 个成员` }
@@ -137,7 +148,7 @@ export function validateGroupInput(raw: unknown): ParseResult<LinkageGroupInput>
     seen.add(identity)
     members.push(parsed.value)
   }
-  return { ok: true, value: { ...(id === undefined ? {} : { id }), ...(enabled === undefined ? {} : { enabled }), members } }
+  return { ok: true, value: { ...(id === undefined ? {} : { id }), ...(name === undefined ? {} : { name }), ...(enabled === undefined ? {} : { enabled }), members } }
 }
 
 /** 把任意输入夹成合法侧车：v1 与非法组 / 重复 id 丢弃，不抛。 */
@@ -151,11 +162,13 @@ export function normalizeLinkageState(raw: unknown): LinkageState {
     if (!item || typeof item !== 'object') continue
     const g = item as Record<string, unknown>
     if (!isValidGroupId(g.id) || seen.has(g.id)) continue
-    const input = validateGroupInput({ ...g, id: undefined })
+    const rawName = typeof g.name === 'string' ? g.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, GROUP_NAME_MAX).trim() : ''
+    const input = validateGroupInput({ id: undefined, name: rawName, enabled: g.enabled, members: g.members })
     if (!input.ok) continue
     seen.add(g.id)
     groups.push({
       id: g.id,
+      name: input.value.name ?? '',
       enabled: input.value.enabled ?? (g.enabled !== false),
       members: input.value.members,
       updatedAt: typeof g.updatedAt === 'string' ? g.updatedAt : '',

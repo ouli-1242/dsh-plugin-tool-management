@@ -201,9 +201,11 @@ export function argConditionalConfirmReason(
   if (name === 'linkage_manager') {
     if (action === 'save') {
       const id = text(args.id)
+      const name = text(args.name)
+      const label = name !== '' ? name : id
       const count = Array.isArray(args.members) ? args.members.length : 0
       if (count < 2) return null
-      return (id !== '' ? `Update linkage group「${id}」` : 'Create a linkage group')
+      return (id !== '' ? `Update linkage group${label !== '' ? '「' + label + '」' : ''}` : `Create a linkage group${label !== '' ? '「' + label + '」' : ''}`)
         + ` — keeps ${count} items in sync: turning any member on or off turns the rest on or off.`
     }
     if (action === 'remove') {

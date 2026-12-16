@@ -5550,14 +5550,14 @@ export default {
           for (const p of prompts.presets as any[]) {
             const id = String((p && p.id) || '')
             if (id === '') continue
-            promptItems.push({ key: 'preset:' + id, label: id, hint: p.description ? String(p.description) : '提示词预设' })
+            promptItems.push({ key: 'preset:' + id, label: id, ...(p.description ? { hint: String(p.description) } : {}) })
           }
         }
         if (quick && quick.ok === true && Array.isArray(quick.prompts)) {
           for (const p of quick.prompts as any[]) {
             const id = String((p && p.id) || '')
             if (id === '') continue
-            promptItems.push({ key: 'quick:' + id, label: id, hint: p.description ? String(p.description) : '快捷提示词' })
+            promptItems.push({ key: 'quick:' + id, label: id, ...(p.description ? { hint: String(p.description) } : {}) })
           }
         }
         return {

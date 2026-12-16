@@ -53,6 +53,7 @@ export function buildLinkageOps(deps: LinkageOpsDeps): Record<string, (args: any
           const prev = current.groups[index]
           saved = {
             id: prev.id,
+            name: input.name ?? prev.name,
             enabled: input.enabled ?? prev.enabled,
             members: input.members,
             updatedAt: now,
@@ -66,6 +67,7 @@ export function buildLinkageOps(deps: LinkageOpsDeps): Record<string, (args: any
         while (existing.has(id)) id = newGroupId()
         saved = {
           id,
+          name: input.name ?? '',
           enabled: input.enabled ?? true,
           members: input.members,
           updatedAt: now,

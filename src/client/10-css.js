@@ -1520,22 +1520,27 @@ button.dsm-rowselect-box:disabled{cursor:default;opacity:.45}
 /* 页签固定一行：八页签在窄面板里平分宽度，不折到第二行。 */
 .dsm-tabs{display:flex}
 .dsm-tab{flex:1 1 0;width:auto;padding-right:2px;padding-left:2px}
-/* 联动弹窗：分组同步开关的成员摘要与成员编辑。 */
+/* 联动弹窗：分组同步开关的列表与勾选式编辑。 */
 .dsm-modal.dsm-linkage-modal{width:min(600px,100%)!important}
 .dsm-linkage-body{display:flex;min-height:0;flex-direction:column;gap:12px}
 .dsm-linkage-body .dsm-empty-state{min-height:120px}
-.dsm-linkage-enabled{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1)}
-.dsm-linkage-members{display:flex;max-height:200px;flex-direction:column;gap:6px;overflow:auto}
-.dsm-linkage-member{display:flex;min-height:34px;align-items:center;gap:8px;padding:4px 6px 4px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1)}
-.dsm-linkage-member-label{min-width:0;overflow:hidden;flex:1;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
-.dsm-linkage-remove{display:inline-flex;width:24px;height:24px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsm-radius-s);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:15px;line-height:1;cursor:pointer}
-.dsm-linkage-remove:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
-.dsm-linkage-remove:disabled{opacity:.48;cursor:default}
-.dsm-linkage-add{display:grid;grid-template-columns:minmax(104px,140px) minmax(0,1fr) auto;gap:8px;align-items:center}
-.dsm-linkage-add .dsm-select{min-width:0}
-.dsm-linkage-add .dsm-select-trigger{min-height:32px}
-.dsm-linkage-addbtn{min-height:32px;padding:0 12px}
-.dsm-linkage-empty-select{display:flex;min-height:32px;align-items:center;padding:0 10px;border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);color:var(--dsw-alias-label-tertiary);font-size:12px}
-@media (max-width:560px){.dsm-modal.dsm-linkage-modal{padding:18px 16px 16px}.dsm-linkage-add{grid-template-columns:minmax(0,1fr) auto}.dsm-linkage-add>.dsm-select:first-child{grid-column:1/-1}}
+.dsm-linkage-head{display:flex;min-width:0;align-items:center;justify-content:space-between;gap:12px}
+.dsm-linkage-head-title{display:flex;min-width:0;align-items:baseline;gap:8px}
+.dsm-linkage-section{color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;line-height:20px}
+.dsm-linkage-count{color:var(--dsw-alias-label-tertiary);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dsm-linkage-enabled{display:inline-flex;flex:none;align-items:center;gap:8px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
+.dsm-linkage-chips{display:flex;max-height:86px;flex-wrap:wrap;align-content:flex-start;gap:6px;overflow:auto;scrollbar-gutter:stable}
+.dsm-linkage-chip{display:inline-flex;max-width:100%;min-height:26px;align-items:center;gap:2px;padding:0 2px 0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
+.dsm-linkage-chip-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsm-linkage-chip-x{display:inline-flex;width:20px;height:20px;flex:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--dsm-radius-s);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:14px;line-height:1;cursor:pointer}
+.dsm-linkage-chip-x:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
+.dsm-linkage-chip-x:disabled{opacity:.48;cursor:default}
+.dsm-linkage-domains{display:flex;flex-wrap:wrap;width:100%}
+.dsm-linkage-domains button{flex:1 1 auto;padding:0 10px;white-space:nowrap}
+.dsm-linkage-search{flex:none}
+.dsm-linkage-pick{display:flex;height:220px;flex-direction:column;gap:2px;padding:4px;overflow:auto;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:var(--dsw-alias-bg-layer-1);scrollbar-gutter:stable}
+.dsm-linkage-pick>*{flex:none}
+.dsm-linkage-pick-empty{padding:16px 12px;color:var(--dsw-alias-label-tertiary);font-size:12px;text-align:center}
+@media (max-width:560px){.dsm-modal.dsm-linkage-modal{padding:18px 16px 16px}.dsm-linkage-pick{height:180px}}
 /* 插件内所有滚动容器常驻装订线：滚动条出现或消失都不改变内容宽度，避免页面跳动。 */
 .dsm-modal,.dsm-select-menu,.dsm-pick-list,.dsm-dir-list,.dsm-tools-grid,.dsm-seg-body,.dsm-code,.dsm-audit-list,.dsm-imp-list,.dsm-attach-cap,.dsm-evo-modal,.dsm-evo-review-text,.dsm-lease-pop-body,.dsm-panel,.dsm-trash-pane-scroll,.dsm-preview-files,.dsm-editor-group-body,.dsm-modal-list .dsm-modal-body,.dsm-trash-split-pane>.dsm-trash-list,.dsm-detail-section .dsm-code,.dsm-modal-evo.dsm-modal-evo-review .dsm-evo-review-content,.dsm-export-modal .dsm-pick-list,.dsm-compat-dialog .dsm-audit-list{scrollbar-gutter:stable}`
