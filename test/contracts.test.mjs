@@ -65,7 +65,7 @@ import { isIndexQuarantined, readIndex, writeFileAtomically, writeIndex } from '
 import { MCP_CLIENT_MODULE, MCP_TOOL_PREFIX, ambiguousServerNames, looksLikeMcpPrefixDrift, serverNameCandidates, splitMcpToolName } from '../lib/host-names.js'
 import { isToolDisabledIn } from '../lib/mcp/manager.js'
 import { renderMcpStateSection } from '../lib/mcp/state-section.js'
-import { EXPECTED_PEER_RANGE, HOST_PACKAGE_BASELINES, OPERATION_ROUTES, SUPPORTED_HOST_RANGE, assessHost, hostContractStatus, hostPackageDirsFromPath, hostVersionOf, inspectStaticSchemaContracts, inspectStaticSkillAssets, looksLikeHostPackageDir, routeFor } from '../lib/compat/probe.js'
+import { EXPECTED_PEER_RANGE, HOST_PACKAGE_BASELINES, OPERATION_ROUTES, SUPPORTED_HOST_RANGE, VERIFIED_HOST_VERSIONS, assessHost, hostContractStatus, hostPackageDirsFromPath, hostVersionOf, inspectStaticSchemaContracts, inspectStaticSkillAssets, looksLikeHostPackageDir, routeFor } from '../lib/compat/probe.js'
 import { hostModeOf } from '../lib/compat/host-mode.js'
 import { CAPABILITY_SPECS } from '../lib/compat/capability-specs.js'
 import { BARE_HOST_MODULE_CONTRACTS, HOST_BEHAVIOR_CONTRACTS, HOST_CLIENT_UI_CONTRACTS } from '../lib/compat/host-contracts.js'
@@ -2131,7 +2131,10 @@ test('备份名与 peer range：两代时间戳都认、两份范围不漂移', 
 test('宿主模式：只有完整功能范围内的版本才装配管理写入', () => {
   // 模式按版本判定，不看能力探测：同名成员改语义时探测发现不了。越界或读不到版本一律
   // update-only —— 无法确认安全性时选择不改数据。
-  assert.equal(hostModeOf('0.3.0-rc.1'), 'full')
+  assert.deepEqual([...VERIFIED_HOST_VERSIONS], ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'])
+  for (const version of VERIFIED_HOST_VERSIONS) {
+    assert.equal(hostModeOf(version), 'full', `${version} 应在完整功能范围内`)
+  }
   assert.equal(hostModeOf('0.3.0'), 'full', '同代稳定版仍属完整功能范围')
   assert.equal(hostModeOf('0.3.1-alpha.1'), 'update-only', '跨元组预发布不在完整范围')
   assert.equal(hostModeOf('0.3.1'), 'update-only')

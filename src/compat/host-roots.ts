@@ -51,8 +51,17 @@ export const IDENTITY_PACKAGES = [
   '@deepseek-ai/dsh-storage-domain',
   '@deepseek-ai/dsh-spill-local',
 ] as const
-/** 本插件适配器最后一次对着验证过的宿主版本 —— 改它等于宣布适配了新的一代。 */
-export const VERIFIED_HOST_VERSION = '0.3.0-rc.1'
+/**
+ * 本插件适配器已验证的宿主版本清单，按版本从旧到新排列。
+ * 同代内追加官方 rc 并完成兼容核验后加进来；界面、兼容矩阵与 doctor 都按这份清单判「已验证」。
+ */
+export const VERIFIED_HOST_VERSIONS = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'] as const
+/** 版本是否在本插件适配验证清单内。 */
+export function isVerifiedHostVersion(version: string | null | undefined): boolean {
+  return typeof version === 'string' && (VERIFIED_HOST_VERSIONS as readonly string[]).includes(version)
+}
+/** 最近一次验证的宿主版本：保留给只有单值字段的载荷与旧调用方；完整清单见 {@link VERIFIED_HOST_VERSIONS}。 */
+export const VERIFIED_HOST_VERSION: string = VERIFIED_HOST_VERSIONS[VERIFIED_HOST_VERSIONS.length - 1] ?? '0.3.0-rc.3'
 /**
  * 每个操作依赖的能力集合，按「缺成员时插件怎么达到同样结果」分组。
  *
@@ -99,7 +108,7 @@ export type OperationName = keyof typeof OPERATION_ROUTES
  * @returns 可直接展示给用户的补救说明
  */
 export function recoveryFor(_finding: CapabilityFinding): string {
-  return `宿主 ${VERIFIED_HOST_VERSION} 的该项能力未通过探测；请更新本插件到与本机 DSH 匹配的版本，或改用宿主原生入口（先运行 node scripts/doctor.mjs 查看差异）。`
+  return `本插件适配的宿主版本（${VERIFIED_HOST_VERSIONS.join(' / ')}）下该项能力未通过探测；请更新本插件到与本机 DSH 匹配的版本，或改用宿主原生入口（先运行 node scripts/doctor.mjs 查看差异）。`
 }
 const HOST_PACKAGE_DIR_TAIL = '/node_modules/@deepseek-ai'
 

@@ -10,7 +10,6 @@
 import {
   EXPECTED_MIN_HOST_VERSION,
   EXPECTED_PEER_RANGE,
-  VERIFIED_HOST_VERSION,
   isSourceInstall,
   routeFor,
   summarize,
@@ -129,6 +128,7 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
         mode: info.mode,
         hostVersion: info.hostVersion,
         verifiedVersion: info.verifiedVersion,
+        verifiedVersions: info.verifiedVersions,
         supportedHostRange: info.supportedRange,
         installHostRange: info.installRange,
       }
@@ -148,6 +148,7 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
             mode: hostInfo.mode,
             hostVersion: hostInfo.hostVersion,
             verifiedVersion: hostInfo.verifiedVersion,
+            verifiedVersions: hostInfo.verifiedVersions,
             supportedHostRange: hostInfo.supportedRange,
             installHostRange: hostInfo.installRange,
             findings: [],
@@ -219,7 +220,8 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
           mayDelete: assessment.mayDelete,
           mode: hostInfo.mode,
           hostVersion: hostInfo.hostVersion,
-          verifiedVersion: VERIFIED_HOST_VERSION,
+          verifiedVersion: hostInfo.verifiedVersion,
+          verifiedVersions: hostInfo.verifiedVersions,
           supportedHostRange: hostInfo.supportedRange,
           expectedPeerRange: EXPECTED_PEER_RANGE,
           installHostRange: hostInfo.installRange,
@@ -625,6 +627,7 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
         mode: hostInfo.mode,
         hostVersion: hostInfo.hostVersion,
         verifiedVersion: hostInfo.verifiedVersion,
+        verifiedVersions: hostInfo.verifiedVersions,
         supportedHostRange: hostInfo.supportedRange,
         installHostRange: hostInfo.installRange,
       }

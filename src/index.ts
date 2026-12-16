@@ -5818,7 +5818,11 @@ export default {
         const text = buildDiagnostics({
           pluginVersion: PKG_VERSION,
           hostVersion: compat && compat.host ? String(compat.host.version || '') || null : null,
-          verifiedVersion: compat ? String(compat.verifiedVersion || '') || null : null,
+          verifiedVersion: compat
+            ? (Array.isArray(compat.verifiedVersions) && compat.verifiedVersions.length
+              ? compat.verifiedVersions.map(String).join(' / ')
+              : String(compat.verifiedVersion || '') || null)
+            : null,
           platform: { os: process.platform, node: process.version },
           dataDir: hubRoot(),
           token: { configured: CONFIG_TOKEN !== '', active: TOKEN !== '' },

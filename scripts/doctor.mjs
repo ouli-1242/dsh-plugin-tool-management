@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url'
 // Single source of truth: the runtime probe itself. A second hand-written
 // capability list here would drift from what the plugin actually gates on, and
 // the doctor would then certify a host the plugin refuses to use.
-import { IDENTITY_PACKAGES, VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE, CAPABILITY_STATIC, HOST_PACKAGE_BASELINES, hostRootCandidates, hostVersionOf, inspectStaticSchemaContracts, inspectStaticSkillAssets, looksLikeHostPackageDir } from '../lib/compat/probe.js'
+import { IDENTITY_PACKAGES, VERIFIED_HOST_VERSION, VERIFIED_HOST_VERSIONS, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE, CAPABILITY_STATIC, HOST_PACKAGE_BASELINES, hostRootCandidates, hostVersionOf, inspectStaticSchemaContracts, inspectStaticSkillAssets, looksLikeHostPackageDir, matchesPackageBaseline } from '../lib/compat/probe.js'
 import { hostModeOf } from '../lib/compat/host-mode.js'
 import { packageRootOf } from '../lib/compat/host-probe.js'
 // 宿主非 peer 契约（裸模块名 + canary）与兼容页共用同一份清单：此前它们只在这里，命令行
@@ -487,6 +487,7 @@ function packageDirUnder(host, name) {
 function inspectPackageVersions(host) {
   if (host === undefined) return []
   return HOST_PACKAGE_BASELINES.map((baseline) => {
+    const baselineVersions = baseline.baselineVersions ?? [baseline.baselineVersion]
     const hostVersion = versionAtDir(packageDirUnder(host, baseline.name))
     let pluginVersion = null
     try {
@@ -497,10 +498,11 @@ function inspectPackageVersions(host) {
       name: baseline.name,
       peerRange: baseline.peerRange,
       baselineVersion: baseline.baselineVersion,
+      baselineVersions: [...baselineVersions],
       hostVersion,
       pluginVersion,
-      versionDrift: (hostVersion !== null && hostVersion !== baseline.baselineVersion)
-        || (pluginVersion !== null && pluginVersion !== baseline.baselineVersion),
+      versionDrift: (hostVersion !== null && !matchesPackageBaseline(baseline, hostVersion))
+        || (pluginVersion !== null && !matchesPackageBaseline(baseline, pluginVersion)),
       observed: baseline.observed === true,
     }
   })
@@ -619,9 +621,10 @@ function main() {
     strictFailures.push(`${finding.label}: ${finding.missing.join(', ') || finding.detail}`)
   }
   // 版本偏离适配基准：只提示，不阻塞 —— 官方每次发版都会触发，等适配器更新后自然消失。
+  const verifiedLabel = VERIFIED_HOST_VERSIONS.join(' / ')
   const driftedVersions = packageVersions.filter((item) => item.versionDrift)
   if (driftedVersions.length > 0) {
-    warnings.push(`official package(s) differ from the verified baseline ${VERIFIED_HOST_VERSION}: `
+    warnings.push(`official package(s) differ from the verified baselines (${verifiedLabel}): `
       + driftedVersions.map((item) => `${item.name}（宿主 ${item.hostVersion ?? '?'}）`).join('、'))
   }
   if (jsonlLayout.status === 'drift') {
@@ -638,8 +641,8 @@ function main() {
   const hostMode = hostVersion === null ? 'unknown' : hostModeOf(hostVersion)
   if (hostMode === 'update-only') {
     warnings.push(`host DSH ${hostVersion} is outside the full-function range ${SUPPORTED_HOST_RANGE} — the plugin will mount in update-only mode: version and upgrade entry only, all management writes disabled`)
-  } else if (hostVersion !== null && hostVersion !== VERIFIED_HOST_VERSION) {
-    warnings.push(`host DSH ${hostVersion} differs from the verified ${VERIFIED_HOST_VERSION} — capabilities below are probed against what is actually installed; treat the degraded list as authoritative`)
+  } else if (hostVersion !== null && !VERIFIED_HOST_VERSIONS.includes(hostVersion)) {
+    warnings.push(`host DSH ${hostVersion} differs from the verified (${verifiedLabel}) — capabilities below are probed against what is actually installed; treat the degraded list as authoritative`)
   }
   // 0.1.5 遗留的 junction 树悬空：不影响判定（宿主已从 npx 缓存找到），但要让用户看得见。
   if (linkTree.status === 'dangling') {
@@ -655,6 +658,7 @@ function main() {
       host: installed.host,
       mode: hostMode,
       verifiedVersion: VERIFIED_HOST_VERSION,
+      verifiedVersions: [...VERIFIED_HOST_VERSIONS],
       expectedPeerRange: EXPECTED_PEER_RANGE,
       supportedHostRange: SUPPORTED_HOST_RANGE,
       packages: installed.rows,
@@ -683,7 +687,7 @@ function main() {
   } else {
     console.log(`host packages   : ${installed.host}${hostVersion === null ? '' : ` (DSH ${hostVersion})`}`)
   }
-  console.log(`verified against: DSH ${VERIFIED_HOST_VERSION} (install range ${EXPECTED_PEER_RANGE}; full functionality ${SUPPORTED_HOST_RANGE})`)
+  console.log(`verified against: DSH ${VERIFIED_HOST_VERSIONS.join(' / ')} (install range ${EXPECTED_PEER_RANGE}; full functionality ${SUPPORTED_HOST_RANGE})`)
   console.log('')
   console.log('module identity (plugin vs host):')
   for (const row of installed.rows) {
@@ -726,7 +730,8 @@ function main() {
   console.log('official package versions (peer + observed):')
   for (const row of packageVersions) {
     const mark = row.hostVersion === null ? 'n/a ' : row.versionDrift ? 'WARN' : 'ok  '
-    console.log(`  [${mark}] ${row.name.padEnd(46)} host=${row.hostVersion ?? '-'}  baseline=${row.baselineVersion}  ${row.observed ? '(observed)' : `peer ${row.peerRange}`}`)
+    const baselineText = row.baselineVersions.length > 1 ? row.baselineVersions.join(' / ') : row.baselineVersion
+    console.log(`  [${mark}] ${row.name.padEnd(46)} host=${row.hostVersion ?? '-'}  baseline=${baselineText}  ${row.observed ? '(observed)' : `peer ${row.peerRange}`}`)
   }
   console.log('')
   console.log('host schema contracts (exported field names):')

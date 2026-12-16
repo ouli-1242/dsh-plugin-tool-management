@@ -117,6 +117,7 @@ export function applyUpdateOnly(options: UpdateOnlySurfaceOptions): void {
     mode: options.host.mode,
     hostVersion: options.host.hostVersion,
     verifiedVersion: options.host.verifiedVersion,
+    verifiedVersions: options.host.verifiedVersions,
     supportedHostRange: options.host.supportedRange,
     installHostRange: options.host.installRange,
   }

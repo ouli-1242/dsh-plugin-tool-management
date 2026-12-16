@@ -473,7 +473,7 @@
         "compat.modules.asarHost": "宿主是桌面版：官方包装在 {name} 里，插件在归档外，两边不可能是同一份文件。下面 {count} 个包按版本核对：{version}，一致。",
         "compat.modules.asarHostPackages": "同版本、仅打包方式不同的 {count} 个包（{version}）：{names}。本机不要跑 host-deps.mjs --fix —— 那条命令会把插件依赖指向 npx 缓存里旧版宿主，而不是归档里的当前宿主。",
         "compat.blockers": "阻塞项（按此修复）",
-        "compat.host.mismatch": "实际宿主 {host} 与本插件验证过的 {verified} 不同：能力按实际逐项探测，下面出现降级项时以实际能力为准，不要按旧版本的印象判断。",
+        "compat.host.mismatch": "实际宿主 {host} 不在本插件适配版本（{verified}）内：能力按实际逐项探测，下面出现降级项时以实际能力为准，不要按旧版本的印象判断。",
         "compat.features": "功能总览",
         "compat.feature.state.ok": "正常", "compat.feature.state.degraded": "降级（看原因）", "compat.feature.state.disabled": "未启用", "compat.feature.state.locked": "受令牌限制", "compat.feature.state.locked-scene": "锁定中", "compat.feature.state.unavailable": "不可用", "compat.feature.state.partial": "部分生效", "compat.feature.state.unknown": "无法判断",
         // 功能总览行的本地化（文案归客户端、数值归服务端，见 20-helpers.js 的 ovLabel/ovDetail）。
@@ -1539,7 +1539,7 @@
         "update.install.copy": "Copy command", "update.install.copied": "Upgrade command copied",
         "updateOnly.checking": "Checking host compatibility…",
         "updateOnly.title": "This DSH version is unverified; the plugin is in update-only mode",
-        "updateOnly.body": "The verified host is {verified}, full functionality covers {supported}, and the running host is {host}. Management features are disabled so the plugin cannot write to an unverified host; the update button at the top right still works. Install a plugin release that supports this host and restart DSH to restore them.",
+        "updateOnly.body": "The plugin is verified against {verified}, full functionality covers {supported}, and the running host is {host}. Management features are disabled so the plugin cannot write to an unverified host; the update button at the top right still works. Install a plugin release that supports this host and restart DSH to restore them.",
         "update.install.copyFailed": "Copy failed; select the command and copy it manually",
         "update.install.noCommand": "This check produced no runnable command; check for updates again.",
         "compat.diag.copy": "Copy diagnostics", "compat.diag.copied": "Diagnostics copied", "compat.generatedAt": "Last checked: {time}",
@@ -1564,7 +1564,7 @@
         "compat.modules.asarHost": "The host is the desktop app: the official packages live inside {name} while the plugin sits outside the archive, so the two can never be the same file. The {count} package(s) below were checked by version: {version} on both sides.",
         "compat.modules.asarHostPackages": "{count} package(s) at the same version ({version}), differing only in packaging: {names}. Do not run host-deps.mjs --fix on this machine — it would point the plugin's dependencies at an older host in the npx cache instead of the running one inside the archive.",
         "compat.blockers": "Blockers (fix these)",
-        "compat.host.mismatch": "The running host {host} differs from the verified {verified}: capabilities are probed as installed, so trust the degraded list below over any assumption about that version.",
+        "compat.host.mismatch": "The running host {host} is not among the plugin's verified versions ({verified}): capabilities are probed as installed, so trust the degraded list below over any assumption about that version.",
         "compat.features": "Feature overview",
         "compat.feature.state.ok": "OK", "compat.feature.state.degraded": "Degraded (see reason)", "compat.feature.state.disabled": "Off", "compat.feature.state.locked": "Token required", "compat.feature.state.locked-scene": "Locked", "compat.feature.state.unavailable": "Unavailable", "compat.feature.state.partial": "Partly active", "compat.feature.state.unknown": "Unknown",
         // Localized feature-overview rows (the client owns the sentences, the server owns the numbers; see ovLabel/ovDetail in 20-helpers.js).

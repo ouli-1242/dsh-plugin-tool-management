@@ -168,7 +168,10 @@
           var info = hostModeProbe.info || {}
           var host = String(info.hostVersion || info.host || '?')
           var supported = String(info.supportedHostRange || '')
-          var verified = String(info.verifiedVersion || '')
+          var verifiedVersions = Array.isArray(info.verifiedVersions) && info.verifiedVersions.length
+            ? info.verifiedVersions.map(String)
+            : (info.verifiedVersion ? [String(info.verifiedVersion)] : [])
+          var verified = verifiedVersions.join(' / ')
           return React.createElement('section', { className: 'dsm-section' }, [
             React.createElement('div', { key: 'head', className: 'dsm-panel-head' },
               React.createElement(FeedbackLinks, null)),

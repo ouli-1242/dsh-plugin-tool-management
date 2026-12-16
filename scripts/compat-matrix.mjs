@@ -156,7 +156,7 @@ function routeOf(route, states) {
  * 而"解析失败"在这里会被误读成"这个宿主探测不了"。文件没有这个歧义。
  */
 async function probeMain(hostRoot, outFile) {
-  const { CAPABILITY_STATIC, OPERATION_ROUTES, VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } = await import('../lib/compat/probe.js')
+  const { CAPABILITY_STATIC, OPERATION_ROUTES, VERIFIED_HOST_VERSIONS, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } = await import('../lib/compat/probe.js')
   const manifest = join(hostRoot, 'dsh', 'package.json')
   const anchors = [manifest, join(dirname(hostRoot), 'package.json')].filter((path) => existsSync(path))
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version
@@ -176,7 +176,7 @@ async function probeMain(hostRoot, outFile) {
     //     与 host-mode.ts 的运行时判定同源。
     inRange: semver.satisfies(version, EXPECTED_PEER_RANGE, { includePrerelease: true }),
     supported: semver.satisfies(version, SUPPORTED_HOST_RANGE),
-    verified: version === VERIFIED_HOST_VERSION,
+    verified: VERIFIED_HOST_VERSIONS.includes(version),
     rows,
     routes,
   }, null, 2))
@@ -228,11 +228,12 @@ async function findHosts(realHome) {
   return hosts
 }
 
-/** 按「验证基准优先、其余按版本新→旧」排。第一行永远是基准那一版。 */
-function sortHosts(hosts, verifiedVersion) {
+/** 按「适配清单优先、其余按版本新→旧」排。清单内版本按版本新→旧排在前面。 */
+function sortHosts(hosts, verifiedVersions) {
+  const verified = new Set(verifiedVersions)
   return [...hosts].sort((left, right) => {
-    const leftVerified = left.version === verifiedVersion
-    const rightVerified = right.version === verifiedVersion
+    const leftVerified = verified.has(left.version)
+    const rightVerified = verified.has(right.version)
     if (leftVerified !== rightVerified) return leftVerified ? -1 : 1
     const byVersion = semver.rcompare(semver.valid(left.version) ?? '0.0.0', semver.valid(right.version) ?? '0.0.0')
     if (byVersion !== 0) return byVersion
@@ -245,23 +246,24 @@ function row(cells) {
   return `| ${cells.join(' | ')} |`
 }
 
-function render({ pluginVersion, generatedAt, verifiedVersion, installRange, supportedRange, hosts, meta, operations }) {
+function render({ pluginVersion, generatedAt, verifiedVersions, installRange, supportedRange, hosts, meta, operations }) {
   const lines = []
   const push = (line = '') => lines.push(line)
+  const verifiedLabel = verifiedVersions.map((version) => `\`${version}\``).join(' / ')
 
   push('# 兼容矩阵')
   push()
   push('> 本文件由 `node scripts/compat-matrix.mjs` 生成，请勿手工编辑。')
   push('>')
-  push(`> 插件 ${pluginVersion} · 生成于 ${generatedAt} · 验证基准 DSH \`${verifiedVersion}\` · 安装范围 \`${installRange}\` · 完整功能范围 \`${supportedRange}\``)
+  push(`> 插件 ${pluginVersion} · 生成于 ${generatedAt} · 验证版本 DSH ${verifiedLabel} · 安装范围 \`${installRange}\` · 完整功能范围 \`${supportedRange}\``)
   push()
   push('这张表回答一个问题：**同一个插件，装在不同版本的 DSH 宿主上，哪些能力还在、哪些已经对不上。**')
   push('它只做静态判定（读宿主安装里的官方包，看原型上的成员在不在），不启动宿主、不碰会话数据。')
   push()
   push('## 怎么读')
   push()
-  push('- **已验证** —— 该宿主版本正是本插件适配器最后验证的那一版，且这项能力在它的官方实现里存在。')
-  push('- **未实测** —— 这项能力在这个宿主上存在，这个宿主也在完整功能范围内，但它不是验证基准。')
+  push('- **已验证** —— 该宿主版本在本插件适配验证版本清单内，且这项能力在它的官方实现里存在。')
+  push('- **未实测** —— 这项能力在这个宿主上存在，这个宿主也在完整功能范围内，但不在适配验证版本清单内。')
   push('  存在不等于行为一致：差一个 rc 也可能改了语义。以插件「兼容」页对**活宿主**的探测为准。')
   push('- **仅更新** —— 这个宿主在安装范围内、可以挂载，但不在完整功能范围内。插件只显示版本与')
   push('  升级入口，不装配任何管理写入；升级到适配这一代宿主的插件版本后恢复完整功能。')
@@ -277,9 +279,9 @@ function render({ pluginVersion, generatedAt, verifiedVersion, installRange, sup
   push('功能不受影响。所以「宿主」表的**缺失**列把可选项也数了进去（那是事实），而**结论**列只把')
   push('必需项的缺失当成问题。')
   push()
-  push('**验证基准那一行可能不在表里**：桌面版把官方包封在 `app.asar` 里，这份静态扫描读不进去，')
-  push('而验证正是在那份上做的。表里出现的是能被扫描到的其它安装（本地 / npx / 投影树）——')
-  push('它们的结论一律按「相对基准差多少」给，不要因为缺了基准行就以为漏跑。')
+  push('**适配清单里的版本可能不在表里**：桌面版把官方包封在 `app.asar` 里，这份静态扫描读不进去，')
+  push('而兼容核验也可能在别处完成。表里出现的是能被扫描到的其它安装（本地 / npx / 投影树）——')
+  push('它们的结论一律按「相对适配清单差多少」给，不要因为缺了清单里的某一行就以为漏跑。')
   push()
   push('## 宿主')
   push()
@@ -300,10 +302,10 @@ function render({ pluginVersion, generatedAt, verifiedVersion, installRange, sup
         : missingRequired.length > 0
           ? `部分能力不可用（必需 ${missingRequired.length} 项）`
           : host.verified
-            ? `与本插件适配基准一致${tail}`
-            : `成员齐备，行为未实测${tail}`
+            ? `在适配清单内${tail}`
+            : `不在适配清单内，行为未实测${tail}`
     push(row([
-      `\`${host.version}\`${host.verified ? '（基准）' : ''}`,
+      `\`${host.version}\`${host.verified ? '（已验证）' : ''}`,
       installForm(host.root),
       `\`${host.root}\``,
       host.inRange ? '是' : '**否**',
@@ -390,7 +392,7 @@ async function main() {
 
   try {
     const probe = await import('../lib/compat/probe.js')
-    const { VERIFIED_HOST_VERSION, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } = probe
+    const { VERIFIED_HOST_VERSIONS, EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } = probe
     const pluginVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version
 
     const discovered = await findHosts(realHome)
@@ -431,14 +433,14 @@ async function main() {
       return
     }
 
-    const sorted = sortHosts(hosts, VERIFIED_HOST_VERSION)
+    const sorted = sortHosts(hosts, VERIFIED_HOST_VERSIONS)
     // 能力表里「类型 / 可选」这两列的数据源：CAPABILITY_STATIC 本身（子进程只回状态，不回元信息）。
     const meta = Object.fromEntries(probe.CAPABILITY_STATIC.map((item) => [item.id, { kind: item.kind, optional: item.optional === true }]))
 
     const markdown = render({
       pluginVersion,
       generatedAt: new Date().toISOString().slice(0, 10),
-      verifiedVersion: VERIFIED_HOST_VERSION,
+      verifiedVersions: VERIFIED_HOST_VERSIONS,
       installRange: EXPECTED_PEER_RANGE,
       supportedRange: SUPPORTED_HOST_RANGE,
       hosts: sorted,
@@ -454,7 +456,7 @@ async function main() {
 
     // ── 终端摘要：让人不用打开文件也知道结论 ────────────────────────────────
     console.log(`dsh-plugin-tool-management ${pluginVersion} — 兼容矩阵`)
-    console.log(`验证基准 DSH ${VERIFIED_HOST_VERSION} · 发现 ${sorted.length} 个宿主 · 已写入 ${OUT_FILE}`)
+    console.log(`验证版本 DSH ${VERIFIED_HOST_VERSIONS.join(' / ')} · 发现 ${sorted.length} 个宿主 · 已写入 ${OUT_FILE}`)
     for (const host of sorted) {
       const missing = host.rows.filter((item) => item.state === 'missing')
       // 与文档同一口径：可选项缺失是宿主正常形态，不该在终端刷成警告。

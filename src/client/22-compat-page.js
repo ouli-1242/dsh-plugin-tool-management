@@ -2002,23 +2002,27 @@
         //   * 注脚与红色只跟**能力**降级走（degraded）：身份阻塞项（两份拷贝 / 待处理）
         //     不是能力不可用 —— 此前用 blockedCount（能力 + 身份）当注脚数，桌面版上出现
         //     过「可用能力 18/18」旁边标红「5 项不可用」的自相矛盾（2026-09-30 实测）。
+        const verifiedVersions = Array.isArray(data.verifiedVersions) && data.verifiedVersions.length
+          ? data.verifiedVersions.map(String)
+          : (data.verifiedVersion ? [String(data.verifiedVersion)] : [])
+        const verifiedLabel = verifiedVersions.length ? verifiedVersions.join(' / ') : '?'
         const capsNote = degraded.length > 0
           ? t('compat.caps.degraded').replace('{count}', String(degraded.length))
           : (usableCount === findings.length ? null : t('compat.caps.substituted'))
         push(React.createElement('div', { className: 'dsm-compat-grid' },
           card(t('compat.host'), (data.host && data.host.version) || '?', null, false),
-          card(t('compat.verified'), data.verifiedVersion || '?', null, false),
+          card(t('compat.verified'), verifiedLabel, null, false),
           card(t('compat.caps'), String(usableCount) + '/' + String(findings.length), capsNote, degraded.length > 0)))
 
-        // 版本栅栏（B3）：实际宿主与本插件验证过的版本不同时说出来 —— 否则"照旧版本的印象
-        // 判断"会让人把探测结果当成 bug。只提示、不拦（peer 的上界只管**安装期**收不收，
-        // 这里管的是"已经跑起来了，版本对不上要说一声"：同代的 rc 差异提示一次即可）。
+        // 版本栅栏（B3）：实际宿主不在本插件验证过的版本清单里时说出来 —— 否则"照旧版本的
+        // 印象判断"会让人把探测结果当成 bug。只提示、不拦（peer 的上界只管**安装期**收不收，
+        // 这里管的是"已经跑起来了，版本对不上要说一声"）。
         const hostVersion = (data.host && data.host.version) || ''
-        if (hostVersion && data.verifiedVersion && hostVersion !== data.verifiedVersion) {
+        if (hostVersion && verifiedVersions.length && verifiedVersions.indexOf(String(hostVersion)) < 0) {
           push(React.createElement('p', { className: 'dsm-help' },
             t('compat.host.mismatch')
               .replace('{host}', String(hostVersion))
-              .replace('{verified}', String(data.verifiedVersion))))
+              .replace('{verified}', verifiedLabel)))
         }
 
         // 功能总览（B6）：一行一个功能点，状态 = 装配层 + 宿主能力层 + 用户配置层 的合成

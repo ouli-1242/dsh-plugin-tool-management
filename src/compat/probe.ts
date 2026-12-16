@@ -71,6 +71,7 @@ export {
   hostRootCandidates,
   hostVersionOf,
   IDENTITY_PACKAGES,
+  isVerifiedHostVersion,
   looksLikeHostPackageDir,
   npxCacheHostRoots,
   OPERATION_ROUTES,
@@ -78,9 +79,10 @@ export {
   refusalsFor,
   routeFor,
   VERIFIED_HOST_VERSION,
+  VERIFIED_HOST_VERSIONS,
 } from './host-roots.js'
 export type { OperationName, RouteDecision } from './host-roots.js'
-import { hostRootCandidates, hostVersionOf, IDENTITY_PACKAGES, looksLikeHostPackageDir, routeFor, VERIFIED_HOST_VERSION } from './host-roots.js'
+import { hostRootCandidates, hostVersionOf, IDENTITY_PACKAGES, looksLikeHostPackageDir, routeFor, VERIFIED_HOST_VERSION, VERIFIED_HOST_VERSIONS } from './host-roots.js'
 import { DEFAULT_PRESET_ID, presetCompositionWiresPresetSkills, readHostPresetComposition } from '../skills/official.js'
 import { presetRosterOf } from './preset-reach.js'
 
@@ -130,9 +132,9 @@ export { EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } from './host-ranges.js'
  * peer range 的下界。用 `semver.minVersion` 从 EXPECTED_PEER_RANGE 派生，避免两处手写漂移；
  * 手写正则只认 `-rc.N`，遇到 `-alpha.N` 会漏掉预发布段，退化成整代版本号。
  *
- * 它取的是范围的**下界**，与 `VERIFIED_HOST_VERSION`（最后验证过的那一版）不是同一件事：
- * 下界是「最早能装的一版」，基准是「最近一次对着验证的一版」。同一代内追加 alpha / rc 时
- * 基准前移、安装范围不动 —— 因为预发布只在同元组内比较，追加的预发布本来就落在范围里
+ * 它取的是范围的**下界**，与 `VERIFIED_HOST_VERSIONS`（已验证的宿主版本清单）不是同一件事：
+ * 下界是「最早能装的一版」，清单是「对着做过适配验证的各版」。同一代内追加 alpha / rc 时
+ * 清单追加、安装范围不动 —— 因为预发布只在同元组内比较，追加的预发布本来就落在范围里
  * （见 `docs/HOST-ADAPT.md` §2.2 与 §3.4）。保留这个导出是因为它进了 `compat-status`
  * 的载荷，doctor 与外部脚本可能仍在读；语义仍是"最早支持的宿主版本"。
  */
@@ -144,7 +146,10 @@ export interface HostPackageBaseline {
   readonly name: string
   /** `null` = 非 peer 的运行时观测包：只比版本，不参与安装期范围判定。 */
   readonly peerRange: string | null
+  /** 适配基准版本主值（展示用）。同代多个已验证宿主并存时，完整可接受集合见 `baselineVersions`。 */
   readonly baselineVersion: string
+  /** 同代多个已验证宿主对应的包版本集合；缺省时只认 `baselineVersion`。 */
+  readonly baselineVersions?: readonly string[]
   /** 可选 peer：本机未安装 / 宿主不提供是正常形态。 */
   readonly optional?: boolean
   /** 非 peer：插件不依赖它，但运行时契约与它绑定；版本偏离基准仍值得提示。 */
@@ -156,7 +161,9 @@ export interface HostPackageBaseline {
  *
  * 官方发版时这些包通常同代；逐包列出来是为了升级后能看见**哪一个包先变了**。
  * 新增 / 撤掉 peer 时这里要同步增删，否则版本表会漏报或多报一个包；某个包独立发版时
- * 直接改对应条目的 `baselineVersion`。宿主与插件两侧的版本在 {@link assessHost} 里逐包现读。
+ * 直接改对应条目的 `baselineVersion`。同代内验证了多个宿主版本时，`baselineVersions`
+ * 列出各版本对应的包版本，避免较早的已验证宿主被报成漂移。宿主与插件两侧的版本在
+ * {@link assessHost} 里逐包现读。
  */
 const DSH_PEER_PACKAGES = [
   '@deepseek-ai/dsh-agent-preset-registry',
@@ -206,22 +213,40 @@ const OBSERVED_HOST_PACKAGES = [
 ] as const
 
 export const HOST_PACKAGE_BASELINES: readonly HostPackageBaseline[] = [
-  { name: '@deepseek-ai/cordis', peerRange: '~4.2.0', baselineVersion: '4.2.0' },
+  {
+    name: '@deepseek-ai/cordis',
+    peerRange: '~4.2.0',
+    baselineVersion: '4.2.1',
+    // rc.1 / rc.2 带 4.2.0，rc.3 带 4.2.1；peer 范围 ~4.2.0 同时覆盖两者。
+    baselineVersions: ['4.2.0', '4.2.1'],
+  },
   ...DSH_PEER_PACKAGES.map((name) => ({
     name,
     peerRange: EXPECTED_PEER_RANGE,
     baselineVersion: VERIFIED_HOST_VERSION,
+    baselineVersions: VERIFIED_HOST_VERSIONS,
     ...(OPTIONAL_PEER_PACKAGES.has(name) ? { optional: true } : {}),
   })),
   ...OBSERVED_HOST_PACKAGES.map((name) => ({
     name,
     peerRange: null,
     baselineVersion: VERIFIED_HOST_VERSION,
+    baselineVersions: VERIFIED_HOST_VERSIONS,
     observed: true as const,
   })),
   // LibreOffice Kit 跟着宿主运行时走，版本号与 DSH 不同步（当前宿主这一代对应 0.2.5）。
   { name: '@deepseek-ai/libreoffice-kit', peerRange: null, baselineVersion: '0.2.5', observed: true },
 ]
+
+/**
+ * 版本是否落在该包的适配基准内。
+ *
+ * `baselineVersions` 列出同代多个已验证宿主对应的包版本；缺省只认 `baselineVersion`。
+ */
+export function matchesPackageBaseline(baseline: HostPackageBaseline, version: string | null): boolean {
+  if (version === null) return false
+  return (baseline.baselineVersions ?? [baseline.baselineVersion]).includes(version)
+}
 
 /**
  * 单项能力的结论。
@@ -676,8 +701,8 @@ function hostPackageStatuses(hostRoot: string | null, sameAsHost: Record<string,
       hostVersion,
       sameModule: sameAsHost[baseline.name] ?? null,
       inPeerRange,
-      versionDrift: (hostVersion !== null && hostVersion !== baseline.baselineVersion)
-        || (pluginVersion !== null && pluginVersion !== baseline.baselineVersion),
+      versionDrift: (hostVersion !== null && !matchesPackageBaseline(baseline, hostVersion))
+        || (pluginVersion !== null && !matchesPackageBaseline(baseline, pluginVersion)),
       ...(baseline.optional === true ? { optional: true } : {}),
       ...(baseline.observed === true ? { observed: true } : {}),
     }

@@ -5,7 +5,7 @@
 // 仍要逐项探测缺了哪些成员。
 
 import * as semver from 'semver'
-import { hostRootCandidates, hostVersionOf, VERIFIED_HOST_VERSION } from './host-roots.js'
+import { hostRootCandidates, hostVersionOf, VERIFIED_HOST_VERSION, VERIFIED_HOST_VERSIONS } from './host-roots.js'
 import { EXPECTED_PEER_RANGE, SUPPORTED_HOST_RANGE } from './host-ranges.js'
 
 /** `full` = 装配管理功能；`update-only` = 只保留版本与升级入口，不执行任何管理写操作。 */
@@ -18,6 +18,8 @@ export interface HostModeInfo {
   hostVersion: string | null
   /** 最近一次对着做适配验证的版本。 */
   verifiedVersion: string
+  /** 本插件适配验证过的宿主版本清单。 */
+  verifiedVersions: readonly string[]
   /** 允许完整功能的代际范围。 */
   supportedRange: string
   /** 安装 / 挂载范围（`engines.dsh` 与 peer）。 */
@@ -75,6 +77,7 @@ export function hostModeInfo(version: string | null = runningHostVersion()): Hos
     mode: hostModeOf(version),
     hostVersion: version,
     verifiedVersion: VERIFIED_HOST_VERSION,
+    verifiedVersions: VERIFIED_HOST_VERSIONS,
     supportedRange: SUPPORTED_HOST_RANGE,
     installRange: EXPECTED_PEER_RANGE,
   }
