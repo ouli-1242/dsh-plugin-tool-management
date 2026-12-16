@@ -111,8 +111,8 @@ export interface ToolTableMutationFailure {
 export function createToolTableSwitch(deps: ToolTableSwitchDeps): ToolTableSwitch {
       // ---------- 模型工具表开关（侧车 `tool-table.json`，界面在「兼容」页）----------
   // 工具表按**每个请求**付钱：整张表的定义合计 ≈6.1k tok 每轮都在。关掉某几个，
-  // 它们整份不进请求（实测口径与取舍见 src/tools/table.ts 的文件头）。**出厂就已经关了十八条**：
-  // 可勾选的 22 条里藏 17 条（实发 5 条），第十八条是自主笔记、跟随记忆页的总开关（开则实发 6 条）
+  // 它们整份不进请求（实测口径与取舍见 src/tools/table.ts 的文件头）。**出厂就已经关了十九条**：
+  // 可勾选的 23 条里藏 18 条（实发 5 条），第十九条是自主笔记、跟随记忆页的总开关（开则实发 6 条）
   // —— 名单、判据与代价在 `DEFAULT_HIDDEN_TOOLS`，只在这个人从没记过
   // 选择时铺（见下面的 `toolTableSettingsFrom`）。
   //
@@ -218,7 +218,7 @@ export function createToolTableSwitch(deps: ToolTableSwitchDeps): ToolTableSwitc
   }
   /**
    * 同步快照（热路径用：工具门禁每次调用、注入通道每个 step 都要问一句）。还没加载时先给
-   * **空集**并异步预热 —— 空集不是出厂默认（出厂在 22 条里关着十七条），是刻意的：预热前的这一瞬与
+   * **空集**并异步预热 —— 空集不是出厂默认（出厂在 23 条里关着十八条），是刻意的：预热前的这一瞬与
    * 用户的选择可能不一致，但方向必须是安全的那一侧（不隐藏任何东西，绝不因为读盘慢而让
    * 工具凭空消失）。
    */
@@ -229,7 +229,7 @@ export function createToolTableSwitch(deps: ToolTableSwitchDeps): ToolTableSwitc
     }
     return toolTableCache.off
   }
-  // 行集是可勾选的那 22 条：自主笔记那条**故意不在里面**（它没有手动开关，开关在记忆页）。
+  // 行集是可勾选的那 23 条：自主笔记那条**故意不在里面**（它没有手动开关，开关在记忆页）。
   // 把它塞进来会让界面多画一行改不动的勾选，而"这条在不在表里"与"它发不发"是两件事。
   // 实际发送由 `withProactiveTool` 在总开关开着时补上，报告用 `derived` / `sentCount` 交代。
   const toolTableRows = (): ToolTableRow[] =>

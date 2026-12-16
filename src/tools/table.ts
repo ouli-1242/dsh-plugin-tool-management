@@ -4,8 +4,8 @@
 // 根本用不上。关掉某几个工具，它们整份不进请求（不是"把描述写短点"那种省）；面板
 // （118 个 op）与注入通道完全不受影响。
 //
-// 出厂**默认就关着十八条**：其中十七条在可勾选的 22 条里（关掉后每轮实发 5 条），
-// 第十八条是自主笔记，它不在行集里、跟随记忆页的总开关（开则实发 6 条）—— 名单、判据
+// 出厂**默认就关着十九条**：其中十八条在可勾选的 23 条里（关掉后每轮实发 5 条），
+// 第十九条是自主笔记，它不在行集里、跟随记忆页的总开关（开则实发 6 条）—— 名单、判据
 // 与代价见下面 `DEFAULT_HIDDEN_TOOLS`；用户自己额外关的与出厂关的在合计那句里分开报。
 //
 // 实测数字（口径：宿主 `recordToolSize` 的 `ceil(JSON.stringify(header.tools).length / 4) + 4`，
@@ -103,16 +103,17 @@ export interface ToolTableSettings {
 }
 
 /**
- * 出厂默认关掉的**十八条**：其中十七条在可勾选的 22 条里（关掉后**每轮实发 5 条**），
- * 第十八条是自主笔记 —— 它不在行集里、跟随记忆页的总开关（开则实发 6 条）。下面五组列
- * 16 条，人设清单（`subagent_manager_list`）单列在「人设域」那一段，自主笔记单列在末尾 ——
+ * 出厂默认关掉的**十九条**：其中十八条在可勾选的 23 条里（关掉后**每轮实发 5 条**），
+ * 第十九条是自主笔记 —— 它不在行集里、跟随记忆页的总开关（开则实发 6 条）。下面五组列
+ * 17 条，人设清单（`subagent_manager_list`）单列在「人设域」那一段，自主笔记单列在末尾 ——
  * 三条计数不要合并，否则又会对不上。
  *
  * 判据只有一条：**这些信息或动作常态下由注入段与面板承担，
  * 平时也用不到模型自己伸手**。分五组：
- *   · **写侧五条** —— 三个 `*_save`（MCP / 技能 / 人设：配置本体在面板上改）+
+ *   · **写侧六条** —— 三个 `*_save`（MCP / 技能 / 人设：配置本体在面板上改）+
  *     `prompt_manager_apply`（当前生效的那份本来就在 `Current prompt` 注入段里）+
- *     `plugin_manager_trash`（删除进回收站可恢复，但常态下由面板承担）。
+ *     `plugin_manager_trash`（删除进回收站可恢复，但常态下由面板承担）+
+ *     `linkage_manager`（联动规则的配置，常态下由面板的联动页签承担）。
  *   · **读侧四条** —— `mcp_manager_list` / `skill_manager_list` / `prompt_manager_list` /
  *     `scene_manager_list`。会话开头注入的那几段目录已经写了当前有什么，模型不必每轮
  *     再带一份查询工具。
@@ -172,6 +173,7 @@ export const DEFAULT_HIDDEN_TOOLS: readonly string[] = Object.freeze([
   'prompt_manager_list',
   'prompt_manager_apply',
   'plugin_manager_trash',
+  'linkage_manager',
   // 自主笔记：默认藏着（它是权限，不是便利），此后**跟随总开关开合** —— 开着强制可见、
   // 关着强制隐藏，两边都不能手动改（见 index.ts 的 proactiveMemoryGlobalOn 那条过滤链）。
   // 放在这份名单而不是另建一张表：
@@ -181,8 +183,8 @@ export const DEFAULT_HIDDEN_TOOLS: readonly string[] = Object.freeze([
 ])
 
 /**
- * 出厂默认那份设置：名单十八条（含跟随总开关的自主笔记；落盘 / 读侧都会把它摘掉，
- * 所以用户看到的可恢复项是十七条），方案清单是空的。
+ * 出厂默认那份设置：名单十九条（含跟随总开关的自主笔记；落盘 / 读侧都会把它摘掉，
+ * 所以用户看到的可恢复项是十八条），方案清单是空的。
  */
 export const DEFAULT_TOOL_TABLE_SETTINGS: ToolTableSettings = { hidden: [...DEFAULT_HIDDEN_TOOLS], presets: [] }
 
@@ -371,7 +373,7 @@ export interface ToolTableGroup {
  * 不进可勾选行、只跟总开关走的派生工具（当前只有自主笔记那条）。
  *
  * 为什么不在 `toolTableRows` 里：它在界面上没有开关可点（开关在记忆页），混进行集就
- * 会让"22 条里藏了 18 条"变成"23 条里藏了 18 条"，用户数不出来。但报表仍要交代它 ——
+ * 会让"23 条里藏了 18 条"变成"24 条里藏了 19 条"，用户数不出来。但报表仍要交代它 ——
  * 否则"表内实发 5 条"与模型手里真正拿到的 6 条对不上。
  */
 export interface ToolTableDerivedTool {
@@ -418,7 +420,7 @@ export interface ToolTableReport {
   /**
    * 表外那条派生工具的口径；调用方没给时为 `undefined`（旧装配 / 单测只关心表内）。
    *
-   * 界面据此画"22 条手动 + 1 条跟随总开关"，不需要自己再去问总开关。
+   * 界面据此画"23 条手动 + 1 条跟随总开关"，不需要自己再去问总开关。
    */
   derived?: ToolTableDerivedTool
   /**
@@ -491,7 +493,7 @@ export function applyToolTableToggles(
 /**
  * 纯函数：把注册时量到的体积按域分组，标出哪些被关掉，给出四档合计。
  *
- * `rows` 是**可勾选的那部分表**（22 条）：只跟总开关走的那条不在里面 —— 它在界面上没有
+ * `rows` 是**可勾选的那部分表**（23 条）：只跟总开关走的那条不在里面 —— 它在界面上没有
  * 行、不进名单、不进方案。它由 `derived` 参数单独交代（名字、开没开、体积），报告用
  * `sentCount` 把它加回"实际发送"，两个口径因此不会在接口层散掉。
  *

@@ -32,6 +32,7 @@ export const ARG_CONDITIONAL_CONFIRM_TOOLS: ReadonlySet<string> = new Set([
   'skill_manager_switch',
   'subagent_manager_switch',
   'tool_manager_switch',
+  'linkage_manager',
 ])
 
 /** 取一个必填字符串参数；不是非空字符串就返回空串。 */
@@ -195,6 +196,28 @@ export function argConditionalConfirmReason(
       : []
     if (names.length === 0) return null
     return `Turn ${action === 'enable' ? 'on' : 'off'} ${names.join(', ')} for every conversation (machine-wide tool table).`
+  }
+
+  if (name === 'linkage_manager') {
+    if (action === 'save') {
+      const id = text(args.id)
+      const trigger = args.trigger && typeof args.trigger === 'object' ? args.trigger : null
+      const count = Array.isArray(args.actions) ? args.actions.length : 0
+      if (trigger === null || count === 0) return null
+      return (id !== '' ? `Update linkage rule「${id}」` : 'Create a linkage rule')
+        + ` — runs ${count} action(s) automatically when its trigger fires.`
+    }
+    if (action === 'remove') {
+      const id = text(args.id)
+      if (id === '') return null
+      return `Delete linkage rule「${id}」 — it will no longer run automatically.`
+    }
+    if (action === 'toggle') {
+      const id = text(args.id)
+      if (id === '' || typeof args.enabled !== 'boolean') return null
+      return (args.enabled ? 'Enable' : 'Disable') + ` linkage rule「${id}」.`
+    }
+    return null
   }
 
   return null

@@ -195,6 +195,7 @@ import { buildRemoveTools } from './tools/remove.js'
 import { buildSceneTools } from './tools/scene.js'
 import { buildSubagentTools } from './tools/subagent.js'
 import { buildControlTools } from './tools/control.js'
+import { buildLinkageTools } from './tools/linkage.js'
 import { toolAccessRoute } from './tools/deps.js'
 import { ARG_CONDITIONAL_CONFIRM_TOOLS, argConditionalConfirmReason, isMustAskConfirm } from './confirm-gate.js'
 import { createScenePromptSync } from './scene-prompt-sync.js'
@@ -6929,6 +6930,7 @@ export default {
         return await auditFn('mcpm-disabled-reset', (a: any) => mcp.ops['mcpm-disabled-reset'](a))({})
       },
     })
+    buildLinkageTools({ ...toolDeps, linkageOps: auditOps(linkageOps) })
 
     if (typeof ctx.on === 'function') {
       // 三个确认门的统一前裁决。口径（方案 B）：会话审批策略为 never（「完全权限」预设）
@@ -6977,6 +6979,9 @@ export default {
         // 控制面工具：开关工具表**默认不问**（只动管着这个对话的那一层，随时可退），
         // 只有机器级那一档与修复类动作问（判据在 confirm-gate.ts）。
         tool_manager_switch: '「插件工具表」',
+        // 联动规则工具：按 action 判定（save / remove / toggle 问，list 不问），
+        // 判据在 confirm-gate.ts。
+        linkage_manager: '「联动规则」',
         // 自主记忆新增**不在这里**：learn 只写一条候选，候选不进上下文；确认发生在记忆页。
         // 把它挂成确认卡会让每次学习都打断对话，而卡片又只有允许/拒绝、没有输入框。
       }
