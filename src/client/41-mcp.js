@@ -2600,6 +2600,7 @@
           }, [])
           var sectionRef = React.useRef(null)
           var headRef = React.useRef(null)
+          var scrollHostRef = React.useRef(null)
           // 页签条下缘的位置随「作用域行」是否换行 / 是否多出警告行而变：技能页的组头
           // 要吸在页签下缘（`.dsm-source-head-pin` 的 top），所以把整个粘附头的实时
           // 高度写成变量，CSS 用它算 top —— 写死像素会在窄一点的面板里把组头藏进头里。
@@ -2616,7 +2617,7 @@
               section.style.removeProperty('--dsm-head-h')
             }
           }, [])
-          React.useEffect(function () {
+          React.useLayoutEffect(function () {
             // 设置宿主的真正滚动容器，而不是 body：不同页签内容高度不同，
             // 让滚动条按需出现会改变 options 宽度，页签/GitHub 随之左右跳动。
             //
@@ -2628,22 +2629,35 @@
             // 宿主把滚动放在视口上时（找不到祖先滚动容器），装订线只能挂在 html 上：
             // 加一个类、卸载时撤掉 —— 不是一条常驻的全局规则。
             document.documentElement.classList.add('dsm-scroll-stable')
-            var host = null
+            var hosts = []
             var node = section.parentElement
             while (node && node !== document.body) {
               var oy = window.getComputedStyle(node).overflowY
-              if (oy === 'auto' || oy === 'scroll') { host = node; break }
+              if (oy === 'auto' || oy === 'scroll') hosts.push(node)
               node = node.parentElement
             }
             // 找不到（宿主换了实现）→ 退回原来的「上两级」，保持兼容。
-            if (!host) host = section.parentElement && section.parentElement.parentElement
-            if (!host) return function () { document.documentElement.classList.remove('dsm-scroll-stable') }
-            host.classList.add('dsm-settings-scroll-host')
+            if (!hosts.length) {
+              var fallback = section.parentElement && section.parentElement.parentElement
+              if (fallback) hosts.push(fallback)
+            }
+            if (!hosts.length) return function () { document.documentElement.classList.remove('dsm-scroll-stable') }
+            hosts.forEach(function (h) { h.classList.add('dsm-settings-scroll-host') })
+            var scrollHost = null
+            hosts.forEach(function (h) {
+              if (!scrollHost && (h.scrollHeight > h.clientHeight || h.scrollTop > 0)) scrollHost = h
+            })
+            scrollHostRef.current = scrollHost || hosts[0]
             return function () {
-              host.classList.remove('dsm-settings-scroll-host')
+              hosts.forEach(function (h) { h.classList.remove('dsm-settings-scroll-host') })
+              scrollHostRef.current = null
               document.documentElement.classList.remove('dsm-scroll-stable')
             }
           }, [])
+          React.useEffect(function () {
+            var host = scrollHostRef.current
+            if (host) host.scrollTop = 0
+          }, [active])
           var page = active === 'scenes' ? React.createElement(ScenesPage)
             : active === 'mcp' ? React.createElement(MCPPage)
             : active === 'skills' ? React.createElement(SkillManagerSection, { t: t })

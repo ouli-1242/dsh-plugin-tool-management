@@ -1534,4 +1534,6 @@ button.dsm-rowselect-box:disabled{cursor:default;opacity:.45}
 .dsm-linkage-action-head{display:flex;align-items:center;gap:10px}
 .dsm-linkage-action-title{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:600;line-height:18px}
 .dsm-linkage-action-remove{margin-left:auto}
-.dsm-linkage-add{display:flex}`
+.dsm-linkage-add{display:flex}
+/* 插件内所有滚动容器常驻装订线：滚动条出现或消失都不改变内容宽度，避免页面跳动。 */
+.dsm-modal,.dsm-select-menu,.dsm-pick-list,.dsm-dir-list,.dsm-tools-grid,.dsm-seg-body,.dsm-code,.dsm-audit-list,.dsm-imp-list,.dsm-attach-cap,.dsm-evo-modal,.dsm-evo-review-text,.dsm-lease-pop-body,.dsm-panel,.dsm-trash-pane-scroll,.dsm-preview-files,.dsm-editor-group-body,.dsm-modal-list .dsm-modal-body,.dsm-trash-split-pane>.dsm-trash-list,.dsm-detail-section .dsm-code,.dsm-modal-evo.dsm-modal-evo-review .dsm-evo-review-content,.dsm-export-modal .dsm-pick-list,.dsm-compat-dialog .dsm-audit-list{scrollbar-gutter:stable}`
