@@ -664,8 +664,7 @@ button.dsm-qty:disabled{cursor:default}
    此前是 flex 等分，最后一行只剩两颗时会被 flex:1 1 0 拉成整行宽的两大块；改成 grid
    后每颗同宽。列数不写死：域清单由服务端给，加一域不该让最后一行只剩一颗孤零零的
    （七域在 6 列下就是这种形状）。minmax 下限保证「工作区笔记」这类长标签不被截断。
-   开/关不只靠颜色：chip 里有一颗 6px 圆点，开 = 成功色实心、关 = 当前字色半透明，
-   色盲或低对比屏上也能分辨；再加 role=switch + aria-checked 供读屏。 */
+   开/关靠描边与字色区分；role=switch + aria-checked 供读屏。 */
 .dsm-inject-domains{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 /* 按预设分配的域开关：一个预设一行，预设名在左、六颗 chip 在右；预设名不带标签，列宽收窄把空间让给 chip。 */
 .dsm-inject-presets{display:flex;flex-direction:column;gap:8px}
@@ -676,12 +675,10 @@ button.dsm-qty:disabled{cursor:default}
 .dsm-inject-chip{box-sizing:border-box;display:inline-flex;width:100%;min-width:0;min-height:32px;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsm-radius-m);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer}
 .dsm-inject-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsm-inject-chip:focus-visible{outline-style:solid;outline-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-width:var(--dsw-focus-ring-width,2px);outline-offset:2px}
-.dsm-inject-chip-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.4}
 .dsm-inject-chip-name{flex:none}
-/* 开：成功色描边 + 主字色 + 实心点。底色不动 —— 六块都涂色会把「注入内容」这一块压得
+/* 开：成功色描边 + 主字色。底色不动 —— 六块都涂色会把「注入内容」这一块压得
    比上面的总开关还重，与它「细项」的层级不符。 */
 .dsm-inject-chip-on{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-label-primary)}
-.dsm-inject-chip-on .dsm-inject-chip-dot{background:var(--dsw-alias-state-success-primary);opacity:1}
 /* 目录上限：三个域各占一行 —— 域名固定宽（三行的「条数」列因此左右对齐），右侧
    「条数 [框] 描述 [框]」。框是窄数字框（右对齐、矮一行），placeholder 灰显当前生效值
    （没配 = 出厂值）；隐藏 number 输入的上下箭头 —— 小框里它们挤成两个点，还误导"可点击

@@ -1459,7 +1459,7 @@
           return out
         }, [])
         // 多域**挤在一块**（用户 2026-10-12：「分六行很占用空间，能不能一行显示，而且还能美观、
-        // 简洁、高级」）：每颗 chip 等宽排开，开 = 成功色描边 + 实心点、关 = 默认描边 + 灰点。
+        // 简洁、高级」）：每颗 chip 等宽排开，开 = 成功色描边 + 主字色、关 = 默认描边 + 灰字。
         // 不用一排 32px 开关 —— 名字与开关并排要 ~105px，七份就是 700px；chip 把「名字」本身
         // 变成控件，列宽由 CSS 的 auto-fit 决定，窄栏折成两三行而不是缩小字号硬塞。
         // a11y：role=switch + aria-checked 挂在 chip 上（它就是一个开关，只是长成了标签的样子），
@@ -1489,7 +1489,6 @@
                 'aria-label': (ariaPrefix ? ariaPrefix + ' · ' : '') + t('compat.inject.domain.' + key),
                 onClick: function () { onToggle(key, !on, merged) },
               },
-                React.createElement('span', { className: 'dsm-inject-chip-dot' }),
                 React.createElement('span', { className: 'dsm-inject-chip-name' }, t('compat.inject.domain.' + key)))
             }))
         }
