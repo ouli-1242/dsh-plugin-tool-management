@@ -736,7 +736,7 @@
           items.forEach(function (x) {
             chain = chain.then(function () {
               if (failText) return null;
-              return scopeWriteFlag('skills', x.root + '/' + (x.canonical || x.name), enabled, function () { return { ok: true } })
+              return scopeWriteFlag('skills', x.root + '/' + (x.canonical || x.name), enabled, function () { return { ok: true } }, { noLinkage: true })
                 .then(function (res) { if (res && res.ok === false) failText = translateError(t, res); else doneN += 1 })
                 .catch(function (e) { failText = errMsg(e) });
             });
@@ -757,7 +757,7 @@
               setUndo({
                 text: t("undo.skills", { action: t(enabled ? "bulk.enabled" : "bulk.disabled"), count: changedN, enabled: enabled ? enabledNow + changedN : enabledNow - changedN }),
                 items: items,
-                revert: function (item) { return scopeWriteFlag('skills', item.root + '/' + (item.canonical || item.name), item.on, function () { return { ok: true } }) },
+                revert: function (item) { return scopeWriteFlag('skills', item.root + '/' + (item.canonical || item.name), item.on, function () { return { ok: true } }, { noLinkage: true }) },
                 scope: scope || null,
                 roots: items.map(function (x) { return x.root; }).filter(function (v, i, a) { return a.indexOf(v) === i; }),
               });

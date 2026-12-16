@@ -770,11 +770,11 @@
      *
      * @returns Promise<结果>；成功后自动重拉一次（覆盖可能被自动清除）。
      */
-    function scopeWriteFlag(domain, key, value, globalOp) {
+    function scopeWriteFlag(domain, key, value, globalOp, extra) {
       if (!scopeIsSession()) {
         return Promise.resolve(globalOp()).then(function (res) { return scopeNoteResult(res) })
       }
-      return apiCall('scope-set', { sessionId: scopeState.sessionId, domain: domain, key: key, value: value === true })
+      return apiCall('scope-set', Object.assign({ sessionId: scopeState.sessionId, domain: domain, key: key, value: value === true }, extra || {}))
         .then(function (res) {
           scopeNoteResult(res)
           if (res && res.ok === false) return res

@@ -310,8 +310,8 @@
             // 全局启停名单，用它承接批量按钮就是「本会话全关、别的对话一起被关了」（决策 10）。
             var writeOne = function (id, value) {
               return scopeIsSession()
-                ? scopeWriteFlag('memory', String(id), value, function () { return { ok: true } })
-                : apiCall('rules-toggle', { id: id, enabled: value })
+                ? scopeWriteFlag('memory', String(id), value, function () { return { ok: true } }, { noLinkage: true })
+                : apiCall('rules-toggle', { id: id, enabled: value, noLinkage: true })
             }
             list.forEach(function (id) {
               chain = chain.then(function () {

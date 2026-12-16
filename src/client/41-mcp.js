@@ -351,7 +351,7 @@
               setMsg(null)
               setBusy('setall')
               Promise.all(changed.map((item) => apiCall('scope-set', {
-                sessionId: sessionId, domain: 'mcp', key: item.serverName, value: turnOn,
+                sessionId: sessionId, domain: 'mcp', key: item.serverName, value: turnOn, noLinkage: true,
               }).catch((e) => ({ ok: false, error: errMsg(e) })))).then((results) => {
                 setBusy(null)
                 const failed = results.filter((r) => !r || r.ok === false).length
@@ -369,7 +369,7 @@
                   items: changed,
                   sessionScoped: true,
                   revert: (item) => apiCall('scope-set', {
-                    sessionId: sessionId, domain: 'mcp', key: item.serverName, value: item.on,
+                    sessionId: sessionId, domain: 'mcp', key: item.serverName, value: item.on, noLinkage: true,
                   }),
                 })
               })
@@ -379,7 +379,7 @@
             // 只有「全部关闭」才切断。撤销按操作前的意图值逐台写回。
             setMsg(null)
             setBusy('setall')
-            apiCall('scope-intent-set', { domain: 'mcp', keys: changed.map((item) => item.serverName), value: turnOn ? 'on' : 'off' })
+            apiCall('scope-intent-set', { domain: 'mcp', keys: changed.map((item) => item.serverName), value: turnOn ? 'on' : 'off', noLinkage: true })
               .then((res) => {
                 if (res && res.ok === false) { setMsg({ kind: 'err', text: (res && res.error) || mt('mcp.msg.failed') }); return }
                 if (res && res.warnings && res.warnings.length) setMsg({ kind: 'warn', text: res.warnings.join('；') })
@@ -395,7 +395,7 @@
                   items: changed,
                   // 这一栏只用来在撤销后重拉作用域（意图改了，面板的全局开关要跟着变）。
                   sessionScoped: true,
-                  revert: (item) => apiCall('scope-intent-set', { domain: 'mcp', keys: [item.serverName], value: item.on ? 'on' : 'off' }),
+                  revert: (item) => apiCall('scope-intent-set', { domain: 'mcp', keys: [item.serverName], value: item.on ? 'on' : 'off', noLinkage: true }),
                 })
               })
               .catch((e) => setMsg({ kind: 'err', text: errMsg(e) }))
@@ -2040,7 +2040,7 @@
             if (scopeIsSession()) {
               var sid = scopeState.sessionId
               Promise.all(targets.map(function (p) {
-                return apiCall('scope-set', { sessionId: sid, domain: 'quickPrompts', key: p.id, value: turnOn })
+                return apiCall('scope-set', { sessionId: sid, domain: 'quickPrompts', key: p.id, value: turnOn, noLinkage: true })
                   .catch(function (e) { return { ok: false, error: errMsg(e) } })
               })).then(function (all) {
                 setBusy(null)
@@ -2054,7 +2054,7 @@
             // 逐条走同一个 `quickprompt-toggle`（不新增批量 op）：每条都要能被场景档案同步跟上
             // （登记表里那颗 syncsArchive），自己拼一条批量通道就会把这件事漏掉。
             Promise.all(targets.map(function (p) {
-              return apiCall('quickprompt-toggle', { id: p.id, enabled: turnOn })
+              return apiCall('quickprompt-toggle', { id: p.id, enabled: turnOn, noLinkage: true })
                 .catch(function (e) { return { ok: false, error: errMsg(e) } })
             })).then(function (all) {
               setBusy(null)
