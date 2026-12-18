@@ -70,13 +70,16 @@ export function buildPromptTools(deps: PromptToolDeps): void {
       //   · mark —— `activeVia` 必须打出来：`fileApplied` 但场景绑着别的，说明文件里那份
       //     已经**不生效**了。原先这里会错报成 [active]（那正是被修掉的那句假话）。
       const summary = shown.map((p) => {
-        const mark = p.active
-          ? (p.activeVia === 'scene' ? ' [active via scene]' : ' [active via file]')
-          : (p.fileApplied
-            ? ' [matches ~/.dsh/AGENTS.md, but a scene binding drives the baseline]'
-            : (p.lastApplied ? ' [last applied — ~/.dsh/AGENTS.md has changed since]' : ''))
+        const mark = p.builtin === true
+          ? (p.active ? ' [active via file]' : ' [built-in — current ~/.dsh/AGENTS.md]')
+          : p.active
+            ? (p.activeVia === 'scene' ? ' [active via scene]' : ' [active via file]')
+            : (p.fileApplied
+              ? ' [matches ~/.dsh/AGENTS.md, but a scene binding drives the baseline]'
+              : (p.lastApplied ? ' [last applied — ~/.dsh/AGENTS.md has changed since]' : ''))
         const desc = normalizePresetDescription(p.description)
-        return p.id + mark + ' | ' + (desc || '(no description)') + ' | ' + join(deps.promptsDir, p.id, 'AGENTS.md')
+        const filePath = typeof p.path === 'string' && p.path !== '' ? p.path : join(deps.promptsDir, p.id, 'AGENTS.md')
+        return p.id + mark + ' | ' + (desc || '(no description)') + ' | ' + filePath
       })
       // 会话层：提示词**不进**会话域 —— 预设写的是全局基线 ~/.dsh/AGENTS.md，
       // 宿主每轮只读一份。会话能改的是生效场景，而场景绑哪个预设是场景自己的事。

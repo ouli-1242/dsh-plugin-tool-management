@@ -99,6 +99,8 @@ function namesOf(res: any, prefer: string[]): string[] {
       const names: string[] = []
       for (const item of arr) {
         if (typeof item === 'string') { names.push(item); continue }
+        // 内置「默认」行是虚拟条目（不落预设目录），不参与导出/导入的重名统计。
+        if (item && (item as Record<string, unknown>).builtin === true) continue
         for (const field of prefer) {
           const v = item && (item as Record<string, unknown>)[field]
           if (typeof v === 'string' && v) { names.push(v); break }
