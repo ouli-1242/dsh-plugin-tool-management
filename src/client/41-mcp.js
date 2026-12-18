@@ -2220,12 +2220,12 @@
                       })],
                       name: p.id,
                       tag: builtin
-                        ? React.createElement('span', { className: 'dsm-tag', title: t('agm.builtin.hint') }, t('agm.builtin.tag'))
+                        ? React.createElement('span', { className: 'dsm-tag' }, t('agm.builtin.tag'))
                         : (!scopeIsSession() && fileMismatch ? React.createElement('span', { className: 'dsm-tag dsm-tag-off', title: t('agm.file.mismatch.hint') }, t('agm.file.mismatch')) : null),
                       // 会话层只留描述：AGENTS.md 的文件比对 / 退出恢复是全局口径，摆在这一层会各说各话。
                       meta: [
                         builtin
-                          ? React.createElement('span', { key: 'desc', className: 'dsm-listrow-meta-desc', title: t('agm.builtin.hint') }, t('agm.builtin.hint'))
+                          ? null
                           : (p.description ? React.createElement('span', { key: 'desc', className: 'dsm-listrow-meta-desc', title: p.description }, p.description) : null),
                         // 会话层沿用（全局 / 场景 / 冻结快照）时点出「这不是本会话单独应用的」，
                         // 否则用户会以为右边那颗开关本来就开着。
@@ -2409,7 +2409,6 @@
             }) : null,
             // 编辑：id 与内容都可改（改 id = 目录改名，场景绑定由宿主一起改名）。
             editModal ? React.createElement(Modal, { className: 'dsm-modal-form-tall', title: t('agm.edit.title') + ' · ' + editModal.id, closeLabel: t('btn.close'), onClose: function () { stashFormDraft('prompt:edit:' + editModal.id, editModal); setEditModal(null) } },
-              editModal.builtin ? React.createElement('p', { className: 'dsm-help' }, t('agm.builtin.hint')) : null,
               React.createElement('div', { className: 'dsm-field' },
                 React.createElement('label', { className: 'dsm-label' }, t('agm.field.id')),
                 React.createElement('input', { className: 'dsm-control', value: editModal.nextId || '', disabled: editModal.builtin === true, onChange: function (e) { setEditModal(Object.assign({}, editModal, { nextId: e.target.value, error: null })) } }),
