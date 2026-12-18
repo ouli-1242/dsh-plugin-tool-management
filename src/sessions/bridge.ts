@@ -348,7 +348,7 @@ export function createSessionsBridge(
     /** 最新评估，给兼容页与 HTTP 状态 op 用。 */
     capabilities(force = false) { return hostAssessment(force); },
     /** 某个操作还缺哪些能力 id；不抛错。 */
-    refusalsFor(operation: OperationName, ids: readonly string[]) { return unavailable(ids); },
+    refusalsFor(_operation: OperationName, ids: readonly string[]) { return unavailable(ids); },
     observe() {
       if (stopObserving) return;
       let previous = new Set(registry.archivedSessionIds);

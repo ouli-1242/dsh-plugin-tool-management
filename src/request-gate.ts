@@ -17,7 +17,7 @@
 // 五个读 op 上。整段照搬、顺序未变。
 
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { OP_REGISTRY, frozenOps, opClassOf, opsWith } from './op-registry.js'
+import { frozenOps, opClassOf, opsWith } from './op-registry.js'
 
 // ── 1. 访问令牌 ──────────────────────────────────────────────────────────────
 

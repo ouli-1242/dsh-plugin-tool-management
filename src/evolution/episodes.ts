@@ -244,7 +244,6 @@ export function createEpisodeStore(deps: EpisodeStoreDeps): EpisodeStore {
 
     async mark(item, patch) {
       const next: OutboxItem = { ...item, ...patch, at: new Date().toISOString() }
-      const line = JSON.stringify(next) + '\n'
       try {
         await appendLine(OUTBOX_FILE, next)
       } catch {

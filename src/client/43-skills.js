@@ -229,7 +229,6 @@
         });
         post("/create", payload, null).then(function (data) { setModal(null); setForm({ root: "dsh", name: "", description: "", body: "", files: [] }); setAttachError(null); setResult(function (prev) { return Object.assign({ ok: true, warning: false }, prev || {}, { text: t("done.created", { name: data.name }) }); }); }).catch(swallowPostError);
       }
-      function selectUploadFiles(files) { pickerOpenRef.current = false; var selected = inspectUploadSelection(files); if (!selected) return; if (selected.error) { setUpload(null); setResult({ ok: false, text: translateError(t, selected.error) }); return; } setUpload(selected); setResult(null); }
       /** D14：导出条目 = 按**来源文件夹**分组，组内列出该文件夹里的全部技能（含同名被遮蔽的）。 */
       function exportItems() {
         var out = [];
@@ -263,7 +262,7 @@
       // `roots` 的键必须在数据未变时保持不变：下面那份 skillView 以它为依赖（每次渲染新建
       // 一个数组会让 memo 永远失效，等于白做）。
       var roots = react.useMemo(function () { return visibleSkillRoots(allRoots); }, [allRoots]);
-      var removedRoots = removedSkillRoots(allRoots), activeSource = roots.some(function (root) { return root.key === source; }) ? source : "";
+      var activeSource = roots.some(function (root) { return root.key === source; }) ? source : "";
       /**
        * 每来源的「搜索过滤结果」与「批量目标集」，一次算好。
        *
@@ -474,20 +473,6 @@
             ? h("div", { className: "dsm-attach-list dsm-attach-cap" }, list.map(attachRow))
             : null,
           attachError ? h("div", { className: "dsm-feedback dsm-error", role: "alert" }, attachError) : null)
-      }
-      // 项目作用域的来源不一定带 projectName / projectRoot（hub「导入技能」就没有），
-      // 旧实现直接拼字符串会把字面量 "undefined" 显示到回收站里。
-      function trashRootLabel(item) {
-        var root = (item && item.root) || {};
-        // 用户级可写来源不止 dsh（hub 也能删，而且是「导入技能」页删除的主战场）：
-        // 走和来源卡片同一套显示名解析，别把 hub 的条目显示成「DSH 技能」。
-        if (root.scope !== "project") return rootDisplayName(t, root) || t("root.dsh");
-        var owner = root.projectName || root.projectRoot || "";
-        if (!owner) {
-          var byKey = root.localeKey || root.key;
-          owner = (byKey ? translateOrFallback(t, "root." + byKey, "") : "") || root.label || "";
-        }
-        return owner ? t("root.projectDsh") + " · " + owner : t("root.projectDsh");
       }
       var options = [{ value: "", label: t("filter.all") }].concat(roots.map(function (root) { return { value: root.key, label: t("filter.option", { name: rootDisplayName(t, root), count: root.count == null ? root.skills.length : root.count }) }; }));
 
@@ -805,7 +790,7 @@
                 items: items,
                 revert: function (item) { return apiCall("skill-set-all", { items: [{ root: item.root, name: item.name }], enabled: item.on }); },
                 scope: scope || null,
-                // 涉及的来源集合（去重）：来源状态一变，这条撤销就不再成立，见 dropUndoForRoot。
+                // 涉及的来源集合（去重）：来源状态一变，这条撤销就不再成立。
                 roots: items.map(function (x) { return x.root; }).filter(function (v, i, a) { return a.indexOf(v) === i; }),
               });
             }
@@ -822,29 +807,6 @@
           setBusy(false);
           setResult(failed ? { ok: false, text: t("undo.failed", { count: failed }) } : { ok: true, text: t("undo.done") });
           refresh(true);
-        });
-      }
-      /**
-       * 来源启停后收起撤销条 —— 否则它就是一条「点了没反应」的提示。
-       *
-       * 为什么会失效：撤销只写**技能级**开关（`skill-set-all`），而来源停用是**上层**开关 ——
-       * 界面按来源状态决定技能是否启用，所以那些写入不会体现在列表里（请求还照样返回成功：
-       * 服务端 `setSkillEnabled` 不检查来源是否已停用）。同时条上那句「当前共 N 个启用」是
-       * 操作时的快照，来源一变就已经不准。承诺不成立，就别留着。
-       *
-       * 读 `undoRef` 而不是闭包里的 `undo`：点开关到请求返回之间用户可能已经点过撤销，
-       * 那时撤销条早没了，不该再补一句「不再可撤销」。
-       */
-      function dropUndoForRoot(key, label) {
-        var current = undoRef.current;
-        if (!current || (current.roots || []).indexOf(key) < 0) return;
-        setUndo(null);
-        // 合并而不是覆盖：post 刚设的「已更新」还在同一条提示里，两者一起说。
-        setResult(function (prev) {
-          return {
-            ok: true,
-            text: (prev && prev.text ? prev.text + " " : "") + t("undo.dropped.source", { root: label }),
-          };
         });
       }
       /**
@@ -976,7 +938,7 @@
         requirement: t("upload.req.skills"),
         requirementTitle: [t("upload.requirement.skill"), t("upload.requirement.frontmatter"), t("upload.requirement.copy")].join("\n"),
         onClose: function () { pickerOpenRef.current = false; setUpload(null); setResult(null); setModal(null); },
-        onSubmit: function (entries, files) {
+        onSubmit: function (_entries, files) {
           var selected = inspectUploadSelection(files);
           if (!selected) return;
           if (selected.error) { setResult({ ok: false, text: translateError(t, selected.error) }); return; }

@@ -13,7 +13,7 @@ import { symbols } from '@deepseek-ai/cordis'
 import { defineTool as hostDefineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { createRequire } from 'node:module'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { createHistoryDomain } from './sessions/history.js'
 import type { SessionsRegistry } from './sessions/history.js'
 import { createProjectionTitleReader } from './sessions/projection-cache.js'
@@ -22,10 +22,9 @@ import { renameWithRetry, resolveDshHome, trashRootPath } from './skills/core.js
 import { setOfficialPresetId } from './skills/official.js'
 import { createPromptsService } from './prompts/service.js'
 import { createQuickPromptsService } from './prompts/quick-service.js'
-import { isValidPresetId } from './prompts/preset-id.js'
-import { isInsideRoot, isInsideRootResolved } from './paths.js'
-import { DEFAULT_PROFILE_NAME, MCP_CLIENT_MODULE, MCP_RESOURCE_TOOL_NAMES, MCP_TOOL_PREFIX, PROFILE_CANDIDATES, isMcpResourceTool, serverNameCandidates, splitMcpToolName, toolSchemasOf, type McpToolNameParts } from './host-names.js'
-import { createMemoriesService, planMemoryExport } from './memories/service.js'
+import { isInsideRootResolved } from './paths.js'
+import { DEFAULT_PROFILE_NAME, MCP_RESOURCE_TOOL_NAMES, MCP_TOOL_PREFIX, PROFILE_CANDIDATES, isMcpResourceTool, serverNameCandidates, splitMcpToolName, toolSchemasOf, type McpToolNameParts } from './host-names.js'
+import { createMemoriesService } from './memories/service.js'
 import { createArchiveEngine } from './memories/archive-engine.js'
 import { createSnapshotOps } from './ops/snapshot.js'
 import { AUDIT_TARGET_CONFIG, clearAudit, readAudit, recordAudit, recordOpAudit } from './audit-log.js'
@@ -35,7 +34,7 @@ import { registerBootReconciler, reconcileMcpRestart, runBootReconcilers } from 
 import { pruneDesktopAuthCookies } from './desktop-cookie-prune.js'
 import { hasMcpRestartMarker, pidLikelyAlive, readMcpRestartMarker } from './mcp/restart-marker.js'
 import { runStateDoctor } from './ops/state-doctor.js'
-import { createSubagentService, decideToolFilter, defaultPersonasDir, validPersonaName } from './subagents/service.js'
+import { createSubagentService, decideToolFilter, defaultPersonasDir } from './subagents/service.js'
 import type { ToolFilterDecision } from './subagents/service.js'
 import { createSubagentCatalog } from './subagents/catalog.js'
 import { createSkillCatalog, skillCatalogNeedsTakeover } from './skills/catalog.js'
@@ -62,7 +61,7 @@ import { createSettingsSidecars } from './settings-sidecars.js'
 // 自主记忆的三级开关（全局 / 工作区 / 会话）：策略读写，不碰记忆正文。
 import { createEvolutionConfig, DEFAULT_EVOLUTION_SETTINGS, noteStyleLineOf, workspaceHashOf } from './evolution/config.js'
 // 注入热路径的同步视图（`agent/pre-step` 的 text() 没有 await 的位置）。
-import { createEvolutionRuntime, readAutoSnapshot, writeAutoSnapshot, autoIncrementalModeKey, autoSnapshotKey, compactionEpochOf, noteCompaction, type AutoSnapshot } from './evolution/runtime.js'
+import { createEvolutionRuntime, readAutoSnapshot, writeAutoSnapshot, autoIncrementalModeKey, autoSnapshotKey, compactionEpochOf, type AutoSnapshot } from './evolution/runtime.js'
 // 冷路径：官方压缩事件 → episode → outbox → 异步复习器（不挡主链）。
 import { attachColdPath } from './evolution/cold.js'
 import { createEpisodeStore } from './evolution/episodes.js'
@@ -86,13 +85,12 @@ import { buildEvolutionOps, type InjectBytesReport } from './ops/evolution.js'
 import { installSceneLinkage } from './scene-linkage.js'
 // 访问令牌的宿主侧配置读写（从本文件 apply 闭包整段抽出，依赖显式传参）。
 import { createTokenConfig } from './token-config.js'
-import { summarize } from './compat/probe.js'
 import { hostModeInfo, runningHostVersion } from './compat/host-mode.js'
 import { applyUpdateOnly } from './update-only.js'
 import { hostUpdateSources } from './update-sources.js'
 import { checkPatchWrite, notePatchWriteWarning, takePatchGuardWarnings } from './compat/patch-dialect.js'
 import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
-import { assessPresetReach, injectionFactsOf, presetRosterOf, readCompositionFacts, reachNoticeForAgent } from './compat/preset-reach.js'
+import { presetRosterOf, reachNoticeForAgent } from './compat/preset-reach.js'
 import { installHttpApi, type WebServerService } from './http-api.js'
 import { createMcpManager } from './mcp/manager.js'
 import { createMcpPromptShadow, type McpPromptSectionService } from './mcp/prompt-shadow.js'
@@ -100,16 +98,11 @@ import type { JsonFileRead } from './mcp/disabled-tools.js'
 // 确认卡回显"新 URL"时要打码（查询串里的凭据不该明文进卡片），口径与列表视图同一份实现。
 import { maskUrlQuery } from './mcp/secret-guard.js'
 import { createCandidates } from './scenes/candidates.js'
-import type { PluginInventoryService, ToolsService } from './mcp/manager.js'
+import type { PluginInventoryService } from './mcp/manager.js'
 
 // 「已知工具」归一化与「当前可用工具数」原本定义在本文件（导出仅为测试接缝），
 export { normalizeKnownTools, countEnabledTools } from './mcp/manager.js'
-import { planOverrideCompaction } from './mcp/override-blocks.js'
-import { applyLoaderToken, applyLoaderTokenDisabled, buildLoaderOverrideEntry, readLoaderToken, scanLoaderRows } from './mcp/loader-token.js'
 // cordis.patch.yml 受管行的生成/解析/块编辑（从本文件 apply 闭包抽出，纯字符串运算）。
-import { appendBlock, buildDisableBlock, buildInsertBlock, parseRows, removeEntryAll, removeMarked, spliceRanges, splitLines, type ManagedRow } from './mcp/patch-yaml.js'
-import { describeMaskedOutcome, maskedKeysIn, resolveMaskedKv, resolveMaskedUrl } from './mcp/secret-guard.js'
-import { DEFAULT_MCP_NOTE_MAX_LENGTH, createMcpStateCatalog, normalizeMcpNote } from './mcp/state-section.js'
 import { hubBackupDir, hubPath, hubRoot, migrateHubLayoutSync, relocateEntries } from './hub.js'
 import { createHubFileLock } from './hub-lock.js'
 // 分域的 HTTP ops（从本文件 handlers 表抽出，依赖显式传参）。
@@ -129,7 +122,7 @@ import { createLinkageStore } from './linkage/store.js'
 import { buildLinkageOps, type LinkageCatalog, type LinkageCatalogItem } from './linkage/ops.js'
 import { createLinkageEngine, type LinkageStateReader } from './linkage/engine.js'
 import { type LinkageEvent, type LinkageLayer } from './linkage/rules.js'
-import { isWorkspaceScopeKey, scopeKeyLabel, workspaceCwdOfScopeKey, workspaceScopeKeyOf } from './scope/workspace-key.js'
+import { isWorkspaceScopeKey, scopeKeyLabel, workspaceCwdOfScopeKey } from './scope/workspace-key.js'
 import { createIntentStore } from './scope/intent-store.js'
 import {
   effectiveLayerOf,
@@ -156,16 +149,13 @@ import {
   clampPromptBaseline,
   forgetServerInScope,
   hasPromptOverride,
-  layeredFlag,
   mcpToolServerSegments,
   promptBaselineOf,
   promptOverrideOf,
   removeSceneInScope,
   renameSceneInScope,
   renameServerInScope,
-  sceneFlagOf,
   sessionScenePinOf,
-  sessionSceneOf,
   sessionToolTableHidden,
   setSceneToolTableInScope,
   withBaseline,
@@ -199,13 +189,10 @@ import { buildLinkageTools } from './tools/linkage.js'
 import { toolAccessRoute } from './tools/deps.js'
 import { ARG_CONDITIONAL_CONFIRM_TOOLS, argConditionalConfirmReason, isMustAskConfirm } from './confirm-gate.js'
 import { createScenePromptSync } from './scene-prompt-sync.js'
-import { defineSubagentManagerListTool, defineSubagentManagerRunTool } from './subagents/tools.js'
 import { extractExportTurns, serializeTranscript } from './exports/transcript.js'
-import { homedir } from 'node:os'
 import { spawn } from 'node:child_process'
-import { appendFile, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { zipSync } from 'fflate'
 
 // ---------------------------------------------------------------------------
 // 本插件碰到的服务面，只声明最小结构类型。完整契约在对应的 @deepseek-ai 包里；
@@ -2438,11 +2425,9 @@ export default {
       injectSettingsSync,
       injectNoticeOptions,
       injectSettingsOp,
-      readSceneSettings,
       sceneSettingsOp,
       readSlashSettings,
       slashSettingsOp,
-      readSidebarSettings,
       sidebarSettingsOp,
     } = createSettingsSidecars({
       ensurePaths,
@@ -2865,7 +2850,7 @@ export default {
           // 正文折进了摘要（摘要里没有它）。代数一变，这一层自然判"环境变了"重发整段。
           compactionEpoch: compactionEpochOf(sid),
         }
-        const key = autoSnapshotKey({ ...modeParts, revision: view.state.watermarks.autoRevision ?? 0 })
+        const key = autoSnapshotKey({ ...modeParts, catalogKey, revision: view.state.watermarks.autoRevision ?? 0 })
         const mode = autoIncrementalModeKey(modeParts)
         const prev = readAutoSnapshot(agent, layer)
         if (prev && prev.key === key) {
@@ -6923,7 +6908,6 @@ export default {
     }
 
     // ---------- agent-facing tools (standard ctx.tools.register + defineTool) ----------
-    const text = (value: string) => [{ type: 'text' as const, text: value }]
     /**
      * 采纳遥测：把每个工具包一层，模型一调就记一笔"哪个域被伸手了"（见 context-inject 的
      * `noteToolUse`）。计数在宿主工具对象之外，所以**参数校验失败也算**——我们要测的是

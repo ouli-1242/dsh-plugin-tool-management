@@ -4,12 +4,7 @@
 // { ok:false, error, code?, params? }）。provider / agent-scope 注册与变更通知
 // 沿用上游机制：全局层接管 + 每个活动 agent scope 内二次注册。
 import { appendFile, rename, rm, stat } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
-import { Worker } from 'node:worker_threads'
-import { spawn } from 'node:child_process'
-import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
-import { isInsideRootResolved, isSameOrDescendant, isValidSegment } from '../paths.js'
+import { isInsideRootResolved } from '../paths.js'
 import { workspaceCwdOfScopeKey } from '../scope/workspace-key.js'
 import {
   state,
@@ -20,16 +15,13 @@ import {
   setSourceRemoved,
   deleteSkill,
   restoreTrash,
-  permanentlyDeleteTrash,
   importSkill,
   importUploadedSkill,
   browseDirectories,
   createSkill,
   updateSkill,
   skillDetail,
-  listProviderCandidates,
   invalidateProviderCandidates,
-  getProviderSkill,
   userRoots,
   projectRoots,
   readManagerState,
@@ -38,11 +30,10 @@ import {
   removeCustomRoot,
   forgetSource,
   logPath,
-  trashRootPath,
 } from './core.js'
 import { watchDirectories } from './dir-watch.js'
 import { registerAgentSkillProviders, externalSkillProvider, type SkillProviderSessionViewOf } from './provider-registration.js'
-import { moveToSystemTrash, permanentlyDeleteTrashSafely } from './system-trash.js'
+import { permanentlyDeleteTrashSafely } from './system-trash.js'
 
 const MAX_LOG_BYTES = 1 << 20
 

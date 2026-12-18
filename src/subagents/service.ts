@@ -10,24 +10,17 @@ import { createRequire } from 'node:module'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomically } from '../memories/index-io.js'
-import { isValidSegment } from '../paths.js'
 import { renameWithRetry, resolveDshHome } from '../skills/core.js'
 // 深度探针与注入通道共用一份实现（口径分叉就会出现"目录说不能、工具却能"的错配）。
 // 方向是 service → context-inject，单向：context-inject 不 import 本模块。
-import { subagentDepthOf } from '../context-inject.js'
 import { listTrashEntries, moveOutOfTrash, moveToTrash, purgeTrashEntry, readTrashEntry } from '../hub.js'
 import { expandUploads, planPersonaImport } from '../imports/upload.js'
 import {
   catalogDepthOf,
-  emptyResultNote,
   parsePersona,
-  renderPersonaPrompt,
-  RESULT_MAX,
-  textOfBlocks,
 } from './persona-parse.js'
-import { decideToolFilter } from './tool-filter.js'
 import { serializePersona, validPersonaName } from './persona-write.js'
-import type { PersonaDoc, SubagentService, ToolFilter } from './persona-types.js'
+import type { PersonaDoc, SubagentService } from './persona-types.js'
 
 // 拆出四层后 subagents/service.js 的公开面照旧（index.ts、ops/sessions.ts、scenes/candidates.ts、
 // subagents/tools.ts 与契约测试都按这个路径引）。

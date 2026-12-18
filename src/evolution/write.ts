@@ -217,8 +217,6 @@ export function titleOf(title: string | undefined): string {
   return truncateToWidth(String(title ?? '').trim(), MAX_AUTO_TITLE_WIDTH)
 }
 
-const cjkOrWord = (s: string): boolean => /\p{L}/u.test(s)
-
 // ── 主流程 ─────────────────────────────────────────────────────────────────
 
 export function createLearner(deps: LearnDeps) {
@@ -344,7 +342,7 @@ export function createLearner(deps: LearnDeps) {
           detail: outcome.detail,
         }
       }
-      return applyOutcome(outcome, req, st, env, config)
+      return applyOutcome(outcome, req, st, env)
     })
   }
 
@@ -429,7 +427,6 @@ export function createLearner(deps: LearnDeps) {
     req: LearnRequest,
     st: EvolutionState,
     env: LearnEnv,
-    config: EffectiveEvolutionConfig,
   ): Promise<LearnResult> {
     const now = new Date()
     const nowIso = now.toISOString()
@@ -544,7 +541,7 @@ export function createLearner(deps: LearnDeps) {
     // ── ⑥ catalog（派生数据：失败记成降级原因，下一次写操作恢复） ──
     // 不再 `.catch()` 兜底：`touchCatalog` 自己把失败记成降级原因并返回，抛不出来；
     // 外面再吞一次只会让"目录没更新"这件事连日志都留不下。
-    await touchCatalog(id, pass, name, req, nowIso)
+    await touchCatalog(id, pass, req, nowIso)
 
     deps.invalidateSnapshot()
     // 日志里不落 `key` 原文：`deriveKey` 取的是正文前三个词，于是这个字段经常就是用户原话的
@@ -703,7 +700,7 @@ export function createLearner(deps: LearnDeps) {
 
     // slot 传 `nextKey`：catalog 的 `key` 是 `memory_manager_note` 反查 slot 的依据，写 `pass.key`
     // 会与文件里的 `auto_key` 分家 —— 下次全量重建又漂回去，期间按 slot 找不到这条。
-    await touchCatalog(targetId, pass, name, req, nowIso, nextStatus, nextKey)
+    await touchCatalog(targetId, pass, req, nowIso, nextStatus, nextKey)
     deps.invalidateSnapshot()
     return {
       ok: true,
@@ -781,7 +778,6 @@ export function createLearner(deps: LearnDeps) {
   async function touchCatalog(
     id: string,
     pass: Extract<GateOutcome, { ok: true }>,
-    name: string,
     req: LearnRequest,
     nowIso: string,
     statusOverride?: string,
@@ -1312,7 +1308,7 @@ export function createLearner(deps: LearnDeps) {
    * "我认下的规则"。一条被反复验证有用的自动记忆，用户会希望它跟着自己换项目也在。
    * 提升不是复制：留在原地会变成两份（一份自动、一份手写），改一份另一份不变。
    */
-  async function promote(id: string, opts: { actor?: 'user' | 'curator' } = {}): Promise<LearnResult | { ok: true; id: string; layer: MemoryLayer; status: 'active'; tier: EvidenceTier; promoted: true }> {
+  async function promote(id: string, _opts: { actor?: 'user' | 'curator' } = {}): Promise<LearnResult | { ok: true; id: string; layer: MemoryLayer; status: 'active'; tier: EvidenceTier; promoted: true }> {
     return deps.withWriteLock(async () => {
       const read = await state.readFresh()
       if (!read.ok) return { ok: false, code: 'state-unreadable', error: read.error }

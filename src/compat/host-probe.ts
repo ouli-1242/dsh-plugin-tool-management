@@ -172,16 +172,6 @@ export function textMatchOf(live: unknown, reference: unknown): boolean | undefi
   }
 }
 
-/**
- * 定义活实例成员的那个原型。沿原型链走，代理、子类实例、跨 realm 对象都能问出真话。
- */
-function prototypeOf(instance: unknown): Record<string, unknown> | undefined {
-  if (instance === null || typeof instance !== 'object') return undefined
-  if (typeof instance === 'function') return instance as unknown as Record<string, unknown>
-  const proto: unknown = Object.getPrototypeOf(instance)
-  return proto !== null && typeof proto === 'object' ? (proto as Record<string, unknown>) : undefined
-}
-
 // 每个能力属主的成员落在哪个官方包 / 类上 —— 「谁定义了这个属主」只在这里回答一次：
 // 下面的活原型查找与对外的静态表都读它，宿主漂移因此只有一个描述处。
 const WORKSPACE_CLASS = { pkg: '@deepseek-ai/dsh-workspace', target: 'WorkspaceRegistry' } as const

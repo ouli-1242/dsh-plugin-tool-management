@@ -7,8 +7,7 @@
 // 错误码与原子改名在 ./core-util.js、预检（读成候选 / 拒符号链 / 临时件 / 替换）在
 // ./import-pipeline.js。想切出去就得先有这三层 —— 否则它们全在 core.ts 里，
 // 搬上传段必然反过来引 core，而 core 的 handlers 又引上传 ⇒ 运行时环。
-import { basename, dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { promises as fs } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { unzipSync } from "fflate";
@@ -353,7 +352,7 @@ export function normalizeUploadPath(input: unknown): UploadPath {
   const directory = raw.endsWith("/");
   const parts = raw
     .split("/")
-    .filter((part, index, all) =>
+    .filter((_part, index, all) =>
       directory && index === all.length - 1 ? false : true,
     );
   if (

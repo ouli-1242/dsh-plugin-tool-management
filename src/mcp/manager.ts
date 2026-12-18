@@ -19,7 +19,7 @@
 
 import { clearRuntimeNote, noteRuntime } from '../compat/runtime-notes.js'
 
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MCP_CLIENT_MODULE, MCP_TOOL_PREFIX, ambiguousServerNames, looksLikeMcpPrefixDrift, serverNameCandidates, splitMcpToolName, toolSchemasOf } from '../host-names.js'
 import { hubPath } from '../hub.js'
@@ -400,7 +400,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
   // 外部能力一次解构成局部名：块内代码是逐字搬来的，保持原样最不容易出错。
   const {
     readJsonFile, readJsonFileStrict, writeJsonFile, ensurePaths, withWriteLock, message,
-    tools, pluginInventory, settings, readPatch, writePatch, memoriesService, wait,
+    tools, pluginInventory, readPatch, writePatch, memoriesService, wait,
   } = deps
 
   // MCP 状态段（注入通道的数据源）由本域自己建：它要的 rows 就是本域的 mcpmRowsWithNotes(false)，
@@ -497,7 +497,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     return (await liveEntry(id)) !== null
   }
 
-  function normalizeRow(r: ManagedRow, level: string, abs: string) {
+  function normalizeRow(r: ManagedRow, level: string, _abs: string) {
     const cfg = r.config || {}
     return {
       id: r.id,
@@ -2033,7 +2033,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
    * `snapshot-export` 走的是不带 dryRun 的老路径，行为不变。
    */
   async function mcpmExport(args?: any): Promise<any> {
-    const p = await ensurePaths()
+    await ensurePaths()
     const list = await mcpmList()
     const rows = (list.rows || []).filter((r: any) => r.level !== 'loader').map((r: any) => ({
       id: r.id,

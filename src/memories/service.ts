@@ -15,7 +15,6 @@ import type {
   RulesIndex,
   SceneMemoryProjection,
   ScenePromptProjection,
-  SceneRecord,
   SceneRow,
 } from './memories-types.js'
 
@@ -70,26 +69,21 @@ export type {
 // 错误约定：业务校验失败返回 { ok:false, error: 中文, code, params? }（与 skills core 一致）；
 // ops 成功返回扁平 { ok:true, ... }，不套 { ok:true, data }。
 
-import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, readdirSync, renameSync, statSync } from 'node:fs'
-import { copyFile, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
+import { copyFile, lstat, mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { isInsideRootResolved, isValidSegment } from '../paths.js'
-import { parseSkillDoc, renameWithRetry, resolveDshHome, rewriteFrontmatterFields, unquote, yamlFieldLines } from '../skills/core.js'
-import { expandUploads, planMemoryImport } from '../imports/upload.js'
-import { normalizePresetId } from '../prompts/preset-id.js'
-import { normalizeArchive, type ModeState, type SceneArchive } from './archive.js'
-import { isValidTrashId, listTrashEntries, moveOutOfTrash, moveToTrash, newTrashId, purgeTrashEntry, readTrashEntry } from '../hub.js'
+import { join, resolve } from 'node:path'
+import { isInsideRootResolved } from '../paths.js'
+import { parseSkillDoc, resolveDshHome, rewriteFrontmatterFields, yamlFieldLines } from '../skills/core.js'
+import { type ModeState, type SceneArchive } from './archive.js'
+import { newTrashId } from '../hub.js'
 // 预算 / 保留场景名 / 段渲染常量（抽到 ./constants.ts：投影函数与本服务共用，
 // 留在这里会让 projection.ts 反向 import 本文件，形成运行时循环依赖）。
 import {
-  ATTACHMENT_LIST_MAX, bundleDocName, byteLen, DEFAULT_GROUP_ORDER, DEFAULT_MAX_BYTES, DEFAULT_ORDER,
-  DROPPED_HEADING, GLOBAL_SCENE, GLOBAL_SCENE_LABEL, INDEX_VERSION, INLINE_BODY_MAX, LEGACY_BUNDLE_DOC,
-  MAX_ATTACH_ENTRIES, MAX_ATTACH_ENTRY_BYTES, MAX_ATTACH_TOTAL_BYTES, MAX_DESCRIPTION_LENGTH,
-  MAX_DIRECTORIES, MAX_ENTRIES, MAX_GROUP_SEGMENT_LENGTH, MAX_SOURCE_DEPTH,
-  SCENE_CATALOG_MAX_BYTES, SCENE_MEMORY_NOTE, SCENE_MEMORY_NOTE_PARTIAL, SEGMENT_RULE_HINT, SHARED_GROUP, SNAPSHOT_TTL_MS,
-  TRUNCATION_MARKER, isValidGroupPath, isValidGroupSegment, message, MEMORIES_TRASH_DIR, fail,
+  bundleDocName, byteLen, DEFAULT_MAX_BYTES, GLOBAL_SCENE, LEGACY_BUNDLE_DOC,
+  SCENE_CATALOG_MAX_BYTES, SCENE_MEMORY_NOTE, SCENE_MEMORY_NOTE_PARTIAL, SHARED_GROUP, SNAPSHOT_TTL_MS,
+  isValidGroupPath, isValidGroupSegment, MEMORIES_TRASH_DIR, fail,
 } from './constants.js'
 // 对外契约保持在原路径：本文件此前直接 export 这两个，index.ts 等已按此 import。
 export { GLOBAL_SCENE, GLOBAL_SCENE_LABEL } from './constants.js'
@@ -98,14 +92,11 @@ export { isValidGroupSegment, isValidGroupPath, MEMORIES_INDEX_FILE, MEMORIES_TR
 export { parseModeState } from './index-io.js'
 // 投影 / 渲染纯函数（抽到 ./projection.ts）：索引 → 界面与注入看到的那份文本。
 import {
-  attachmentLine, attachmentNamesSync, attachmentSummarySync, collapseActiveForNewScene,
-  compareSceneBuckets, enabledSceneOf, ensureSceneRecords,
-  bodyBlock, memoryBlock, normalizeActive, resolveActiveScenes, sceneHeading, sceneLabel,
+  enabledSceneOf, normalizeActive, resolveActiveScenes, sceneLabel,
   sceneOf, sceneOrderOf, signatureOfIndex,
 } from './projection.js'
 // 索引 IO 组与发现/快照组（抽出）。
-import { writeFileAtomically, writeFileAtomicBinary, isIndexQuarantined, readIndex, readIndexSync, writeIndex, repairFromQuarantine, sceneRecordOf, normalizeScenePromptId, pathExists, isAbsentError } from './index-io.js'
-import type { SceneIndexEntry, RuleIndexEntry, GroupIndexEntry } from './index-io.js'
+import { writeFileAtomically, isIndexQuarantined, readIndex, readIndexSync, writeIndex, repairFromQuarantine, isAbsentError } from './index-io.js'
 import { deriveFromDoc, projectRule, relocateLegacyLayout, buildSnapshot, probeSceneFilesSync, renderSceneCatalog, renderSceneMemory, renderWorkspaceMemory } from './snapshot.js'
 import { buildCatalog, catalogPathOf } from './catalog.js'
 import { autoNotesRootOf, migrateLegacyAutoNotes } from '../evolution/notes.js'
@@ -142,7 +133,7 @@ export const PRESETS_DIR = 'prompts'
 
 
 /** 记忆域服务门面：索引、场景档案、注入用的投影读口与迁移都在这里。 */
-export function createMemoriesService(ctx: any, deps: MemoriesDeps): MemoriesService {
+export function createMemoriesService(_ctx: any, deps: MemoriesDeps): MemoriesService {
   // 仅测试注入绝对路径；生产按 $DSH_HOME 解析（与核心技能目录同源）。
   // v0.4：全部落到 $DSH_HOME/tool-management/ 一个目录内（memories/ + scenes/ + 侧车），
   // 旧的 $DSH_HOME/scene-memory 与更旧的 $DSH_HOME/rules 由 relocateLegacyLayout() 搬入。

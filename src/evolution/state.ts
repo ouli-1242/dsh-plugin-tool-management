@@ -16,7 +16,6 @@
 //     坏的原文会先备份到 `evolution/state.json.corrupt-<ts>`，正文文件一个不动。
 
 import { copyFile, mkdir, readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
 import { hubPath } from '../hub.js'
 import { writeFileAtomically } from '../memories/index-io.js'
 import type { JsonFileRead } from '../mcp/disabled-tools.js'

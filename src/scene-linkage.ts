@@ -10,7 +10,6 @@
 import type { createArchiveEngine } from './memories/archive-engine.js'
 import type { createMemoriesService } from './memories/service.js'
 import type { buildQuickPromptOps } from './ops/quick-prompts.js'
-import type { createSubagentCatalog } from './subagents/catalog.js'
 import type { createSubagentService } from './subagents/service.js'
 import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
 

@@ -173,33 +173,6 @@
             }).catch(function (e) { loadSceneSettings(); setResult({ ok: false, text: errMsg(e) }) })
           }
           /**
-           * 切场景的结果提示：宿主会把场景绑定的提示词**写进 `~/.dsh/AGENTS.md`**，
-           * 因此必须如实说清写没写、写的是哪份、或者为什么没写成。
-           */
-          function agentsMdNote(res) {
-            var sync = res && res.agentsMd
-            if (!sync) return ''
-            var note = ''
-            if (sync.error) note += ' · ' + t('scenes.agents.note.error', { reason: String(sync.error) })
-            else if (sync.applied) note += ' · ' + t('scenes.agents.note.applied', { id: String(sync.applied) })
-            else if (sync.restored) note += ' · ' + t('scenes.agents.note.restored')
-            // 「基线快照没能写入」与「AGENTS.md 有没有写」是两件事：前者是**切进去了但退不回来**，
-            // 必须单独说，否则用户以为还能退出场景恢复原样（审查 F14）。
-            if (sync.baselineError) note += ' · ' + t('scenes.agents.note.baselineLost', { reason: String(sync.baselineError) })
-            return note
-          }
-          // ── 场景启用：**除「全局」外同时只能启用一个**（用户裁定）──
-          // 空数组 = 全部关闭（只留恒常的 `_shared` 与 `global`）；服务端也会拒绝多个。
-          function setActiveScenes(names) {
-            if (busy) return
-            setBusy(true); setResult(null)
-            apiCall('rules-set-active', { scenes: names }).then(function (res) {
-              setBusy(false)
-              if (res && res.ok) { setResult({ ok: !(res.agentsMd && (res.agentsMd.error || res.agentsMd.baselineError)), text: t('memory.result.active') + agentsMdNote(res) }); refresh(true); syncScopeBar() }
-              else setResult({ ok: false, text: translateError(t, res) })
-            }).catch(function (e) { setBusy(false); setResult({ ok: false, text: errMsg(e) }) })
-          }
-          /**
            * 场景开关（P6）：**唯一入口**。
            *
            * 开 = 进入该场景：应用档案（MCP/技能双向切换）+ 启用场景（提示词绑定生效 + 记忆范围收窄）；
@@ -2233,7 +2206,6 @@
                     : React.createElement('div', { key: 'scenes', className: 'dsm-scenes' }, orderedScenes.map(function (scene) {
                 var name = scene.name
                 var label = sceneLabel(data.scenes, name) || name
-                var archive = data.archives[name]
                 // 全局已被上面的 presetScenes 过滤掉，这里只会遇到可切换的预设；
                 // 历史保留场景 `_shared`（「常开」）仍然恒定注入，所以不给开关也不给删除。
                 var locked = scene.shared === true

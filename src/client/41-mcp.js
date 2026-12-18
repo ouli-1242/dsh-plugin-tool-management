@@ -1595,7 +1595,6 @@
           // 也无妨 —— 它们在会话层里不该显示覆盖值，重取正好把上一层的残留清掉。
           React.useEffect(function () { refresh() }, [scopeState.sessionId, scopeState.revision])
 
-          var cur = state.current
           // 场景接管基线时（scenePrompt 指向某个启用场景的绑定），提示词页的「应用」只对
           // 场景绑定的那一份可用：应用别的预设会绕过场景绑定，造成「场景页显示 A、实际注入 B、
           // A 不能删而 B 能删」这类各说各话的状态（用户实测）。同一份 = 「重新应用」
@@ -2529,7 +2528,7 @@
               requirement: t('upload.req.prompt'),
               requirementTitle: [t('upload.requirement.prompt.1'), t('upload.requirement.prompt.2'), t('upload.requirement.prompt.3')].join('\n'),
               onClose: function () { setImportOpen(false); setImportResult(null) },
-              onSubmit: function (entries, files) { doImportFiles(files) },
+              onSubmit: function (_entries, files) { doImportFiles(files) },
             }) : null,
             // 快捷提示词的编辑：正文直接来自列表（`quickprompt-list` 连正文一起回），
             // 不像预设那样还要再发一次 read。

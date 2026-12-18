@@ -23,7 +23,7 @@
 //   - **配额**：只对 session 50 / scene 100 生效，而这两层正是废弃的那两层。
 
 import { readFile, stat } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 import type { MemoryLayer } from '../memories/constants.js'
 import type { EvolutionStateStore } from './state.js'
 import type { EpisodeStore } from './episodes.js'

@@ -6,15 +6,14 @@
 // 为什么与快照分两层：发现是「读外面进来的东西」（官方技能目录、AGENTS.md、旧布局），
 // 快照是「记下当前场景长什么样并写回索引」。两者各自演化的方向不同 —— 前者跟着**来源形状**
 // 变，后者跟着**索引字段**变。
-import { readdirSync, statSync } from 'node:fs'
-import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { parseSkillDoc, resolveDshHome, unquote } from '../skills/core.js'
-import { MAX_SOURCE_DEPTH, MAX_DIRECTORIES, MAX_ENTRIES, DEFAULT_ORDER, DEFAULT_GROUP_ORDER, GLOBAL_SCENE, TRUNCATION_MARKER, DROPPED_HEADING, LEGACY_BUNDLE_DOC, bundleDocName, SEGMENT_RULE_HINT, SHARED_GROUP, isReservedGroup, byteLen, message, isValidGroupSegment } from './constants.js'
-import { ensureSceneRecords, resolveActiveScenes, signatureOfIndex, sceneLabel, sceneHeading, sceneLine, compareSceneBuckets, memoryBlock } from './projection.js'
-import { isIndexQuarantined, readIndex, writeIndex, pathExists, readFileOrThrowSync, isAbsentError } from './index-io.js'
+import { statSync } from 'node:fs'
+import { cp, lstat, mkdir, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { resolveDshHome, unquote } from '../skills/core.js'
+import { MAX_SOURCE_DEPTH, MAX_DIRECTORIES, MAX_ENTRIES, DEFAULT_ORDER, GLOBAL_SCENE, LEGACY_BUNDLE_DOC, bundleDocName, SEGMENT_RULE_HINT, isReservedGroup, message, isValidGroupSegment } from './constants.js'
+import { pathExists } from './index-io.js'
 import type { RuleIndexEntry } from './index-io.js'
-import type { Rule, GroupRow, SceneMemoryProjection, RulesIndex, SceneMemoryFile } from './service.js'
+import type { Rule } from './service.js'
 
 /** 路径同一性比较用的归一化键：Windows 大小写不敏感，其余平台原样。 */
 export const identity = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p)
@@ -230,13 +229,6 @@ function scalarOf(v: unknown): string | undefined {
   if (v == null) return undefined
   const s = unquote(String(v)).trim()
   return s === '' ? undefined : s
-}
-
-/** frontmatter 标量 → 有限数字；解析不了返回 undefined（不抛，也不当 0）。 */
-function numberOf(v: unknown): number | undefined {
-  if (v == null) return undefined
-  const n = Number(unquote(String(v)))
-  return Number.isFinite(n) ? n : undefined
 }
 
 /** 由文档派生名字、绑定等字段（声明值优先，缺省时从正文推）。 */

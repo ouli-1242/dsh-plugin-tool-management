@@ -22,21 +22,13 @@ import {
 } from "node:path";
 import {
   promises as fs,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  copyFileSync,
-  rmSync,
-  statSync,
 } from "node:fs";
-import { createRequire } from "node:module";
-import { createHash, randomUUID } from "node:crypto";
-import { unzipSync } from "fflate";
+import { randomUUID } from "node:crypto";
 import {
   discoverReadonlyEntries,
   validDiscoveryName,
 } from "./readonly-discovery.js";
-import { isSameOrDescendant, isValidSegment } from "../paths.js";
+import { isSameOrDescendant } from "../paths.js";
 // 回收站条目 id（与 hub / 记忆 / 人设 / 场景 / 提示词共用一个生成器）。不能引 `../hub.js` ——
 // 那边引了本文件的 resolveDshHome，引回去就是环；所以生成器放在 `../trash-id.js` 这一叶上。
 import { newTrashId } from "../trash-id.js";
@@ -46,47 +38,16 @@ import type {
   EntryLocation,
   EntryPathTarget,
   FailureResult,
-  ImportCandidate,
-  ImportConflict,
-  ImportFailure,
-  ImportImported,
-  ImportOptions,
-  ImportPending,
-  ImportSkipped,
-  ImportSourceRef,
   LogFn,
-  ManagerState,
-  ManagerStateDocument,
-  ManagerStateReadResult,
-  MarkWinnersOptions,
-  ProjectRootProbe,
   ProjectSource,
-  ProjectSourceCommon,
   ProviderCandidate,
   RenameOptions,
   RootInput,
-  RootedEntry,
-  ScanOptions,
   ScanResult,
-  SkillDiagnostic,
-  SkillDoc,
   SkillEntry,
-  SkillPolicy,
   SkillSource,
-  SkillSummary,
   SkillToggleResult,
-  SkillWarning,
-  SourceAnalysis,
-  StateItem,
-  StateProject,
-  StateResult,
-  StateRoot,
-  StateSkill,
-  StateSummary,
   TrashMetadata,
-  TrashRestoreResult,
-  TrashRootMetadata,
-  UploadPath,
   WritableRootResult,
   WriteOptions,
 } from "./core-types.js";
@@ -94,9 +55,7 @@ import {
   OFFICIAL_SOURCE_KEY,
   officeKitApplies,
   officialOfficeRuntimeSection,
-  officialSkillRoot,
 } from "./official.js";
-import { resolveAgentsHome, resolveDshHome } from "./homes.js";
 import { parseSkillDoc, toKebab, unquote } from "./frontmatter.js";
 
 // 拆出去的公开函数照旧挂在 core.js 上（tools/skills.ts 引 toKebab，memories/* 与 ops/memory.ts
@@ -141,7 +100,6 @@ export { importSkill, importUploadedSkill } from "./upload-pipeline.js";
 export { listTrash, permanentlyDeleteTrash, readTrashMetadata, restoreTrash } from "./skill-trash.js";
 import {
   checkedWritableRootDefinition,
-  listTrash,
   movePathWithFallback,
   safeExistingEntryPaths,
   trashRootMetadata,
@@ -169,7 +127,6 @@ import {
   entryOf,
   groupLoadableSkillsByName,
   isInsideResolvedRoot,
-  state,
   readManagerState,
   scanDeduplicatedRoots,
   writeFileAtomically,
@@ -177,8 +134,6 @@ import {
 } from "./manager-state.js";
 
 import {
-  importSkill,
-  importUploadedSkill,
   KEBAB_RE,
   normalizeUploadPath,
   pathsOverlap,
@@ -187,11 +142,9 @@ import {
 } from "./upload-pipeline.js";
 import {
   customRootKey,
-  dshRootPath,
   isDefaultSkillSource,
   managerHomePath,
   managerStatePath,
-  overlapsUserSkillRoot,
   projectIdentity,
   projectRoots,
   projectSourceSafe,
@@ -199,26 +152,16 @@ import {
   resolvedPath,
   rootByKey,
   rootDefinition,
-  skillCreateRootPath,
   trashRootPath,
   userRoots,
 } from "./skill-roots.js";
 // 导入预检链路（来源读成候选 / 拒符号链 / 临时件拷贝 / 原子替换）剥到
 // ./import-pipeline.js。那一层只向下引 core-util.js、不回引本文件，所以这一侧引它是单向的。
 import {
-  analyzeSource,
-  collectCandidates,
-  MAX_SOURCE_DEPTH,
-  preflightCandidates,
-  replaceWithCopy,
-} from "./import-pipeline.js";
-import {
-  attachCode,
   codedError,
   entryPath,
   lstatOrNull,
   renameWithRetry,
-  MAX_ENTRY_NAME_LENGTH,
   pathIdentity,
   temporaryPath,
   TRANSIENT_RENAME_CODES,
@@ -608,12 +551,6 @@ function reservedSourceError(
 /** 即使末级路径尚不存在，也解析最近既存祖先中的链接，供权限域重叠判断。 */
 
 /** 两个路径重叠时，覆盖导入可能删除自身来源，必须拒绝。 */
-
-/** 预解析技能根后的根内校验，供逐条目扫描复用同一次 realpath，减少重复 IO。 */
-
-function isDshRoot(root: unknown): boolean {
-  return typeof root === "string" && resolve(root) === resolve(dshRootPath());
-}
 
 /** rename 跨盘返回 EXDEV 时：先完整复制，再在源盘原子隐藏源条目，最后清理隐藏副本。 */
 

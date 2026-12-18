@@ -7,11 +7,9 @@
 // ../paths.js，**不回引 core.js** —— 所以 core.js 反过来引它是单向的，加载图无环。
 // 留在 core.ts 里时，任何想把上传/导入段搬出去的尝试都会撞到这个环上（试过一回，
 // 判给不做就是这个原因）。
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promises as fs } from "node:fs";
-import { createHash } from "node:crypto";
 import { attachCode, codedError, lstatOrNull, renameWithRetry, temporaryPath } from "./core-util.js";
-import { isInsideRootResolved } from "../paths.js";
 import { toKebab } from "./frontmatter.js";
 import type {
   ImportCandidate,

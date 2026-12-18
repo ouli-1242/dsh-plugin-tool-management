@@ -1408,7 +1408,7 @@
             scheduleSlashScrollRestore()
             return items
           },
-          header(session, req) {
+          header(_session, req) {
             const query = req.query || ''
             if (query.indexOf('/') < 0) return undefined
             // 这里用**不带 scope** 的域表：只需要 token 与 label，与哪一层无关（header 是同步的，
@@ -1569,7 +1569,7 @@
             })
             return stayCleared(domain.token + '/', true)
           },
-          async matchEnter(session, line) {
+          async matchEnter(_session, line) {
             // 只认领"整行就是半个 token"这一种：`/tool-skill 帮我…` 后面还跟着正文时不拦，
             // 那是用户在写字，不是手滑按了回车。
             const trimmed = String(line || '').trim()
@@ -1687,7 +1687,7 @@
             // 不带 `continue`：菜单关掉、正文留在草稿里（宿主替换的是整个 `/qp-xxx` token）。
             return { text: body }
           },
-          async matchEnter(session, line) {
+          async matchEnter(_session, line) {
             const trimmed = String(line || '').trim()
             if (trimmed.indexOf('/qp-') !== 0 || /\s/.test(trimmed)) return undefined
             showPluginToast(t('slash.err.pick'), 'err')

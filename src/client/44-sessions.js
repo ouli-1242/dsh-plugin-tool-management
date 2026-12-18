@@ -74,7 +74,7 @@
            * 插件会顺带把工作区重新登记并把会话挂回（`ensureWorkspaceAccounting`），
            * 这属于写宿主状态，必须如实告诉用户；没有变化时返回 null（不打扰）。
            */
-          function restoreNotice(res, count) {
+          function restoreNotice(res, _count) {
             var ws = res && res.workspace
             if (!ws) return null
             var attached = (ws.attached || []).length
@@ -552,7 +552,7 @@
                   }),
                   importWsOptions.length ? null : React.createElement('p', { className: 'dsm-help' }, t('hist.import.workspace.none')))),
               onClose: function () { setImp(null) },
-              onSubmit: function (entries, files) { doImportFiles(files) },
+              onSubmit: function (_entries, files) { doImportFiles(files) },
             }) : null,
             // 导出弹窗（0.18.5）：字段从五行压成三行（格式｜导出内容 一行、会话范围｜工作区
             // 一行），整块包进 .dsm-export-form 让列表吃掉剩下的高度。范围和工作是两个正交

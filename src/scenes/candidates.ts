@@ -20,7 +20,6 @@ import { MCP_TOOL_PREFIX, toolSchemasOf } from '../host-names.js'
 import { serverNameCandidates, type McpToolNameParts } from '../host-names.js'
 import { presetRosterOf } from '../compat/preset-reach.js'
 import { combinePresence, injectionFactsOf, readCompositionFacts, readCompositionText, readPatchCarrierPresence } from '../compat/preset-reach.js'
-import { decideToolFilter, type ToolFilterDecision } from '../subagents/service.js'
 
 /** 本文件需要的外部能力。 */
 export interface CandidateDeps {

@@ -212,7 +212,7 @@ export function buildScopeOps(deps: ScopeOpsDeps): Record<string, (args: any) =>
     try { return deps.sceneArchiveOf(scope.scene) } catch { return undefined }
   }
   /** 确保基线在（进入 / 退出前调）。返回这次新捕获的那份；已有 / 失败返回 null。 */
-  async function ensureBaseline(sessionId: string, current: SessionScope | undefined): Promise<SessionBaseline | null> {
+  async function ensureBaseline(current: SessionScope | undefined): Promise<SessionBaseline | null> {
     if (current?.baseline !== undefined && current.baseline.capturedAt !== undefined) return null
     if (deps.captureBaseline === undefined) return null
     try { return await deps.captureBaseline() } catch { return null }
@@ -387,7 +387,7 @@ export function buildScopeOps(deps: ScopeOpsDeps): Record<string, (args: any) =>
           if (!exists) return { ok: false, error: `没有这个场景：${wanted}（场景名以场景页为准）` }
         }
         const current = await deps.store.scopeOf(sessionId)
-        const baseline = await ensureBaseline(sessionId, current)
+        const baseline = await ensureBaseline(current)
         if (wanted === null) {
           // 退出场景：下层换成基线（会话创建时的样子；记不到基线时如实降级为"跟随全局"）。
           const res = await deps.store.mutate(sessionId, (cur) => {

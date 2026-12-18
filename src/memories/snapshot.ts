@@ -9,13 +9,12 @@
 // 对 service.ts 只做 type-only 引用（`import type`），避免与它形成运行时循环依赖。
 
 import { readdirSync, statSync } from 'node:fs'
-import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { parseSkillDoc, resolveDshHome, unquote } from '../skills/core.js'
-import { MAX_SOURCE_DEPTH, MAX_DIRECTORIES, MAX_ENTRIES, DEFAULT_ORDER, DEFAULT_GROUP_ORDER, GLOBAL_SCENE, TRUNCATION_MARKER, DROPPED_HEADING, SCENE_MEMORY_NOTE, SCENE_MEMORY_NOTE_PARTIAL, WORKSPACE_MEMORY_NOTE, WORKSPACE_MEMORY_NOTE_PARTIAL, LEGACY_BUNDLE_DOC, bundleDocName, SEGMENT_RULE_HINT, SHARED_GROUP, WORKSPACE_GROUP_PREFIX, SESSION_GROUP_PREFIX, LEGACY_AUTO_GROUP, WORKSPACE_MEMORY_HEADING, isReservedGroup, byteLen, message, isValidGroupSegment } from './constants.js'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { parseSkillDoc } from '../skills/core.js'
+import { MAX_SOURCE_DEPTH, MAX_DIRECTORIES, MAX_ENTRIES, DEFAULT_ORDER, DEFAULT_GROUP_ORDER, GLOBAL_SCENE, TRUNCATION_MARKER, DROPPED_HEADING, SCENE_MEMORY_NOTE, SCENE_MEMORY_NOTE_PARTIAL, WORKSPACE_MEMORY_NOTE, WORKSPACE_MEMORY_NOTE_PARTIAL, LEGACY_BUNDLE_DOC, bundleDocName, SHARED_GROUP, WORKSPACE_GROUP_PREFIX, SESSION_GROUP_PREFIX, LEGACY_AUTO_GROUP, WORKSPACE_MEMORY_HEADING, isReservedGroup, byteLen, message, isValidGroupSegment } from './constants.js'
 import { ensureSceneRecords, resolveActiveScenes, signatureOfIndex, sceneLabel, sceneHeading, sceneLine, compareSceneBuckets, memoryBlock } from './projection.js'
-import { isIndexQuarantined, readIndex, writeIndex, pathExists, readFileOrThrowSync, isAbsentError } from './index-io.js'
-import type { RuleIndexEntry } from './index-io.js'
+import { isIndexQuarantined, readIndex, writeIndex, readFileOrThrowSync, isAbsentError } from './index-io.js'
 import type { Rule, GroupRow, SceneMemoryProjection, RulesIndex, SceneMemoryFile } from './service.js'
 
 // 来源发现与投影（扫目录读成条目 / frontmatter 投成规则 / 老布局搬家）整段搬到
@@ -32,9 +31,7 @@ export type { DerivedFields, DiscoveredEntry, ParsedSkillDoc } from './discovery
 import {
   deriveFromDoc,
   discover,
-  identity,
   projectRule,
-  relocateLegacyLayout,
 } from './discovery.js'
 import type { DiscoveredEntry, ParsedSkillDoc } from './discovery.js'
 

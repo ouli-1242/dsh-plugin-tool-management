@@ -73,17 +73,13 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { PresetInjectionFacts } from './compat/preset-reach.js'
 import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
 import {
-  CARRIER_FACT_OF,
-  DEFAULT_INJECT_SETTINGS,
   domainOfTool,
   effectiveInjectDomains,
   hasPresetDomainSelection,
   INJECT_DOMAIN_KEYS,
   INJECT_KIND_OF,
-  type CatalogCaps,
   type InjectDomain,
   type InjectDomainKey,
-  type InjectForm,
   type InjectSettings,
   type InjectSourceFile,
 } from './context-inject-contract.js'

@@ -6,13 +6,7 @@ import { sessionDir } from "@deepseek-ai/dsh-spill-local";
 import { trackTombstone } from "./tombstone.js";
 import {
 	archivedBatchTargetSchema,
-	archivedSessionMetadataSchema,
 	archivedSetSchema,
-	archivedWorkspaceBatchSchema,
-	deletedBatchSchema,
-	deletedSchema,
-	sessionIdSchema,
-	unarchivedBatchSchema,
 	workspaceIdSchema,
 } from "./archive-schemas.js";
 import { workspaceBaseName, workspacePathKey } from "./path-key.js";

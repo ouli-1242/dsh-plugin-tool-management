@@ -214,7 +214,7 @@ export type LoaderTokenWrite =
  * @param line - 要写入的整行（含缩进）；`null` = 删除该键。
  */
 function rewriteConfigKey(content: string, key: string, value: string | null, pluginId: string): LoaderTokenWrite {
-  const { lines, start, end, indent, configAt, configEnd, configUnrecognised, configDuplicated } = locate(content, pluginId)
+  const { lines, start, indent, configAt, configEnd, configUnrecognised, configDuplicated } = locate(content, pluginId)
   if (start < 0) return { found: false }
   // 写之前先自检：这两种形状一旦落盘就是"DSH 下次起不来"（官方 js-yaml 对重复映射键 throw），
   // 而"设置令牌"是界面上一次点击触发的 —— 宁可拒绝并说明，也不产出一个坏文件。

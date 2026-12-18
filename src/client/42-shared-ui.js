@@ -25,7 +25,7 @@
         }
 
     function translateError(t, payload) {
-      // HTTP 层抛的 Error 还带 code/params（见 parseApiResponse），声明里没有这两个字段。
+      // HTTP 层抛的 Error 还带 code/params，声明里没有这两个字段。
       if (payload instanceof Error && !(/** @type {any} */ (payload)).code) return payload.message;
       if (payload && typeof payload === "object") {
         if (payload.code) { var params = Object.assign({}, payload.params || {}); if (params.action) params.action = translateOrFallback(t, "action." + params.action, params.action); var translated = t(payload.code, params); if (typeof translated === "string" && translated !== payload.code) return translated; }
@@ -33,7 +33,6 @@
       }
       return String(payload == null ? "" : payload);
     }
-    function parseApiResponse(response) { return response.json().catch(function () { var error = /** @type {any} */ (new Error("non-json response")); error.code = "error.proto.nonJson"; error.params = { status: response.status }; throw error; }).then(function (payload) { if (!response.ok || payload.ok === false) throw payload; return payload.data; }); }
     var OP_BY_PATH = { "/state": "skill-state", "/enable": "skill-enable", "/disable": "skill-disable",
   "/prefer": "skill-prefer", "/unprefer": "skill-unprefer",
   "/source-enable": "skill-source-enable", "/source-disable": "skill-source-disable",
@@ -210,7 +209,6 @@ function enabledMemoryCount(rules) {
     }
     function normalizeSkillQuery(query) { return String(query == null ? "" : query).trim().toLowerCase(); }
     function matchSkillQuery(skill, query) { var q = normalizeSkillQuery(query); if (!q) return true; return [skill.name, skill.declaredName, skill.description, skill.kind, skill.kindLabel, skill.statusLabel, skill.rootKey, skill.rootLabel].some(function (value) { return String(value == null ? "" : value).toLowerCase().includes(q); }); }
-    function filterSkills(list, options) { var rootKey = options && options.rootKey != null ? options.rootKey : ""; return list.filter(function (skill) { return (!rootKey || skill.rootKey === rootKey) && matchSkillQuery(skill, options && options.query); }); }
     /**
      * 提示词页与子智能体页的搜索匹配（只匹配 id/名 + 描述）。
      *
@@ -223,8 +221,6 @@ function enabledMemoryCount(rules) {
     // 技能页主列表：去掉没有技能的项目级空壳，以及**已被移除**的来源（它们单独一组显示，
     // 在那里可以「恢复读取」）。项目根与已移除根都不参与「全部来源」筛选。
     function visibleSkillRoots(roots) { return (roots || []).filter(function (root) { if (root.removed === true) return false; return root.scope !== "project" || (root.skills || []).length > 0; }); }
-    /** 已移除的来源（不在主列表里，但要让用户看得到并恢复）。 */
-    function removedSkillRoots(roots) { return (roots || []).filter(function (root) { return root.removed === true; }); }
     var MAX_UPLOAD_ARCHIVE_BYTES = 32 << 20, MAX_UPLOAD_ENTRY_BYTES = 32 << 20, MAX_UPLOAD_TOTAL_BYTES = 64 << 20, MAX_UPLOAD_ENTRIES = 1000;
     /**
      * 注入段里"模型实际能看到多长"的截断长度，同时当输入框的 `maxLength` 与字数计数的分母
@@ -630,7 +626,6 @@ function enabledMemoryCount(rules) {
         if (!open) return undefined
         measure()
         function close(event) { if (!wrapRef.current || !wrapRef.current.contains(event.target)) setOpen(false) }
-        function onKey(event) { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); if (triggerRef.current) triggerRef.current.focus() } }
         document.addEventListener('pointerdown', close)
         window.addEventListener('resize', measure)
         window.addEventListener('scroll', measure, true)
@@ -844,15 +839,6 @@ function enabledMemoryCount(rules) {
     /* ── 勾选列表原语（场景档案编辑器 / 人设工具选择器 / 任何「多选一组条目」的地方共用）────
        原先这套排版只在 ScenesPage 内部，人设的工具选择器要么复制一份、要么写成裸 input；
        现在提到模块作用域，页面之间才可能真正长得一样。 */
-    /** 段卡片：标题栏 + 固定高度滚动体（高度不随内容增减变化，弹窗不跳）。 */
-    function seg(props) {
-      return h('div', { className: 'dsm-seg' },
-        h('div', { className: 'dsm-seg-head' },
-          h('span', { className: 'dsm-seg-title' }, props.title),
-          h('span', { className: 'dsm-seg-count' }, props.count),
-          h('div', { className: 'dsm-seg-actions' }, props.actions)),
-        props.body)
-    }
     /**
      * 回收站保留期选择器（0.19.1）。
      *

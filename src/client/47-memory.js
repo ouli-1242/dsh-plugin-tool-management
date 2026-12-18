@@ -40,9 +40,6 @@
           var imps = React.useState('global')
           var importScene = imps[0], setImportScene = imps[1]
           // 新建场景弹窗与场景建/删已移至「场景」页（ScenesPage）。
-          // 记忆回收站：true = 打开本页那一个回收站（42-shared-ui.js 的 TrashModal）。
-          var trs = React.useState(false)
-          var trash = trs[0], setTrash = trs[1]
           // D14：导出弹窗的状态（busy + 结果）。刻意不复用本页的 `result`：
           // 那个是页面级回执（会自动消失），导出结果只该出现在弹窗里。
           var exs = React.useState(null)
@@ -258,7 +255,7 @@
           // （场景建/删也已移至 ScenesPage；场景启停开关同）
           // ── 记忆回收站（rules-remove 移入 / rules-restore 恢复 / rules-trash-remove 永久删除）──
           // 清单加载与恢复/永久删除/批量都在共享 TrashModal（42-shared-ui.js）内部完成；
-          // 本页只管开关弹窗（`trash` = true）与写操作后的数据重读。
+          // 本页只管开关弹窗（`modal.type === 'trash'`）与写操作后的数据重读。
           function openTrash() { setModal({ type: 'trash' }) }
           // ── 单条记忆启停（索引层开关，不改文件；停用的记忆仍留在磁盘上）──
           function toggleRule(rule) {
@@ -526,7 +523,7 @@
           // 分桶 / 过滤 / 排序只在数据或（防抖后的）搜索词、场景筛选变化时重算（实现与理由
           // 见组件上方的 `memoryView`）：开关、弹窗、编辑器输入这些重渲染不再重扫全表。
           var view = React.useMemo(function () { return memoryView(data, q, sceneFilter, curWorkspace, t) }, [data, q, sceneFilter, curWorkspace && curWorkspace.group, curWorkspace && curWorkspace.label])
-          var buckets = view.buckets, order = view.order
+          var buckets = view.buckets
           var sceneOptions = view.sceneOptions, sceneChoices = view.sceneChoices
           var createTargets = view.createTargets || { levels: [], workspace: [], scene: sceneChoices, kindOf: function () { return 'scene' } }
           // 「新建记忆」当前选中的层级：跟随 `editor.group` 反推，不另存一份状态 ——
@@ -541,7 +538,7 @@
             else next = (createTargets.scene[0] || {}).value || ''
             setEditor(Object.assign({}, editor, { group: next }))
           }
-          var filtering = view.filtering, visibleBuckets = view.visibleBuckets, hasAnyRule = view.hasAnyRule
+          var visibleBuckets = view.visibleBuckets, hasAnyRule = view.hasAnyRule
           // 名称 = .md 文件名（单个路径段，不是路径）：用 segment 校验器，与宿主逐字对齐。
           // 中文等任意 Unicode 都合法（`站会流程` → `站会流程.md`）。
           // 未输入时不标红/不报「不合法」——一打开弹窗就飘红会让人以为中文名被拒；
@@ -715,7 +712,6 @@
             var bucket = buckets[name] || { name: name, meta: null, rules: [] }
             var meta = bucket.meta || { name: name, count: 0, active: true, shared: false, label: null }
             var isShared = meta.shared === true
-            var isGlobal = meta.global === true || name === 'global'
             var isOrphan = name === '' && !bucket.meta
             // 默认展开与否跟着「这个场景启没启」走（用户 2026-10-16）：没启用的场景一屏摊开
             // 只是噪音，启用的那条才要一眼能改。用户手动点过的那一格以手动为准（表里有值），

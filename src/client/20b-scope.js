@@ -401,12 +401,12 @@
      * 与 `translateOrFallback` 收 `t` 为参是同一条纪律。
      */
     var scopeDeps = {
-      t: function (k, p) { return k },
+      t: function (k, _p) { return k },
       currentSessionId: function () { return '' },
       /** 订阅宿主会话列表 / 工作区记账（归档 / 恢复 / 起标题后下拉要跟着变）；返回取消函数。 */
-      subscribeSessionList: function (fn) { return null },
+      subscribeSessionList: function (_fn) { return null },
       /** 提示条（修复结果用）；缺省不弹。参数须与 `showPluginToast` 同形，供 checkJs 推断。 */
-      toast: function (text, kind) {},
+      toast: function (_text, _kind) {},
     }
     function configureScopeDeps(next) {
       scopeDeps = Object.assign({}, scopeDeps, next || {})
@@ -836,10 +836,6 @@
       setScopeState({ warning: text, writeError: null })
       return res
     }
-    /** 写回执里的**警告**（0.21.2）：进入场景 / 拨开开关时，服务端可能顺手把资源按租约拉起来。 */
-    function scopeNoteWarnings(res) {
-      scopeNoteResult(res)
-    }
     /** 清掉那条警告（用户点掉 / 切层 / 下一次没有警告的写入）。 */
     function scopeClearWarning() {
       if (scopeState.warning !== null) setScopeState({ warning: null })
@@ -902,8 +898,7 @@
      *
      * 会话层额外给一句说明（设计里最容易被误解的地方）：改的是**看到什么**，不是运行时。
      */
-    function ScopeBar(props) {
-      var t = props.t
+    function ScopeBar() {
       var snap = React.useSyncExternalStore(subscribeScope, scopeSnapshot, scopeSnapshot)
       // 修复是破坏性动作：第一次点只切到「确认」，第二次才执行。
       var ra = React.useState(false)

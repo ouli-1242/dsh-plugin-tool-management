@@ -119,16 +119,6 @@
     }
 
     /**
-     * 垃圾桶图标：给「移除来源」这类破坏性操作做纯图标按钮用（按钮本身必须带 title /
-     * aria-label —— 图标按钮没有可见文字，说明只能靠它们，别省）。
-     */
-    function TrashIcon(props) {
-      var size = (props && props.size) || 14
-      return React.createElement('svg', { viewBox: '0 0 16 16', width: size, height: size, 'aria-hidden': 'true', focusable: 'false' },
-        React.createElement('path', { fill: 'currentColor', d: 'M6.5 1h3l.5 1h3v1.5H3V2h3zM4 5h8l-.6 9.2a1 1 0 0 1-1 .8H5.6a1 1 0 0 1-1-.8z' }))
-    }
-
-    /**
      * 回形针图标：bundle 记忆的「N 个附件」标签用（表示"随记忆一起存放的文件"）。
      * 只有一并带文字时才用它 —— 纯图标按钮的说明必须写在 title / aria-label 里。
      */
@@ -140,7 +130,7 @@
 
     /**
      * 「更多」图标（行尾 ⋯ 菜单的触发器，RowMenu 用）：横三点、14px 线性，
-     * 与 CaretIcon / TrashIcon 同规格。纯图标，说明必须写在 title / aria-label 里。
+     * 与 CaretIcon 同规格。纯图标，说明必须写在 title / aria-label 里。
      */
     function MoreIcon(props) {
       var size = (props && props.size) || 14

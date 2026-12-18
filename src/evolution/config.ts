@@ -263,8 +263,6 @@ export interface EffectiveEvolutionConfig extends EvolutionSettings {
   sessionId?: string
 }
 
-const boolOf = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback)
-
 /**
  * 旧配置 → 两个新开关。
  *

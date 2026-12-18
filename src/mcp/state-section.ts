@@ -207,10 +207,6 @@ export function renderMcpStateSection(
     }
     return n
   }
-  // 曾经连上过的证据。**起本段不再使用**（掉线档删除），保留只为旧调用方与界面
-  // （`41-mcp.js` 的 knownOf 用它区分"启动失败"与"从未启动"，与这里的取舍无关）。
-  const knownOf = (r: McpStateRow): number => Number(r.knownToolCount) || 0
-
   // 两档，判据全部可验证（第三档 `offline` 删除）：
   //   ① `usable` —— 已启用，当前真注册了未被停用的工具（模型现在就能调）。
   //   ② `muted`  —— 已启用、也真的连着（注册过工具），但**工具全被停用**：场景档案收窄或

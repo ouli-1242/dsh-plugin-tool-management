@@ -376,7 +376,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
     return out
   }
   async function writeKnownMcpTools(value: Record<string, KnownMcpTool[]>): Promise<void> {
-    const p = await deps.ensurePaths()
+    await deps.ensurePaths()
     await deps.writeJsonFile(deps.mcpSidecar(deps.MCP_KNOWN_TOOLS_FILE), value)
     knownMcpToolsCache = { at: Date.now(), value: value }
   }
@@ -443,7 +443,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(serverName)) return { ok: false, error: 'serverName 不合法' }
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(tool)) return { ok: false, error: 'tool 名称不合法' }
     const enabled = (args && args.enabled) !== false
-    const p = await deps.ensurePaths()
+    await deps.ensurePaths()
     return deps.withWriteLock(async () => {
       // 强制重读：外部改过的停用表要被合并进来，不能被旧缓存覆盖掉。
       const read = await readDisabledToolsResult(true)

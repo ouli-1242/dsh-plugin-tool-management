@@ -9,30 +9,14 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CAPABILITY_SPECS, type CapabilitySpec } from './capability-specs.js'
 import {
-  isAsarPath,
-  isFn,
-  OWNER_CLASSES,
   realPathWithReason,
-  referencePrototypes,
   safeResolve,
-  textMatchOf,
-  versionOf,
-  versionOfPackageAt,
-  type Target,
 } from './host-probe.js'
 import type {
   CapabilityFinding,
   CapabilityRefusal,
-  CapabilityState,
   HostAssessment,
-  HostIdentity,
-  HostIdentityAsarNote,
-  HostIdentityNote,
-  HostIdentityPackage,
-  HostIdentityRealpathFailure,
-  HostIdentityRealpathNote,
 } from './probe-types.js'
 
 // 类型面照旧从 lib/compat/probe.js 对外可见（`ops/compat.ts` 等按这个路径引它们）。

@@ -21,7 +21,7 @@
  */
 
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as semver from 'semver'
@@ -46,14 +46,10 @@ import {
 import type {
   CapabilityFinding,
   CapabilityRefusal,
-  CapabilityState,
   HostAssessment,
-  HostIdentity,
-  HostIdentityAsarNote,
   HostIdentityNote,
   HostIdentityPackage,
   HostIdentityRealpathFailure,
-  HostIdentityRealpathNote,
   HostContractMarkerNote,
   HostContractStatus,
   HostPackageStatus,

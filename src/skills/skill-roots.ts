@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { lstatOrNull, pathIdentity } from "./core-util.js";
 import { OFFICIAL_SOURCE_KEY, officialSkillRoot } from "./official.js";
 import { resolveAgentsHome, resolveDshHome } from "./homes.js";
-import { isSameOrDescendant, isValidSegment } from "../paths.js";
+import { isSameOrDescendant } from "../paths.js";
 import type {
   FailureResult,
   ProjectRootProbe,

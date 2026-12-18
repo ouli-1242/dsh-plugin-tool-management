@@ -788,7 +788,6 @@
       const blockers = (data && data.blockers) || []
       const routes = operationRoutes(data)
       const sameAsHost = (data && data.sameAsHost) || {}
-      const separateCopies = Object.keys(sameAsHost).filter(function (name) { return sameAsHost[name] === false })
       // 「没比成」与「比过、不一样」是两回事：后者是两份拷贝（要动手修），前者是宿主的解析
       // 锚点里找不到这个包 —— 身份校验等于没做。服务端已单列，这里必须说出来，否则界面只有
       // 一排看不懂的「无法比对」，而页头照样报「全部可用」。

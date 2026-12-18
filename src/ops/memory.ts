@@ -54,7 +54,7 @@ function nameWidthError(name: string): { ok: false; error: string; code: string 
 }
 
 /** 组装本域 op。rc 由 createMemoriesService 组装，契约见 ./ctx.ts。 */
-export function buildMemoryOps(rc: MemoriesOpsCtx) {  const { buildProjected, copyIntoMemoriesTrash, invalidateSnapshot, listAttachments, locateRule, maxBytes, parseId, refuseOutsideRoot, memoriesRoot, sceneMemory, scenePrompt, sceneRows, scenesRoot, serializeRuleFile, serializeUpdatedFile, snapshot, stateDir } = rc
+export function buildMemoryOps(rc: MemoriesOpsCtx) {  const { buildProjected, copyIntoMemoriesTrash, invalidateSnapshot, listAttachments, locateRule, parseId, refuseOutsideRoot, memoriesRoot, sceneMemory, scenePrompt, sceneRows, scenesRoot, serializeRuleFile, serializeUpdatedFile, snapshot, stateDir } = rc
 
   /**
    * 从 op 入参取会话作用域。`sessionId` 缺失 = 全局口径（返回 undefined）。

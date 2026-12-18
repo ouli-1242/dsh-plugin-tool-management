@@ -4,7 +4,6 @@
 // 当前会话已知的工具名，输出是三态的 restrict 载荷（null = 明确不加限制）。
 // decideToolFilter 注释里那四个官方抛错点是本插件的已知契约，改名单逻辑前先读。
 import type { PersonaDoc, ToolFilter, ToolFilterDecision } from './persona-types.js'
-import { toStringList } from './persona-write.js'
 
 /**
  * 官方 `tools.restrict()` 的**保留名**：名单里出现它时，官方不是"当它不存在"，而是**直接抛错**
