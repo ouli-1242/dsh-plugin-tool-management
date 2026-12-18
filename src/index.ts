@@ -541,6 +541,15 @@ export default {
         return p.home + sep + 'AGENTS.md'
       },
     })
+    // 启动期就把当前全局 AGENTS.md 归档成预设（若它还不属于任何预设），
+    // 这样用户随后在文件夹里手改文件时，改动前的原内容已经作为一条预设留在列表里。
+    registerBootReconciler({
+      id: 'prompts-materialize',
+      label: '全局 AGENTS.md 外部修改归档',
+      async run() {
+        await promptsService.materializeGlobal()
+      },
+    })
 
     // ---------- 快捷提示词（hub/quick-prompts/）----------
     // 与上面的预设库**两份存储**，不是同一份加个标记位：`list()` 只扫自己目录，所以快捷词
