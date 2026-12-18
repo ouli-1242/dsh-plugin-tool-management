@@ -45,10 +45,16 @@ function formatCatalog(catalog: any): string {
   return lines.join('\n')
 }
 
+function linkageOp(deps: LinkageToolDeps, name: string): (args: any) => Promise<any> {
+  const op = deps.linkageOps[name]
+  if (op === undefined) throw new Error('missing linkage op: ' + name)
+  return op
+}
+
 async function listLinkage(deps: LinkageToolDeps): Promise<string> {
-  const listRes: any = await deps.linkageOps['linkage-list']({})
+  const listRes: any = await linkageOp(deps, 'linkage-list')({})
   if (!listRes || listRes.ok === false) throw new Error((listRes && listRes.error) || 'failed to read linkage groups')
-  const catalogRes: any = await deps.linkageOps['linkage-catalog']({})
+  const catalogRes: any = await linkageOp(deps, 'linkage-catalog')({})
   const catalogText = catalogRes && catalogRes.ok !== false && catalogRes.catalog
     ? formatCatalog(catalogRes.catalog)
     : 'Catalog unavailable: ' + ((catalogRes && catalogRes.error) || 'unknown error')
@@ -89,14 +95,14 @@ export function buildLinkageTools(deps: LinkageToolDeps): void {
         if (args && args.name !== undefined && args.name !== null) payload.name = String(args.name)
         if (args && args.enabled !== undefined && args.enabled !== null) payload.enabled = args.enabled
         if (args && args.members !== undefined) payload.members = args.members
-        const r: any = await deps.linkageOps['linkage-save'](payload)
+        const r: any = await linkageOp(deps, 'linkage-save')(payload)
         if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to save the linkage group')
         return 'OK: saved linkage group.\n' + formatGroups(r.groups || [])
       }
       if (action === 'remove') {
         const id = String((args && args.id) || '').trim()
         if (id === '') throw new Error('missing argument: id')
-        const r: any = await deps.linkageOps['linkage-remove']({ id })
+        const r: any = await linkageOp(deps, 'linkage-remove')({ id })
         if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to remove the linkage group')
         return 'OK: removed linkage group ' + id + '.\n' + formatGroups(r.groups || [])
       }
@@ -104,7 +110,7 @@ export function buildLinkageTools(deps: LinkageToolDeps): void {
         const id = String((args && args.id) || '').trim()
         if (id === '') throw new Error('missing argument: id')
         if (typeof (args && args.enabled) !== 'boolean') throw new Error('missing argument: enabled (true/false)')
-        const r: any = await deps.linkageOps['linkage-toggle']({ id, enabled: args.enabled })
+        const r: any = await linkageOp(deps, 'linkage-toggle')({ id, enabled: args.enabled })
         if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to toggle the linkage group')
         return 'OK: linkage group ' + id + ' is now ' + (args.enabled ? 'enabled' : 'disabled') + '.\n' + formatGroups(r.groups || [])
       }

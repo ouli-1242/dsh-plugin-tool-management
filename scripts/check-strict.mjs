@@ -40,6 +40,12 @@ const TARGET = [
   // `memory_manager_note` / `memory_manager_get` 的实现：两个工具的全部判定都在这一个文件里，
   // 一次越界读取就会把「这条属于用户记忆还是自主笔记」判错。
   'src/tools/memory.ts',
+  // 联动域：分组规则、存储、执行器与 model 工具。成员/op 查表越界会让联动静默失效。
+  'src/linkage/engine.ts',
+  'src/linkage/ops.ts',
+  'src/linkage/rules.ts',
+  'src/linkage/store.ts',
+  'src/tools/linkage.ts',
 ]
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))

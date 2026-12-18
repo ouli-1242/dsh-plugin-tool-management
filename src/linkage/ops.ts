@@ -51,6 +51,7 @@ export function buildLinkageOps(deps: LinkageOpsDeps): Record<string, (args: any
           const index = current.groups.findIndex((group) => group.id === input.id)
           if (index < 0) throw new Error('联动不存在: ' + input.id)
           const prev = current.groups[index]
+          if (prev === undefined) throw new Error('联动不存在: ' + input.id)
           saved = {
             id: prev.id,
             name: input.name ?? prev.name,
@@ -97,7 +98,9 @@ export function buildLinkageOps(deps: LinkageOpsDeps): Record<string, (args: any
       const res = await deps.store.mutate((current) => {
         const index = current.groups.findIndex((group) => group.id === id)
         if (index < 0) throw new Error('联动不存在: ' + id)
-        saved = { ...current.groups[index], enabled, updatedAt: now }
+        const prev = current.groups[index]
+        if (prev === undefined) throw new Error('联动不存在: ' + id)
+        saved = { ...prev, enabled, updatedAt: now }
         const groups = current.groups.slice()
         groups[index] = saved
         return { version: 2, groups }

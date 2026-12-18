@@ -71,35 +71,40 @@ function memberLabel(member: LinkageMember): string {
 export function createLinkageEngine(deps: LinkageEngineDeps): LinkageEngine {
   const running = new AsyncLocalStorage<boolean>()
 
+  function handlerOf(name: string): (args: any) => Promise<any> {
+    const handler = deps.handlers[name]
+    if (handler === undefined) throw new Error('联动缺少所需 op：' + name)
+    return handler
+  }
+
   async function runMember(member: LinkageMember, on: boolean, layer: LinkageLayer): Promise<any> {
-    const h = deps.handlers
     if (member.domain === 'skills') {
       if (layer.kind === 'session') {
-        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'skills', key: member.key, value: on })
+        return await handlerOf('scope-set')({ sessionId: layer.sessionId, domain: 'skills', key: member.key, value: on })
       }
       const target = await deps.skillTarget(member.key)
       if (target === undefined) return { ok: false, error: `技能不存在：${member.key}` }
-      return await h[on ? 'skill-enable' : 'skill-disable']({ root: target.root, name: target.name })
+      return await handlerOf(on ? 'skill-enable' : 'skill-disable')({ root: target.root, name: target.name })
     }
     if (member.domain === 'mcp') {
       if (layer.kind === 'session') {
-        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'mcp', key: member.key, value: on })
+        return await handlerOf('scope-set')({ sessionId: layer.sessionId, domain: 'mcp', key: member.key, value: on })
       }
-      return await h['scope-intent-set']({ domain: 'mcp', key: member.key, value: on ? 'on' : 'off' })
+      return await handlerOf('scope-intent-set')({ domain: 'mcp', key: member.key, value: on ? 'on' : 'off' })
     }
     if (member.domain === 'scenes') {
       if (layer.kind === 'session') {
-        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'scene', value: on ? member.key : null })
+        return await handlerOf('scope-set')({ sessionId: layer.sessionId, domain: 'scene', value: on ? member.key : null })
       }
-      return await h['rules-set-active']({ scenes: on ? [member.key] : [] })
+      return await handlerOf('rules-set-active')({ scenes: on ? [member.key] : [] })
     }
     if (member.domain === 'prompts') {
       if (member.key.startsWith('quick:')) {
         const id = member.key.slice(6)
         if (layer.kind === 'session') {
-          return await h['scope-set']({ sessionId: layer.sessionId, domain: 'quickPrompts', key: id, value: on })
+          return await handlerOf('scope-set')({ sessionId: layer.sessionId, domain: 'quickPrompts', key: id, value: on })
         }
-        return await h['quickprompt-toggle']({ id, enabled: on })
+        return await handlerOf('quickprompt-toggle')({ id, enabled: on })
       }
       if (!member.key.startsWith('preset:') || member.key.slice(7) === '') {
         return { ok: false, error: `未知提示词条目：${member.key}` }
@@ -107,23 +112,23 @@ export function createLinkageEngine(deps: LinkageEngineDeps): LinkageEngine {
       const presetId = member.key.slice(7)
       if (layer.kind === 'session') {
         return on
-          ? await h['scope-prompt-set']({ sessionId: layer.sessionId, action: 'apply', presetId })
-          : await h['scope-prompt-set']({ sessionId: layer.sessionId, action: 'unapply' })
+          ? await handlerOf('scope-prompt-set')({ sessionId: layer.sessionId, action: 'apply', presetId })
+          : await handlerOf('scope-prompt-set')({ sessionId: layer.sessionId, action: 'unapply' })
       }
       return on
-        ? await h['agentsmd-apply']({ id: presetId })
-        : await h['agentsmd-unapply']({})
+        ? await handlerOf('agentsmd-apply')({ id: presetId })
+        : await handlerOf('agentsmd-unapply')({})
     }
     if (member.domain === 'subagents') {
       if (layer.kind === 'session') {
-        return await h['scope-set']({ sessionId: layer.sessionId, domain: 'subagents', key: member.key, value: on })
+        return await handlerOf('scope-set')({ sessionId: layer.sessionId, domain: 'subagents', key: member.key, value: on })
       }
-      return await h['subagent-toggle']({ name: member.key, enabled: on })
+      return await handlerOf('subagent-toggle')({ name: member.key, enabled: on })
     }
     if (layer.kind === 'session') {
-      return await h['scope-set']({ sessionId: layer.sessionId, domain: 'memory', key: member.key, value: on })
+      return await handlerOf('scope-set')({ sessionId: layer.sessionId, domain: 'memory', key: member.key, value: on })
     }
-    return await h['rules-toggle']({ id: member.key, enabled: on })
+    return await handlerOf('rules-toggle')({ id: member.key, enabled: on })
   }
 
   async function fire(event: LinkageEvent, layer: LinkageLayer): Promise<LinkageFireResult> {
