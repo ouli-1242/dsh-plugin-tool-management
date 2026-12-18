@@ -139,7 +139,7 @@ export function sceneOf(group: string): string {
 export function signatureOfIndex(index: RulesIndex): string {
   const active = normalizeActive(index.active)
   const rules = Object.keys(index.rules).sort().map((id) => {
-    const e = index.rules[id]
+    const e = index.rules[id]!
     return `${id}\u0000${e.enabled === false ? '0' : '1'}\u0000${e.order ?? DEFAULT_ORDER}`
   })
   const groups = Object.keys(index.groups).sort().map((g) => `${g}\u0000${index.groups[g]?.order ?? DEFAULT_GROUP_ORDER}`)
@@ -147,7 +147,7 @@ export function signatureOfIndex(index: RulesIndex): string {
   // label 与 description 同理（`sceneLine` 把 label 与 description 都渲染进正文）——
   // 手改索引文件（带外变更）时只有指纹变化才会触发重算。
   const scenes = Object.keys(index.scenes || {}).sort().map((s) => {
-    const e = index.scenes![s]
+    const e = index.scenes![s]!
     return `${s}\u0000${e.order ?? (s === GLOBAL_SCENE ? 0 : DEFAULT_GROUP_ORDER)}\u0000${e.label ?? ''}\u0000${e.description ?? ''}`
   })
   return `A:${active === null ? '*' : active.join(',')}|R:${rules.join(';')}|G:${groups.join(';')}|S:${scenes.join(';')}`

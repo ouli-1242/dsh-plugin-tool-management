@@ -245,7 +245,7 @@ export function createPromptResolver(deps: PromptResolverDeps) {
       const combined = [user === null ? '' : user.text, project.text].filter((part) => part !== '').join('\n\n')
       if (combined.trim() === '') return null
       return {
-        path: user === null ? project.files[0].path : user.path,
+        path: user === null ? (project.files[0]?.path ?? '') : user.path,
         digest: createHash('sha1').update(combined).digest('hex'),
         text: combined,
       }

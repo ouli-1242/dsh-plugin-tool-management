@@ -87,7 +87,7 @@ export const RESERVED_GROUPS: readonly string[] = [SHARED_GROUP, WORKSPACE_GROUP
 
 /** 这个 group 是不是保留组（含 `_ws/xxx`、`_session/xxx` 这类带子路径的形式）。 */
 export function isReservedGroup(group: unknown): boolean {
-  const head = String(group ?? '').split('/')[0]
+  const head = String(group ?? '').split('/')[0] ?? ''
   return RESERVED_GROUPS.includes(head)
 }
 

@@ -46,6 +46,24 @@ const TARGET = [
   'src/linkage/rules.ts',
   'src/linkage/store.ts',
   'src/tools/linkage.ts',
+  // 记忆域：索引 / 投影 / 快照 / 服务与回收站。错读一条下标的后果是静默少一条或错注入。
+  'src/memories/archive-engine.ts',
+  'src/memories/archive.ts',
+  'src/memories/catalog.ts',
+  'src/memories/constants.ts',
+  'src/memories/export-plan.ts',
+  'src/memories/index-io.ts',
+  'src/memories/memories-types.ts',
+  'src/memories/projection.ts',
+  'src/memories/prompt-layer.ts',
+  'src/memories/prompt-resolver.ts',
+  'src/memories/render-auto.ts',
+  'src/memories/rule-files.ts',
+  'src/memories/scene-memory-cache.ts',
+  'src/memories/scene-rows.ts',
+  'src/memories/search.ts',
+  'src/memories/service.ts',
+  'src/memories/snapshot.ts',
 ]
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))

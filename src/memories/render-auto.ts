@@ -257,7 +257,7 @@ export function renderAutoLayer(layer: AutoLayer, input: AutoRenderInput): AutoR
     dropped,
     byLayer,
     pickedIds: picked.map((e) => e.id),
-    picked: picked.map((e, i) => ({ id: e.id, line: entryBlocks[i] })),
+    picked: picked.map((e, i) => ({ id: e.id, line: entryBlocks[i] ?? '' })),
   }
 }
 
