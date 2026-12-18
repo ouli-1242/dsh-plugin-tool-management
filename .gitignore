@@ -25,6 +25,10 @@ scripts/*
 !scripts/compat-matrix.mjs
 !scripts/sync-profile.mjs
 !scripts/check-strict.mjs
+!scripts/dep-graph.mjs
+!scripts/check-architecture.mjs
+!scripts/check-host-sync.mjs
+!scripts/bench.mjs
 
 # 工具产物
 .host-deps-backup/

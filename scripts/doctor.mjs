@@ -16,7 +16,8 @@
  *      against, and what degrades if it is not.
  *
  * Read-only. It imports the host packages and inspects prototypes; it never
- * mutates host state and never opens the storage domain.
+ * mutates host state and only inspects the plugin's hub sidecars for storage
+ * health (permissions / write lock / corrupt JSON).
  *
  * Usage:
  *   node scripts/doctor.mjs           # human report, exit 1 on any blocker
@@ -24,7 +25,7 @@
  *   node scripts/doctor.mjs --strict  # exit 1 on canary / layout drift as well
  */
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -45,6 +46,7 @@ import {
   JSONL_LAYOUT_MARKERS,
   JSONL_LAYOUT_PACKAGE,
 } from '../lib/compat/host-contracts.js'
+import { inspectStorageHealth, STORAGE_JSON_SIDECARS } from '../lib/runtime/storage-health.js'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const JSON_OUT = process.argv.includes('--json')
@@ -403,6 +405,49 @@ function inspectProfileLinkTree(home) {
 }
 
 /**
+ * 仓库构建产物与各 profile 里已安装副本的同步状态。
+ *
+ * 跨卷/不支持硬链接时 sync-profile 只能复制（如实报告，不是错误）；但复制副本不会随
+ * `npm run build` 原地更新，doctor 把「链接 / 复制且新鲜 / 已落后」摊开，避免用户改完
+ * 源码却发现宿主仍在跑旧副本。
+ */
+function inspectProfileBuild(home) {
+  const repo = join(ROOT, 'lib', 'index.js')
+  if (!existsSync(repo)) {
+    return { status: 'unknown', detail: 'lib/index.js 不存在（先跑 npm run build）', profiles: [] }
+  }
+  const profilesDir = join(home || process.env.DSH_HOME || join(process.env.USERPROFILE || process.env.HOME || '', '.dsh'), 'profiles')
+  let names = []
+  try { names = readdirSync(profilesDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) } catch { names = [] }
+  const repoStat = statSync(repo)
+  const rows = []
+  for (const profile of names) {
+    const file = join(profilesDir, profile, 'node_modules', 'dsh-plugin-tool-management', 'lib', 'index.js')
+    if (!existsSync(file)) continue
+    const targetStat = statSync(file)
+    const linked = repoStat.ino !== 0 && repoStat.ino === targetStat.ino && repoStat.dev === targetStat.dev
+    let fresh = linked || (repoStat.size === targetStat.size && readFileSync(repo).equals(readFileSync(file)))
+    rows.push({ profile, file, mode: linked ? 'linked' : 'copied', fresh })
+  }
+  if (rows.length === 0) return { status: 'absent', detail: '没有任何 profile 装着本插件', profiles: [] }
+  const stale = rows.filter((row) => !row.fresh)
+  if (stale.length > 0) {
+    return {
+      status: 'stale',
+      detail: `${stale.map((r) => r.profile).join('、')} 的 lib/index.js 与仓库构建产物不一致（重跑 npm run build / sync-profile）`,
+      profiles: rows,
+    }
+  }
+  return {
+    status: rows.every((row) => row.mode === 'linked') ? 'linked' : 'copied',
+    detail: rows.every((row) => row.mode === 'linked')
+      ? '所有 profile 都与仓库硬链接，构建后原地生效'
+      : '部分/全部 profile 为复制同步（跨卷或文件系统不支持硬链接）：改源码后需重跑 npm run build',
+    profiles: rows,
+  }
+}
+
+/**
  * Resolve a package the way the HOST resolves it, by anchoring Node's
  * resolution at the host installation's own manifest rather than guessing a
  * path shape (`main`, `exports` and conditional entries all differ per package).
@@ -546,7 +591,7 @@ function inspectCapabilities(host) {
   return rows
 }
 
-function main() {
+async function main() {
   const installed = inspectPackages()
   const capabilities = inspectCapabilities(installed.host)
   const jsonlLayout = inspectJsonlLayout(installed.host)
@@ -559,6 +604,9 @@ function main() {
   const skillAssets = inspectStaticSkillAssets(installed.host ?? null)
   const mount = inspectMount()
   const linkTree = inspectProfileLinkTree()
+  const hubDir = dirname(MOUNT_HEARTBEAT_FILE)
+  const storage = await inspectStorageHealth({ hubDir, sidecars: STORAGE_JSON_SIDECARS })
+  const profileBuild = inspectProfileBuild(dirname(hubDir))
 
   const blockers = []
   // `--strict` 的失败项：canary / 布局漂移这类"功能静默降级"的结论。默认只当警告
@@ -648,6 +696,16 @@ function main() {
   if (linkTree.status === 'dangling') {
     warnings.push(`${linkTree.detail} — ${linkTree.impact}`)
   }
+  for (const issue of storage) {
+    warnings.push(`storage [${issue.code}] ${issue.path}: ${issue.detail}`)
+    if (issue.code !== 'lock.stale' && issue.code !== 'lock.contended') {
+      strictFailures.push(`storage [${issue.code}] ${issue.path}: ${issue.detail}`)
+    }
+  }
+  if (profileBuild.status === 'stale') {
+    warnings.push(`profile build: ${profileBuild.detail}`)
+    strictFailures.push(`profile build: ${profileBuild.detail}`)
+  }
 
   const failed = blockers.length > 0 || (STRICT && strictFailures.length > 0)
 
@@ -673,6 +731,8 @@ function main() {
       skillAssets,
       mount,
       linkTree,
+      storage,
+      profileBuild,
       blockers,
       strictFailures,
       warnings,
@@ -784,6 +844,19 @@ function main() {
     if (linkTree.impact !== undefined) console.log(`         ${linkTree.impact}`)
   }
   console.log('')
+  console.log('plugin storage health (hub permissions / write lock / sidecar JSON):')
+  if (storage.length === 0) console.log('  [ok  ] no storage issues found')
+  else for (const issue of storage) console.log(`  [WARN] [${issue.code}] ${issue.path}: ${issue.detail}`)
+  console.log('')
+  console.log('plugin profile build sync (hardlink / copied / stale):')
+  {
+    const mark = profileBuild.status === 'stale' ? 'WARN' : profileBuild.status === 'absent' || profileBuild.status === 'unknown' ? 'n/a ' : 'ok  '
+    console.log(`  [${mark}] ${profileBuild.status}: ${profileBuild.detail}`)
+    for (const row of profileBuild.profiles) {
+      console.log(`         ${row.profile}: ${row.mode}${row.fresh ? '' : ' (stale)'}`)
+    }
+  }
+  console.log('')
   if (warnings.length !== 0) {
     console.log(`${warnings.length} warning(s):`)
     for (const warning of warnings) console.log(`  - ${warning}`)
@@ -805,4 +878,4 @@ function main() {
   return 0
 }
 
-process.exitCode = main()
+process.exitCode = await main()

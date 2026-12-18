@@ -8,7 +8,7 @@
 | --- | --- |
 | 设置 → 工具管理 → **兼容** | 宿主版本、本插件适配版本、可用能力数、降级项、更新状态；右上「复制诊断信息」 |
 | `$DSH_HOME/tool-management/mount.json` | 这一轮插件**真的挂上过**吗、挂的是哪个版本、声明了哪些服务名 |
-| `node scripts/doctor.mjs`（源码检出） | 模块身份、能力静态视图、裸模块契约、挂载心跳，一份完整报告 |
+| `node scripts/doctor.mjs`（源码检出） | 模块身份、能力静态视图、裸模块契约、挂载心跳、存储体检，一份完整报告 |
 | `$DSH_HOME/tool-management/tool-management.log` | 插件自己的日志（滚动到 `.log.1`） |
 
 `$DSH_HOME` 在 Windows 上默认是 `C:\Users\<你>\.dsh`，Linux / macOS 是 `~/.dsh`。下面统一写成 `<hub>` = `$DSH_HOME/tool-management`。

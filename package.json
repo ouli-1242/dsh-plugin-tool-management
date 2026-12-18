@@ -27,7 +27,9 @@
     "docs/images",
     "docs/ARCHITECTURE.md",
     "docs/COMPATIBILITY.md",
-    "docs/TROUBLESHOOTING.md"
+    "docs/TROUBLESHOOTING.md",
+    "docs/MODULES.md",
+    "docs/DECISIONS.md"
   ],
   "engines": {
     "dsh": ">=0.3.0-rc.1",
@@ -38,17 +40,20 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/sync-client.mjs && node scripts/sync-profile.mjs",
-    "prepublishOnly": "npm run build && npm run lint && npm run check:i18n && npm run check:css && npm run typecheck:client && node --test test/client-exports.test.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/check-architecture.mjs && node scripts/dep-graph.mjs && node scripts/sync-client.mjs && node scripts/sync-profile.mjs",
+    "prepublishOnly": "npm run build && npm run lint && npm run check:i18n && npm run check:css && npm run typecheck:client && npm run check:strict && npm run check:host-sync && npm run check:perf && node --test test/client-exports.test.mjs",
     "lint": "node --check lib/client.js && node --check lib/index.js",
     "typecheck:client": "node scripts/sync-client.mjs && tsc -p tsconfig.client.json",
     "check:css": "node scripts/check-css-chain.mjs",
     "check:i18n": "node scripts/check-i18n.mjs lib/client.js",
-    "check:host": "node scripts/host-deps.mjs && node scripts/doctor.mjs",
+    "check:host": "node scripts/host-deps.mjs && node scripts/doctor.mjs && node scripts/check-host-sync.mjs",
+    "check:host-sync": "node scripts/check-host-sync.mjs",
+    "check:arch": "node scripts/check-architecture.mjs && node scripts/dep-graph.mjs",
+    "check:perf": "node scripts/bench.mjs",
     "check:strict": "node scripts/check-strict.mjs",
     "host-deps": "node scripts/host-deps.mjs --fix",
     "doctor": "node scripts/doctor.mjs",
-    "test": "npm run build && npm run check:i18n && npm run typecheck:client && node --test test/client-exports.test.mjs test/contracts.test.mjs test/evolution-cold.test.mjs test/evolution-maintenance.test.mjs test/evolution-notes.test.mjs test/evolution-organize.test.mjs test/evolution-p1.test.mjs test/evolution-scope-card.test.mjs test/evolution-write.test.mjs test/evolution.test.mjs test/inject-delta.test.mjs test/state-catalog.test.mjs test/tool-visibility-sync.test.mjs",
+    "test": "npm run build && npm run check:i18n && npm run typecheck:client && node --test test/client-exports.test.mjs test/contracts.test.mjs test/archive.test.mjs test/evolution-cold.test.mjs test/evolution-maintenance.test.mjs test/evolution-notes.test.mjs test/evolution-organize.test.mjs test/evolution-p1.test.mjs test/evolution-scope-card.test.mjs test/evolution-write.test.mjs test/evolution.test.mjs test/hub-trash.test.mjs test/inject-delta.test.mjs test/memory-index.test.mjs test/paths.test.mjs test/scope-overrides.test.mjs test/scope-store.test.mjs test/state-catalog.test.mjs test/state-doctor.test.mjs test/storage-health.test.mjs test/storage-schema.test.mjs test/tool-visibility-sync.test.mjs test/trash-retention.test.mjs",
     "sync:profile": "node scripts/sync-profile.mjs"
   },
   "keywords": [
