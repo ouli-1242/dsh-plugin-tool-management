@@ -312,3 +312,25 @@ export const MEMORIES_INDEX_FILE = 'memories-index.json'
  * 老位置由 hub 的启动迁移搬过来（见 `hub.ts` 的 `HUB_RENAMES`），只搬不删。
  */
 export const MEMORIES_TRASH_DIR = 'trash/memories-trash'
+
+/**
+ * 场景/记忆根目录名（$DSH_HOME 下），集中在 `tool-management/` 一个目录内：
+ *   - `memories/<场景>/…`    记忆正文真源
+ *   - `..`（即 tool-management 根）侧车：memories-index.json（内含 `scenes` 切片 = 场景记录
+ *     的**真源**）/ skills-state.json / trash/（六类回收站，含 `trash/memories-trash/`）
+ *
+ * `scenes/`（`SCENES_DIR`）是 v0.3 遗留的**空壳**：只创建、只回显路径，没有任何读写。
+ * 别把场景记录的位置写成它。
+ *
+ * 历史位置 `$DSH_HOME/scene-memory/` 由 `relocateLegacyLayout()` 在首次读写前搬入。
+ */
+export const HUB_DIR = 'tool-management'
+
+/** 场景记录所在子目录名（相对 hub 根）。 */
+export const SCENES_DIR = 'scenes'
+
+/** 记忆正文真源所在子目录名（相对 hub 根）。 */
+export const MEMORIES_DIR = 'memories'
+
+/** 提示词预设库目录名（hub 根下；域 = 提示词，工具 `prompt_manager_*`）。 */
+export const PRESETS_DIR = 'prompts'
