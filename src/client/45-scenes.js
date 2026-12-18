@@ -105,6 +105,11 @@
            * 不订阅时切层只重画顶部那颗下拉，卡片还是上一层那一份（"切换会话没有刷新"）。
            */
           var scopeState = useScopeLayer()
+          // 悬空引用体检延后发起：先把 rules-list 等主数据画出来，再在后台补体检结果。
+          var doctorTimer = React.useRef(null)
+          React.useEffect(function () { return function () {
+            if (doctorTimer.current) { clearTimeout(doctorTimer.current); doctorTimer.current = null }
+          } }, [])
           /** 取数用的会话 id：全局层传空串（= 服务端按全局口径算）。 */
           function scopeSessionId() { return scopeIsSession() ? scopeState.sessionId : '' }
           function refresh(silent) {
@@ -116,9 +121,16 @@
             // **只在首次加载与手动刷新时跑** —— 它要把四个域各枚举一遍（服务器 / 技能 /
             // 人设 / 预设），而页内那些"操作完顺手重读"的 silent 刷新一次点开关就来一趟，
             // 为一个横幅把列表拖慢不值。横幅因此可能滞后一次操作，可它本来就是提示，不是控件。
-            if (!silent) apiCall('state-doctor', {}).then(function (d) {
-              setData(function (prev) { return Object.assign({}, prev, { doctor: d && d.ok ? { findings: d.findings || [], skipped: d.skipped || [] } : null }) })
-            }).catch(function () { setData(function (prev) { return Object.assign({}, prev, { doctor: null }) }) })
+            // 再延后 220ms 发起，避免它和主列表请求抢首屏渲染。
+            if (!silent) {
+              if (doctorTimer.current) clearTimeout(doctorTimer.current)
+              doctorTimer.current = setTimeout(function () {
+                doctorTimer.current = null
+                apiCall('state-doctor', {}).then(function (d) {
+                  setData(function (prev) { return Object.assign({}, prev, { doctor: d && d.ok ? { findings: d.findings || [], skipped: d.skipped || [] } : null }) })
+                }).catch(function () { setData(function (prev) { return Object.assign({}, prev, { doctor: null }) }) })
+              }, 220)
+            }
             // 记忆开关在这页是**全局**状态的一部分：档案弹窗的勾选、进入预览、档案摘要说的都是
             // "全局进入这个场景会发生什么"。会话层不能拿投影后的 `enabled` 顶替 —— 看到的是本
             // 会话的值、点下去写的是 `rules-toggle`（全局），两者会错位成"点了没反应"。

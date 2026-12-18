@@ -301,7 +301,11 @@
           }, [])
           React.useEffect(() => {
             const ms = (settings && settings.pollIntervalMs) || 5000
-            return ctx.interval(() => refreshRef.current(undefined, null, true), ms)
+            return ctx.interval(() => {
+              // 窗口隐藏时暂停轮询：回来后的第一次请求会带回最新列表。
+              if (typeof document !== 'undefined' && document.hidden) return
+              refreshRef.current(undefined, null, true)
+            }, ms)
           }, [settings])
           React.useEffect(() => {
             // 只有**成功**提示才自动消失：警告 / 错误要么需要用户去处理（点提示右侧的

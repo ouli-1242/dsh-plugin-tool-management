@@ -5583,6 +5583,77 @@ export default {
       },
     })
 
+    /**
+     * state-doctor 的短 TTL 共享：ScenesPage 首屏、诊断包与 feature-overview 会在相近时刻各问一次，
+     * 体检本身要把提示词 / 服务器 / 技能 / 人设四个域的权威集合各读一遍；1500ms 内复用同一次结果。
+     */
+    const STATE_DOCTOR_TTL_MS = 1500
+    let stateDoctorCache: { at: number; value: any } | null = null
+    let stateDoctorInflight: Promise<any> | null = null
+    function stateDoctorReport(): Promise<any> {
+      const now = Date.now()
+      if (stateDoctorCache !== null && now - stateDoctorCache.at < STATE_DOCTOR_TTL_MS)
+        return Promise.resolve(stateDoctorCache.value)
+      if (stateDoctorInflight !== null) return stateDoctorInflight
+      let promise: Promise<any>
+      promise = (async () => {
+        const stateDir = String((config as { memoriesStateDir?: unknown } | undefined)?.memoriesStateDir || '')
+        const safe = async <T>(read: () => Promise<T>): Promise<T | null> => {
+          try { return await read() } catch { return null }
+        }
+        const report = await runStateDoctor({
+          index: () => readIndexSync(stateDir),
+          presetIds: async () => {
+            const r = await safe(async () => promptsService.list())
+            return r && r.ok ? r.presets.map((p) => p.id) : null
+          },
+          // 只读名册（补丁 + loader 清单），不枚举工具 schema、不回写已知工具侧车。
+          serverNames: async () => {
+            const r = await safe(async () => configuredServerStatesCached())
+            if (!r || r.complete !== true) return null
+            const out: string[] = []
+            for (const row of r.states) {
+              const n = String((row && row.serverName) || '')
+              if (n && out.indexOf(n) < 0) out.push(n)
+            }
+            return out
+          },
+          skillKeys: async () => {
+            const r = await safe(skillStates)
+            return r === null ? null : new Set(Object.keys(r))
+          },
+          personaNames: async () => {
+            const r = await safe(() => subagentService.list())
+            return r === null ? null : new Set(r.map((p: any) => p.name))
+          },
+          // 隔离守卫：本进程没触发过隔离时，磁牌文件是唯一线索（重启后即如此）。
+          indexQuarantined: async () => {
+            try { return await readQuarantineMarker(hubRoot()) } catch { return null }
+          },
+          // MCP 重启中断：pid 活着 = 那次重启可能还在跑，如实报 alive
+          // 由体检那边决定算不算问题。
+          mcpRestartPending: async () => {
+            try {
+              const marker = await readMcpRestartMarker()
+              if (!marker) return null
+              return {
+                server: marker.server, level: marker.level, phase: marker.phase,
+                pid: marker.pid, alive: pidLikelyAlive(marker.pid),
+              }
+            } catch { return null }
+          },
+        })
+        return { ok: true, ...report }
+      })().then((value) => {
+        stateDoctorCache = { at: Date.now(), value }
+        return value
+      }).finally(() => {
+        if (stateDoctorInflight === promise) stateDoctorInflight = null
+      })
+      stateDoctorInflight = promise
+      return promise
+    }
+
     const handlers: Record<string, (args: any) => Promise<any>> = {
       'plugin-version': pluginVersion,
       // 「最近改动」流水的读侧：只读 hub 里的 `audit.jsonl`，倒序、可按域过滤。
@@ -5866,56 +5937,8 @@ export default {
         message,
       }),
       // state-doctor：跨域**悬空引用**体检（只读，实现与理由见 src/ops/state-doctor.ts）。
-      // 这里只做"把权威集合取来"这一件事 —— 某一域读失败就传 null，体检会把它记进
-      // `skipped` 而不是当成"该域没有悬空项"（读不到 ≠ 不存在，报成后者就是骗人）。
-      'state-doctor': async () => {
-        const stateDir = String((config as { memoriesStateDir?: unknown } | undefined)?.memoriesStateDir || '')
-        const safe = async <T>(read: () => Promise<T>): Promise<T | null> => {
-          try { return await read() } catch { return null }
-        }
-        const report = await runStateDoctor({
-          index: () => readIndexSync(stateDir),
-          presetIds: async () => {
-            const r = await safe(async () => promptsService.list())
-            return r && r.ok ? r.presets.map((p) => p.id) : null
-          },
-          serverNames: async () => {
-            const r = await safe(mcp.mcpmListView)
-            if (!r) return null
-            const out: string[] = []
-            for (const row of ((r as any).rows || [])) {
-              const n = String((row && row.serverName) || '')
-              if (n && out.indexOf(n) < 0) out.push(n)
-            }
-            return out
-          },
-          skillKeys: async () => {
-            const r = await safe(skillStates)
-            return r === null ? null : new Set(Object.keys(r))
-          },
-          personaNames: async () => {
-            const r = await safe(() => subagentService.list())
-            return r === null ? null : new Set(r.map((p) => p.name))
-          },
-          // 隔离守卫：本进程没触发过隔离时，磁牌文件是唯一线索（重启后即如此）。
-          indexQuarantined: async () => {
-            try { return await readQuarantineMarker(hubRoot()) } catch { return null }
-          },
-          // MCP 重启中断：pid 活着 = 那次重启可能还在跑，如实报 alive
-          // 由体检那边决定算不算问题。
-          mcpRestartPending: async () => {
-            try {
-              const marker = await readMcpRestartMarker()
-              if (!marker) return null
-              return {
-                server: marker.server, level: marker.level, phase: marker.phase,
-                pid: marker.pid, alive: pidLikelyAlive(marker.pid),
-              }
-            } catch { return null }
-          },
-        })
-        return { ok: true, ...report }
-      },
+      // 权威集合的取法与缓存见上方 stateDoctorReport（某域读失败传 null → 记进 skipped）。
+      'state-doctor': async () => await stateDoctorReport(),
       // 诊断包：只读、纯文本、**白名单字段**。不含密钥 / 正文 / 日志内容 ——
       // 令牌只报"配没配 / 这次生效没有"，侧车只报存在性、大小与时间。
       // 直接复用同一次装配里的只读 op（compat-status / state-doctor），不另写一份探测。
