@@ -16,7 +16,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { renameWithRetry } from '../skills/core.js'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { isValidPresetId, LAST_APPLIED_PRESET_ID, normalizePresetId } from './preset-id.js'
+import { DEFAULT_PRESET_ID, isDefaultPresetId, isValidPresetId, LAST_APPLIED_PRESET_ID, normalizePresetId } from './preset-id.js'
 import { listTrashEntries, moveOutOfTrash, moveToTrash, purgeTrashEntry, readTrashEntry, type TrashEntry } from '../hub.js'
 // 全局 AGENTS.md 的落盘走**原子写**（temp + rename，见 `memories/index-io.ts`）。
 // 为什么非它不可：这个文件是宿主**每个 agent/pre-step 都会 stat 并
@@ -27,6 +27,10 @@ import { writeFileAtomically } from '../memories/index-io.js'
 const FILENAME = 'AGENTS.md'
 /** 描述侧车：与 AGENTS.md 同目录，避免描述的文字被当成提示词正文注入。 */
 const META_FILE = 'meta.json'
+/** 一次性迁移标记：内置「默认」接管后，预设库里遗留的 `默认` / `default` 目录已清掉。 */
+const MIGRATED_FILE = '__default-migrated__.json'
+/** 内置默认提示词行的固定描述（界面与模型清单共用）。 */
+const DEFAULT_DESCRIPTION = '当前 ~/.dsh/AGENTS.md（实时读取；编辑保存直接写回该文件）'
 /**
  * 预设描述的字数上限。界面上那两枚输入框（提示词页的新建 / 编辑弹窗）用同一个数当
  * `maxLength` 与字数计数的分母，客户端镜像在 `42-shared-ui.js` 的 `PRESET_DESC_MAX`
@@ -120,6 +124,10 @@ export interface PromptPresetRow {
    * 有它，模型侧列表在手改之后仍能给出「这份文件从哪来」，而不必退化成全列。
    */
   lastApplied?: boolean
+  /** 是否是内置「默认」行（正文实时读取 `~/.dsh/AGENTS.md`）。 */
+  builtin?: boolean
+  /** 预设正文的绝对路径（内置默认行是全局 AGENTS.md 的路径）。 */
+  path?: string
   /**
    * 一句话说明。存 `<id>/meta.json`，**绝不写进 AGENTS.md**（正文会被原样注入）。
    *
@@ -213,31 +221,34 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
     } catch { /* 描述写不进去不该让保存失败 */ }
   }
 
-  // 幂等初始化：**只在库目录本身不存在时**把全局 AGENTS.md 拷成 default
-  // 预设（首次运行引导）。
-  //
-  // 判据为什么是「目录在不在」而不是「目录里有没有预设」：后者把
-  // 「用户把预设删光了」误判成「首次运行的空库」，于是 list() / getCurrent() 每次都重新
-  // 播种 —— 用户删掉最后一个预设、刷新列表，同名 default 又回来了（内容 = 当前
-  // AGENTS.md，所以 md5 相同），删除看起来「不持久」。库目录一旦存在就说明这个库已经
-  // 被初始化过；空目录是用户的决定，不是我们的空库。
-  //
-  // 只在**目录不存在**时播种还有一层必要：库目录由 create / apply / 备份 / 应用记录
-  // 各自按需创建，所以「已存在」这个信号在任何一次真实使用之后都成立；反过来，
-  // 全新安装时没有任何一处会先建出这个目录（hub 布局迁移只搬已存在的东西），
-  // 首次运行引导因此仍然会发生。
-  async function ensureInit(): Promise<void> {
+  // 一次性迁移：内置「默认」行接管后，预设库里的 `默认` 目录（用户自建的同名副本）
+  // 与历史自动播种的 `default` 目录都不再需要，首次进入时直接删掉并写标记，
+  // 避免之后用户自己新建名为 `default` 的预设又被误删。
+  let initPromise: Promise<void> | null = null
+  function ensureInit(): Promise<void> {
+    if (initPromise !== null) return initPromise
+    initPromise = (async () => {
+      const marker = join(deps.presetsDir, MIGRATED_FILE)
+      try { await stat(marker); return } catch { /* 还没迁移过 */ }
+      for (const legacy of [DEFAULT_PRESET_ID, 'default']) {
+        try { await rm(join(deps.presetsDir, legacy), { recursive: true, force: true }) } catch { /* best effort */ }
+      }
+      try {
+        await mkdir(deps.presetsDir, { recursive: true })
+        await writeFile(marker, JSON.stringify({ at: new Date().toISOString() }, null, 2) + '\n', 'utf8')
+      } catch { /* 标记写不进去只是下次重启再试一遍 */ }
+    })()
+    return initPromise
+  }
+
+  /** 读内置默认行的正文：直接读全局 AGENTS.md；不存在视为空串。 */
+  async function readDefaultPreset(): Promise<{ ok: true; content: string } | { ok: false; error: string }> {
     try {
-      await stat(deps.presetsDir)
-      return // 库目录已存在（哪怕空）→ 不插手
-    } catch { /* 库目录不存在 → 真·首次运行，继续播种 */ }
-    let globalContent: string
-    try { globalContent = await readFile(await deps.getGlobalAgentsMdPath(), 'utf8') } catch { return }
-    try {
-      const defaultDir = join(deps.presetsDir, 'default')
-      await mkdir(defaultDir, { recursive: true })
-      await writeFileAtomically(join(defaultDir, FILENAME), globalContent)
-    } catch { /* best effort */ }
+      return { ok: true, content: await readFile(await deps.getGlobalAgentsMdPath(), 'utf8') }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { ok: true, content: '' }
+      return { ok: false, error: '读取默认提示词失败：' + message(e) }
+    }
   }
 
   async function list(): Promise<{ ok: true; presets: PromptPresetRow[] } | { ok: false; error: string }> {
@@ -253,9 +264,9 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
       const globalHash = await sha256OfFile(globalPath)
       const appliedId = await readAppliedId()
       const ids = entries
-        .filter((e) => e.isDirectory() && isValidPresetId(e.name) && e.name !== LAST_APPLIED_ID)
+        .filter((e) => e.isDirectory() && isValidPresetId(e.name) && e.name !== LAST_APPLIED_ID && e.name !== DEFAULT_PRESET_ID)
         .map((e) => e.name)
-      const presets = await Promise.all(
+      const presets: PromptPresetRow[] = await Promise.all(
         ids.map(async (id) => {
           const contentHash = await sha256OfFile(join(presetsDir, id, FILENAME))
           return {
@@ -263,11 +274,23 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
             active: globalHash !== null && contentHash !== null && globalHash === contentHash,
             ...(contentHash !== null ? { contentHash } : {}),
             ...(appliedId === id ? { lastApplied: true } : {}),
+            path: join(presetsDir, id, FILENAME),
             description: await readDescription(id),
           }
         }),
       )
       presets.sort((a, b) => a.id.localeCompare(b.id))
+      // 内置默认行放在末尾：既有 `find(active)` 调用（联动等）优先命中磁盘预设，
+      // 没有磁盘预设匹配文件内容时才落到默认行。
+      presets.push({
+        id: DEFAULT_PRESET_ID,
+        active: globalHash !== null,
+        ...(globalHash !== null ? { contentHash: globalHash } : {}),
+        ...(appliedId === DEFAULT_PRESET_ID ? { lastApplied: true } : {}),
+        builtin: true,
+        path: globalPath,
+        description: DEFAULT_DESCRIPTION,
+      })
       return { ok: true, presets }
     } catch (e) {
       return { ok: false, error: message(e) }
@@ -275,9 +298,14 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
   }
 
   async function read(id: string): Promise<{ ok: true; content: string } | { ok: false; error: string }> {
+    const safeId = String(id ?? '').trim()
+    if (isDefaultPresetId(safeId)) {
+      await ensureInit()
+      return readDefaultPreset()
+    }
     const bad = idError(id)
     if (bad) return { ok: false, error: '非法 id：' + bad }
-    const safeId = String(id ?? '').trim()
+    await ensureInit()
     try {
       const content = await readFile(join(deps.presetsDir, safeId, FILENAME), 'utf8')
       return { ok: true, content }
@@ -291,6 +319,8 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
     const bad = idError(id)
     if (bad) return { ok: false, error: '非法 id：' + bad }
     const safeId = String(id ?? '').trim()
+    if (isDefaultPresetId(safeId)) return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能新建同名预设` }
+    await ensureInit()
     const dir = join(deps.presetsDir, safeId)
     try { await stat(dir); return { ok: false, error: 'id 已存在：' + safeId } } catch { /* 不存在，继续 */ }
     const explicit = options && typeof options.content === 'string' ? options.content : undefined
@@ -322,12 +352,27 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
    * 改名冲突（目标已存在）直接拒绝，不合并、不覆盖。
    */
   async function update(id: string, content: string, nextId?: string, description?: string): Promise<{ ok: true; id: string; renamedFrom?: string } | { ok: false; error: string }> {
+    const safeId = String(id ?? '').trim()
+    if (isDefaultPresetId(safeId)) {
+      if (nextId !== undefined && String(nextId).trim() !== safeId) {
+        return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能改名` }
+      }
+      const tooLargeDefault = presetTooLarge(content)
+      if (tooLargeDefault) return tooLargeDefault
+      await ensureInit()
+      try {
+        await writeFileAtomically(await deps.getGlobalAgentsMdPath(), String(content ?? ''))
+      } catch (e) {
+        return { ok: false, error: '写入全局 AGENTS.md 失败：' + message(e) }
+      }
+      return { ok: true, id: safeId }
+    }
     const bad = idError(id)
     if (bad) return { ok: false, error: '非法 id：' + bad }
     // 判在任何落盘之前：否则改名会先发生，正文却被拒，目录停在新 id 上。
     const tooLarge = presetTooLarge(content)
     if (tooLarge) return tooLarge
-    const safeId = String(id ?? '').trim()
+    await ensureInit()
     const dir = join(deps.presetsDir, safeId)
     try { await stat(dir) } catch { return { ok: false, error: '预设不存在：' + safeId } }
     let targetId = safeId
@@ -335,6 +380,7 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
       const badNext = idError(nextId)
       if (badNext) return { ok: false, error: '非法新 id：' + badNext }
       targetId = String(nextId).trim()
+      if (isDefaultPresetId(targetId)) return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能用作预设 id` }
       const nextDir = join(deps.presetsDir, targetId)
       try { await stat(nextDir); return { ok: false, error: '新 id 已存在：' + targetId } } catch { /* 可用 */ }
       try { await renameWithRetry(dir, nextDir) } catch (e) { return { ok: false, error: '改名失败：' + message(e) } }
@@ -438,9 +484,12 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
   }
 
   async function apply(id: string): Promise<{ ok: true; id: string; backedUp: boolean } | { ok: false; error: string }> {
+    const safeId = String(id ?? '').trim()
+    // 默认行的正文就是当前全局文件：应用它 = 无需改动。
+    if (isDefaultPresetId(safeId)) return { ok: true, id: safeId, backedUp: false }
     const bad = idError(id)
     if (bad) return { ok: false, error: '非法 id：' + bad }
-    const safeId = String(id ?? '').trim()
+    await ensureInit()
     let content: string
     try { content = await readFile(join(deps.presetsDir, safeId, FILENAME), 'utf8') }
     catch { return { ok: false, error: '预设不存在：' + safeId } }
@@ -554,6 +603,7 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
     try {
       await ensureInit()
       const [globalPath, presetsDir] = await Promise.all([deps.getGlobalAgentsMdPath(), deps.presetsDir])
+      // 内容匹配不到任何磁盘预设时归到内置默认行：全局文件永远有一个可对应的「默认」。
       // `lastApplied` 与 `presetId` 是**两个不同的事实**，删除保护要的是前者：
       //   `presetId`   = 内容逐字节相同（谁的内容此刻躺在文件里）
       //   `lastApplied`= 最近一次「应用」写进去的是谁（用户**主动做过这个选择**）
@@ -575,11 +625,12 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
       let entries: import('node:fs').Dirent[] = []
       try { entries = await readdir(presetsDir, { withFileTypes: true }) } catch { /* 库不存在 */ }
       for (const e of entries) {
-        if (!e.isDirectory() || !isValidPresetId(e.name) || e.name === LAST_APPLIED_ID) continue
+        if (!e.isDirectory() || !isValidPresetId(e.name) || e.name === LAST_APPLIED_ID || e.name === DEFAULT_PRESET_ID) continue
         let c: string
         try { c = await readFile(join(presetsDir, e.name, FILENAME), 'utf8') } catch { continue }
         if (createHash('sha256').update(c).digest('hex') === globalHash) { presetId = e.name; break }
       }
+      if (presetId === null) presetId = DEFAULT_PRESET_ID
       return { ok: true, content, presetId, lastApplied, exists: true, unapplyAvailable, unapplyRemoves }
     } catch (e) {
       return { ok: false, error: message(e) }
@@ -592,7 +643,9 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
    */
   async function remove(id: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
     const safeId = String(id ?? '').trim()
+    if (isDefaultPresetId(safeId)) return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能删除` }
     if (safeId === LAST_APPLIED_ID) return { ok: false, error: '备份槽不可删除' }
+    await ensureInit()
     const bad = idError(safeId)
     if (bad) return { ok: false, error: '非法 id：' + bad }
     const dir = join(deps.presetsDir, safeId)
@@ -616,6 +669,8 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
     if (!entry) return { ok: false, error: '回收站条目不存在：' + String(id ?? '').trim() }
     const bad = idError(entry.name)
     if (bad) return { ok: false, error: '回收站里的 id 不合法：' + bad }
+    if (isDefaultPresetId(entry.name)) return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能从回收站恢复` }
+    await ensureInit()
     const target = join(deps.presetsDir, entry.name)
     try { await stat(target); return { ok: false, error: '无法恢复，同 id 预设已存在：' + entry.name } } catch { /* 可用 */ }
     try {
@@ -640,6 +695,8 @@ export function createPromptsService(_ctx: unknown, deps: PromptsDeps): PromptsS
     const bad = idError(id)
     if (bad) return { ok: false, error: '非法 id：' + bad }
     const safeId = String(id ?? '').trim()
+    if (isDefaultPresetId(safeId)) return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能用作预设 id` }
+    await ensureInit()
     const dir = join(deps.presetsDir, safeId)
     try { await stat(dir); return { ok: false, error: 'id 已存在：' + safeId } } catch { /* 不存在，继续 */ }
     // 判在 mkdir 之前：拒绝时磁盘上不留空目录。

@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { stampConflict, stampOfText } from '../stale-write.js'
+import { DEFAULT_PRESET_ID, isDefaultPresetId } from '../prompts/preset-id.js'
 
 type PromptsServiceLike = ReturnType<typeof createPromptsService>
 type ScenePromptSyncLike = ReturnType<typeof createScenePromptSync>
@@ -136,6 +137,9 @@ export function buildPromptOps(deps: PromptOpsDeps): Record<string, (args: any) 
         args && typeof args.description === 'string' ? String(args.description) : undefined,
       )
       if (!res || res.ok === false) return res
+      // 默认行直接写全局 AGENTS.md：等同用户手改文件，不走场景同步（否则场景驱动时会
+      // 立刻被场景绑定的预设写回去），也没有改名可同步。
+      if (isDefaultPresetId(id)) return res
       let renamed: any = {}
       if (res.renamedFrom) {
         try {
@@ -213,6 +217,7 @@ export function buildPromptOps(deps: PromptOpsDeps): Record<string, (args: any) 
     // 「有引用」—— 否则用户会去改一堆并不存在的引用。
     'agentsmd-remove': async (args: any) => {
       const id = String((args && args.id) || '')
+      if (isDefaultPresetId(id)) return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能删除` }
       const refs = await deps.scenePromptSync.refs()
       if (refs === null) {
         deps.warn('prompts: reference probe failed; remove refused')

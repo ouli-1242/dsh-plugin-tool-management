@@ -16,6 +16,19 @@ export const PRESET_ID_MAX = 64
 /** apply 的备份槽：不是用户预设，任何入口都不得当作预设 id。 */
 export const LAST_APPLIED_PRESET_ID = '__last-applied__'
 
+/**
+ * 内置「默认」提示词的 id：虚拟预设，正文实时读取 `~/.dsh/AGENTS.md`，不落预设目录。
+ *
+ * 允许它出现在场景绑定与会话覆盖里（老数据里就有绑到 `默认` 的场景），但预设库不允许
+ * 新建、改名占用或删除它。
+ */
+export const DEFAULT_PRESET_ID = '默认'
+
+/** 是否是内置默认提示词的 id。 */
+export function isDefaultPresetId(raw: unknown): boolean {
+  return String(raw ?? '').trim() === DEFAULT_PRESET_ID
+}
+
 /** 把共享谓词给的原因翻成这个域自己的文案：规则只有一份，消息留在这里。 */
 function presetIdProblemText(problem: SegmentProblem, id: string): string {
   switch (problem) {
