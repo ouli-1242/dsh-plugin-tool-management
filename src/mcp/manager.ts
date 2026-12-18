@@ -17,10 +17,10 @@
 // 其余 14 项（ensurePaths / withWriteLock / readPatch / pluginInventory / memoriesService 等）
 // 由 deps 显式传入。
 
+import { countEnabledTools, isToolDisabledIn, normalizeKnownTools, type KnownMcpTool } from './known-tools.js'
+import { createMcpConfigTransfer, parseArgs, parseKv } from './config-transfer.js'
 import { clearRuntimeNote, noteRuntime } from '../compat/runtime-notes.js'
 
-import { chmod, mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { MCP_CLIENT_MODULE, MCP_TOOL_PREFIX, ambiguousServerNames, looksLikeMcpPrefixDrift, serverNameCandidates, splitMcpToolName, toolSchemasOf } from '../host-names.js'
 import { hubPath } from '../hub.js'
 import { renameMcpServerInArchives } from '../memories/archive.js'
@@ -43,6 +43,8 @@ import {
 } from './patch-yaml.js'
 import { describeMaskedOutcome, maskSecretValue, maskUrlQuery, maskedKeysIn, missingSecretKeys, resolveMaskedKv, resolveMaskedUrl } from './secret-guard.js'
 import { clearMcpRestartMarker, writeMcpRestartMarker } from './restart-marker.js'
+export { countEnabledTools, isToolDisabledIn, normalizeKnownTools } from './known-tools.js'
+export type { KnownMcpTool } from './known-tools.js'
 
 /** 本文件需要的外部能力（全部显式传入，不再靠闭包捕获）。 */
 export interface McpManagerDeps {
@@ -287,113 +289,6 @@ export interface PluginInventoryEntry {
   fiberPhase?: string
 }
 
-/**
- * 「已知工具」侧车里的一个条目：工具名 + **最后一次运行时的描述**。
- *
- * 描述也一起存（早期只存名字）：未运行的服务器在 `tools.getAll()` 里什么都没有，
- * 详情页只能对每个工具重复一句「描述暂不可用」。而描述在服务器运行时就拿得到，顺手存下来，
- * 未运行时就能显示上次见过的描述（界面标「上次运行时」，不假装是实时数据）。
- * 旧侧车文件是 `string[]`，`normalizeKnownTools` 兼容读取。
- */
-export interface KnownMcpTool {
-  name: string
-  description?: string
-}
-
-/**
- * 归一化「已知工具」侧车的一行值。
- *
- * 兼容两种格式：旧版 `string[]`（只存名字）与新版 `Array<{name, description?}>`。
- * 非法名字、重复名字一律丢掉并去重后按名字排序 —— 排序保证写盘内容稳定（不会因为枚举顺序
- * 变化而反复重写侧车）。导出仅为测试接缝（与 client 的 `memDefaultPickIds` 同一用意）。
- */
-export function normalizeKnownTools(raw: unknown): KnownMcpTool[] {
-  if (!Array.isArray(raw)) return []
-  const out: KnownMcpTool[] = []
-  const seen = new Set<string>()
-  for (const item of raw) {
-    const name = typeof item === 'string'
-      ? item
-      : String((item as { name?: unknown } | null)?.name ?? '')
-    if (!name || !/^[A-Za-z0-9_-]{1,128}$/.test(name) || seen.has(name)) continue
-    seen.add(name)
-    const description = typeof item === 'object' && item !== null && typeof (item as { description?: unknown }).description === 'string'
-      ? String((item as { description: string }).description)
-      : undefined
-    out.push({ name, ...(description ? { description } : {}) })
-  }
-  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-}
-
-/**
- * 「当前可用」工具数：已知工具名里未被停用表扣减的个数；`*` = 整台停用 → 0。
- *
- * 场景档案收窄与手动逐工具开关写的是同一张停用表，所以**段、页面、`mcp_manager_list`
- * 三处的「N 个工具」都必须是这个数** —— 用扣减前的总数会让模型看到自己 schema 里
- * 并不存在的工具（数字与能调的工具对不上），页面也会和详情页的开关自相矛盾。
- * 导出仅为测试接缝（与 `normalizeKnownTools` 同一用意）。
- */
-export function countEnabledTools(known: ReadonlySet<string> | readonly string[], disabled: readonly string[]): number {
-  const off = Array.isArray(disabled) ? disabled : []
-  if (off.indexOf('*') >= 0) return 0
-  let n = 0
-  for (const tool of known) if (off.indexOf(tool) < 0) n++
-  return n
-}
-
-
-/**
- * 单工具停用判定（含整服务器通配 `*`——场景档案的"MCP 工具集=整台"写的就是它）。
- *
- * 切分走 `splitMcpToolName`（`host-names.ts`）—— **全插件唯一的一套切分规则**。
- *
- * 为什么不能用更简单的切法（两条老路都试过，都会 fail-open）：
- *   * 用 `indexOf('__')` 取**第一个**：serverName 含 `__` 时被截成 `a` → 查表未命中 →
- *     **返回 false（不拦）** → 被停用的工具仍可调用。这是**执行侧**守卫失效，不只是显示问题：
- *     调用链是 `tools.guard`（`index.ts`）→ `mcp.isToolDisabled`（本文件的出口，喂的就是本函数），
- *     而文件头承诺 disabled = invisible AND uncallable。
- *   * 守卫用「最长已知 serverName 前缀匹配」（候选 = 停用表的键）而显示侧（`index.ts` 的
- *     `toolKeyParts`）用「取最后一个 `__`」：**两套规则并存**，于是「工具名含 `__`」时守卫与
- *     界面键仍会给出不同的 `(server, tool)`。
- *   * 现在两侧共用 `splitMcpToolName`（最长候选命中，一个都不命中才退回最后一个 `__`）。
- *
- * 候选集合取**停用表的键**，不是「全部已配置服务器」—— 理由见 `splitMcpToolName` 的文档：
- * 设 `a` 的 `b__c` 被停用、而 `a__b` 只是配置了、没停用任何工具，全名 `mcp__a__b__c` 在放宽后
- * 最长匹配取 `a__b`（tool 只剩 `c`）→ 查 `a__b` 未命中 → **放行一个真的被停用的工具**
- * （fail-open）。候选只有 `{a}` 时切出 `a`/`b__c` → 命中 → 拦住。
- * 歧义时偏向「停用表里有的那个服务器」才是守卫该有的方向。
- *
- * 本函数是**纯函数**（不读闭包状态），因此提到模块作用域并导出：既是"两侧同源"的可测接缝，
- * 也让 `createMcpManager` 不再需要为它保留一个闭包内定义。
- */
-export function isToolDisabledIn(map: Record<string, string[]>, fullName: string): boolean {
-  const name = String(fullName == null ? '' : fullName)
-  if (!name.startsWith(MCP_TOOL_PREFIX)) return false
-  const rest = name.slice(MCP_TOOL_PREFIX.length)
-  let matchedAny = false
-  // `mcp__a__b__c` 在 `a` 与 `a__b` 同时是停用表键时有两种归属。只靠名字无法判定，
-  // 守卫按 fail-closed 取“任一候选命中即拒”：宁可误伤另一台的同名工具，也不放行一个
-  // 真的被停用的工具。
-  for (const [server, list] of Object.entries(map || {})) {
-    if (isUnsafeKey(server) || !Array.isArray(list)) continue
-    if (rest.length <= server.length + 2) continue
-    if (!rest.startsWith(server + '__')) continue
-    matchedAny = true
-    const tool = rest.slice(server.length + 2)
-    if (tool && (list.indexOf('*') >= 0 || list.indexOf(tool) >= 0)) return true
-  }
-  if (matchedAny) return false
-  // 一个候选都没命中 → 与显示侧同一套兜底（最后一个 `__`）。猜出来的 server 不在表里，
-  // 查表结果与“没有候选命中”一致。
-  const parts = splitMcpToolName(name, [])
-  if (parts === null) return false
-  const list = map[parts.server]
-  if (!list) return false
-  return list.indexOf('*') >= 0 || list.indexOf(parts.tool) >= 0
-}
-
-/** `mcpm-parse-patch` 的输入上限：粘贴框不是文件上传口，几十 KB 之外基本都是误贴。 */
-const PATCH_PARSE_MAX_CHARS = 200_000
 
 /** MCP 域的全部门面：补丁读写、启停、重启收尾、工具预览与导入导出。 */
 export function createMcpManager(deps: McpManagerDeps): McpManager {
@@ -560,7 +455,6 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
   const MCP_SETTINGS_FILE = 'mcp-settings.json'
   const MCP_DISABLED_TOOLS_FILE = 'mcp-disabled-tools.json'
   const MCP_KNOWN_TOOLS_FILE = 'mcp-known-tools.json'
-  const MCP_EXPORT_FILE = 'mcp-export.json'
   /** MCP 侧车绝对路径（都在 hub 内）。 */
   const mcpSidecar = (name: string): string => hubPath(name)
   let notesCache: { at: number; value: Record<string, string> } | null = null
@@ -2021,213 +1915,10 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
   }
 
   // ---------- 配置的导出 / 导入 ----------
-  /**
-   * `args.outDir`（可选）：给了就写到该目录下的 `mcp-export.json`，不给则照旧写 hub 侧车。
-   *
-   * 判据与 `bundle-export` / `snapshot-export` 完全一致（必须绝对路径）：相对路径会落到
-   * 进程 CWD，那是猜。用户 ：「mcp 的导出缺少选择导出目录」—— 此前这一档只能
-   * 落到 `~/.dsh/tool-management/mcp-export.json`，界面上没有任何可改的出口。
-   *
-   * `args.dryRun`（可选）：只算 JSON、**不落盘**。界面打开弹窗时先用它取预览，真正落盘
-   * 由用户点「导出到目录」触发 —— 与其余四个导出弹窗同一套交互（不开弹窗就写文件是副作用）。
-   * `snapshot-export` 走的是不带 dryRun 的老路径，行为不变。
-   */
-  async function mcpmExport(args?: any): Promise<any> {
-    await ensurePaths()
-    const list = await mcpmList()
-    const rows = (list.rows || []).filter((r: any) => r.level !== 'loader').map((r: any) => ({
-      id: r.id,
-      serverName: r.serverName,
-      transport: r.transport,
-      url: r.url || undefined,
-      command: r.command || undefined,
-      args: r.args || undefined,
-      env: r.env || undefined,
-      headers: r.headers || undefined,
-      level: r.level,
-      disabled: r.disabled,
-    }))
-    const payload = { exportedAt: new Date().toISOString(), rows }
-    const json = JSON.stringify(payload, null, 2)
-    if (args && args.dryRun) return { ok: true, json, savedTo: null }
-    const outDir = String((args && args.outDir) || '').trim()
-    if (outDir && !/^([A-Za-z]:[\\/]|\\\\|\/)/.test(outDir)) return { ok: false, error: '导出目录需为绝对路径' }
-    let savedTo: string | null = null
-    try {
-      const abs = outDir ? join(outDir, MCP_EXPORT_FILE) : mcpSidecar(MCP_EXPORT_FILE)
-      // 用 `writeJsonFile`（直写 JSON）而**不是** `writePatch`：
-      // `writePatch` 是宿主**补丁文件**的写口，写前会跑 `checkPatchWrite` 的官方方言校验
-      // （顶层必须是 YAML 数组），而这里写的是 hub 里一份 JSON **对象** —— 校验必然失败、
-      // 异常被下面的 catch 吞掉，于是 `savedTo` 恒为 null，界面显示"没能落盘（hub 目录写入
-      // 失败）"，**诊断是错的**（真实原因是方言校验器拒收 JSON 对象）。而且 `writePatch`
-      // 自己的调用面纪律（`index.ts`：「不写宿主配置的动作也不该调用它」）本就排除了它 ——
-      // 本处是唯一一个传 hub 路径的调用点。顺带省掉一次 `danger-full-access` 策略升级。
-      // `writeJsonFile` 不建父目录（hub 路径总是已存在），所以自定义目录要自己 mkdir。
-      if (outDir) await mkdir(outDir, { recursive: true })
-      await writeJsonFile(abs, payload)
-      // 导出文件含明文 env / headers 凭据：POSIX 上收窄到 0600。Windows 的 chmod 基本
-      // 是 no-op（ACL 由目录继承），跳过即可；收窄失败也不抹掉"已经写出去"这个事实。
-      if (process.platform !== 'win32') {
-        try { await chmod(abs, 0o600) } catch { /* 文件已落盘，权限收紧失败不改变结果 */ }
-      }
-      savedTo = abs
-    } catch (e) {
-      // 落盘失败必须让调用方看得见：只返回 ok:true + savedTo:null 的隐式契约让
-      // "没写出去"和"写好了"在只看 ok 的调用方眼里完全一样。
-      return { ok: false, error: '落盘失败：' + message(e), json, savedTo: null }
-    }
-    return { ok: true, json, savedTo }
-  }
+  const { mcpmExport, mcpmImport, mcpmParsePatch } = createMcpConfigTransfer({
+    ensurePaths, withWriteLock, message, readPatch, writePatch, writeJsonFile, mcpmList, collectAll, normalizeImportItem, duplicateGuard,
+  })
 
-  async function mcpmImport(args: any): Promise<any> {
-    const p = await ensurePaths()
-    const overwrite = !!(args && args.conflict === 'overwrite')
-    let parsed: any = null
-    try { parsed = JSON.parse(String(args.json || '')) } catch (e) { return { ok: false, error: 'JSON 解析失败: ' + message(e) } }
-    const entries = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.rows) ? parsed.rows : null)
-    if (!entries) return { ok: false, error: '导入内容格式不正确：需要数组或 { rows: [...] }' }
-    const added: string[] = []
-    const overwritten: string[] = []
-    const skipped: Array<{ id: string; reason: string }> = []
-    // 打码值命中的说明（见 ./mcp/secret-guard.js）：导入的 JSON 可能来自"打码状态下
-    // 复制出来的配置"，覆盖模式下更要拿旧真值顶替，否则一次导入就把真密钥换成占位符。
-    const importNotes: string[] = []
-    // 整批导入持**一次**写锁。原先每条目各持一次、并在锁内重跑 collectAll()：
-    //   ① 重扫 = 重新读取并解析两个补丁文件，N 条就是 N 次全量解析（行数多时平方级）；
-    //   ② 顺带把「整批导入」变成对其它写者的原子操作，不再允许别的写插到条目之间。
-    // 存在性判定仍留在锁内（TOCTOU 的初衷不变），改成从一次性快照增量维护。
-    // 注意 withWriteLock 在同一异步调用链上可重入（重入并入外层临界区、不再排队），
-    // 循环体里仍不必再包一层：外层已经持锁。
-    await withWriteLock(async () => {
-      const existing = await collectAll()
-      // 按 id / serverName 两张表维护同一份快照：覆盖模式会摘掉旧行，两张表必须同步。
-      const byId = new Map(existing.rows.map((r) => [r.id, r] as const))
-      const byName = new Map(existing.rows.map((r) => [r.serverName, r] as const))
-      for (const item of entries) {
-        const norm = normalizeImportItem(item)
-        if (!norm.ok) { skipped.push({ id: (item && (item.id || item.serverName)) || '?', reason: norm.error }); continue }
-        const row = norm.row
-        const idTaken = byId.has(row.id)
-        const nameTaken = byName.has(row.serverName)
-        // 打码值不能入库（判据见 ./mcp/secret-guard.js）：覆盖模式下拿被覆盖条目在补丁里的
-        // 旧真值顶替；非覆盖模式没有旧值可比，走"丢弃"分支。
-        //
-        // `prevConfig` 同时认两种形状：`collectAll()` 出来的行把配置挂在 `config` 下，
-        // 而同一个批次里**先前刚导入**的行（`byId.set(row.id, row)`）是 `mcpmAdd` 那种扁平形状。
-        // 少认一种，同批里重复 id 的那条就拿不到旧值、被静默丢弃。
-        const prevRow: any = idTaken ? byId.get(row.id) : null
-        const prevConfig: any = prevRow ? (prevRow.config || prevRow) : {}
-        for (const field of ['env', 'headers'] as const) {
-          if (row[field] === undefined) continue
-          const outcome = resolveMaskedKv(row[field], prevConfig[field])
-          row[field] = outcome.value
-          const note = describeMaskedOutcome(outcome)
-          if (note) importNotes.push(row.serverName + '：' + note)
-        }
-        // serverName 全局唯一：名字被**另一个** id 占着时一律跳过，覆盖模式也不例外。
-        if (nameTaken && !idTaken) { skipped.push({ id: row.id, reason: 'serverName 已存在' }); continue }
-        if (idTaken && !overwrite) { skipped.push({ id: row.id, reason: 'id 已存在' }); continue }
-        // URL 与 env / headers 同一条纪律（判据见 ./mcp/secret-guard.js）：打码值绝不入库。
-        // 覆盖模式下拿被覆盖条目的旧真值顶替；没有旧真值可顶替时**跳过这一条**并给出理由 ——
-        // URL 不是可丢的键值对，写一个"能连上但鉴权失败"的地址比不导入更糟。
-        // 这条原先不存在，于是 `snapshot-export`（默认 `includeSecrets=false` 会把 URL 打码）
-        // 导到目标机后，补丁里落进 `%3Credacted%3E` 而**没有任何 warning**。
-        if (row.transport === 'streamable-http') {
-          const urlGuard = resolveMaskedUrl(row.url, prevConfig.url)
-          if (urlGuard.unrecoverable) {
-            skipped.push({ id: row.id, reason: 'URL 里的 userinfo / 查询串 / 片段是打码占位符，且没有原值可恢复：请重填完整 URL 后再导入' })
-            continue
-          }
-          row.url = urlGuard.value
-          if (urlGuard.restored) importNotes.push(row.serverName + '：URL 未改动，已保留原值')
-        }
-        // 覆盖：先把这个 id 从**两份**补丁里彻底清掉，再按它自己的层级插入导入行。
-        // 清理与插入不是原子的，所以留住两份文件的清理前内容，插入失败就还原 ——
-        // 与 `mcpmEdit` 的层级迁移同一个取舍：丢旧条目比短暂重复更糟。
-        const origs: Array<{ abs: string; content: string }> = []
-        let purgeFailed = false
-        if (idTaken && overwrite) {
-          for (const lvl of ['project', 'global']) {
-            const lAbs = lvl === 'global' ? p.globalPatch : p.projectPatch
-            let lContent = ''
-            try { lContent = await readPatch(lAbs) } catch (e) { continue }
-            origs.push({ abs: lAbs, content: lContent })
-            try {
-              await writePatch(lAbs, removeEntryAll(lContent, row.id))
-            } catch (e) {
-              // 前面已清掉的文件也要恢复：purge 中途失败同样不能留下「旧条目没了」的状态。
-              for (const o of origs) { try { await writePatch(o.abs, o.content) } catch { /* best effort */ } }
-              skipped.push({ id: row.id, reason: '覆盖旧条目失败（已回滚）: ' + message(e) })
-              purgeFailed = true
-              break
-            }
-          }
-        }
-        if (purgeFailed) continue
-        const abs = row.level === 'global' ? p.globalPatch : p.projectPatch
-        try {
-          let c = await readPatch(abs)
-          const before = c
-          c = appendBlock(c, buildInsertBlock(row))
-          if (row.disabled) c = appendBlock(c, buildDisableBlock(row.id, true))
-          const guard = duplicateGuard(before, c)
-          if (guard) {
-            for (const o of origs) { try { await writePatch(o.abs, o.content) } catch { /* best effort */ } }
-            skipped.push({ id: row.id, reason: guard.error })
-            continue
-          }
-          await writePatch(abs, c)
-        } catch (e) {
-          for (const o of origs) { try { await writePatch(o.abs, o.content) } catch { /* best effort */ } }
-          skipped.push({ id: row.id, reason: '写入失败（已回滚）: ' + message(e) })
-          continue
-        }
-        // 增量维护快照：后面的条目必须看得见刚写进去的这一行（覆盖模式下旧行已从两个文件里清掉，
-        // 它的 serverName 也要从表里摘掉，否则「换个名字覆盖」会被误判成 serverName 已存在）。
-        const prev = byId.get(row.id)
-        if (prev) byName.delete(prev.serverName)
-        byId.set(row.id, row)
-        byName.set(row.serverName, row)
-        added.push(row.id)
-        if (idTaken && overwrite) overwritten.push(row.id)
-      }
-    })
-    const notes = importNotes.length ? { warning: importNotes.join('；') } : {}
-    return overwrite ? { ok: true, added, overwritten, skipped, ...notes } : { ok: true, added, skipped, ...notes }
-  }
-
-  /**
-   * 补丁片段解析（导入弹窗用）：把用户粘贴的 dsh 补丁文本读成条目 —— 不读盘、不写盘。
-   *
-   * 为什么这件事在宿主侧：客户端那一半跑在浏览器里（`window.__ModuleLoader__`），那里的
-   * `require` 只解析宿主注册过的浏览器模块，`js-yaml` 永远取不到 —— 界面自己解析 YAML 补丁
-   * 是死路。这里走 `parseRows`：纯字符串运算，且正是本插件读真身补丁用的同一份口径（只收
-   * `name === MCP_CLIENT_MODULE` 的 insert 子条目、覆盖块按文件顺序生效）。
-   */
-  async function mcpmParsePatch(args: any): Promise<any> {
-    const text = String((args && args.text) || '')
-    if (!text.trim()) return { ok: false, error: '没有内容' }
-    if (text.length > PATCH_PARSE_MAX_CHARS) {
-      return { ok: false, error: `内容过长（${text.length} 字符，上限 ${PATCH_PARSE_MAX_CHARS}）：请只粘贴要导入的那几块` }
-    }
-    const rows = parseRows(text).rows.map((r) => ({ id: r.id, disabled: r.disabled, config: r.config }))
-    return { ok: true, rows }
-  }
-
-  function parseKv(text: string): Record<string, string> {
-    const out: Record<string, string> = {}
-    String(text || '').split(/\r?\n/).forEach((line) => {
-      const t = line.trim()
-      if (!t || t.startsWith('#')) return
-      const i = t.indexOf('=')
-      if (i <= 0) return
-      out[t.slice(0, i).trim()] = t.slice(i + 1).trim()
-    })
-    return out
-  }
-  function parseArgs(text: string): string[] {
-    return String(text || '').split(/[\s,]+/).map((s) => s.trim()).filter((s) => s !== '')
-  }
   /**
    * 写停用表。**顺序照搬**原 index.ts 里 archiveService.applyMcpEntries 的那四步：
    * 先确保目录、再在写锁下落盘、然后更新 TTL 缓存、最后重排工具可见性。
