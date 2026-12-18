@@ -106,7 +106,7 @@ const ROOT_FILE_MOVES: ReadonlyArray<readonly [string, string]> = [
 
 /** 宿主 patch 的备份名（`cordis.patch.yml.bak-<时间戳>`）。 */
 export function isPatchBackupName(name: string): boolean {
-  // 两代时间戳都认（加了毫秒与进程内序号，见 index.ts 的 backupStamp）。
+  // 两代时间戳都认（加了毫秒与进程内序号，见 runtime/host-patch.ts 的 backupStamp）。
   // 这里只用于「把散落在 $DSH_HOME / profiles 下的旧备份搬进 hub/backups」—— 新格式备份
   // 本来就直写 hub/backups，但两处谓词保持同一口径，免得将来手工搬进来一份就漏掉。
   return /^cordis\.patch\.yml\.bak-\d{8}-\d{6}(?:\d{6})?$/.test(basename(name))

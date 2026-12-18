@@ -12,24 +12,22 @@ import type { Context } from '@deepseek-ai/cordis'
 import { symbols } from '@deepseek-ai/cordis'
 import { defineTool as hostDefineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { createRequire } from 'node:module'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomUUID } from 'node:crypto'
 import { createHistoryDomain } from './sessions/history.js'
 import type { SessionsRegistry } from './sessions/history.js'
 import { createProjectionTitleReader } from './sessions/projection-cache.js'
 import { createSkillsService, pluginLog } from './skills/service.js'
-import { renameWithRetry, resolveDshHome, trashRootPath } from './skills/core.js'
+import { resolveDshHome, trashRootPath } from './skills/core.js'
 import { setOfficialPresetId } from './skills/official.js'
 import { createPromptsService } from './prompts/service.js'
 import { createQuickPromptsService } from './prompts/quick-service.js'
 import { isInsideRootResolved } from './paths.js'
-import { DEFAULT_PROFILE_NAME, MCP_RESOURCE_TOOL_NAMES, MCP_TOOL_PREFIX, PROFILE_CANDIDATES, isMcpResourceTool, serverNameCandidates, splitMcpToolName, toolSchemasOf, type McpToolNameParts } from './host-names.js'
+import { MCP_RESOURCE_TOOL_NAMES, MCP_TOOL_PREFIX, isMcpResourceTool, serverNameCandidates, splitMcpToolName, toolSchemasOf, type McpToolNameParts } from './host-names.js'
 import { createMemoriesService } from './memories/service.js'
 import { createArchiveEngine } from './memories/archive-engine.js'
 import { createSnapshotOps } from './ops/snapshot.js'
 import { AUDIT_TARGET_CONFIG, clearAudit, readAudit, recordAudit, recordOpAudit } from './audit-log.js'
 import { readIndexSync } from './memories/index-io.js'
-import { hasQuarantineMarker, readQuarantineMarker, writeFileAtomically } from './memories/index-io.js'
+import { hasQuarantineMarker, readQuarantineMarker } from './memories/index-io.js'
 import { registerBootReconciler, reconcileMcpRestart, runBootReconcilers } from './boot/reconcile.js'
 import { pruneDesktopAuthCookies } from './desktop-cookie-prune.js'
 import { hasMcpRestartMarker, pidLikelyAlive, readMcpRestartMarker } from './mcp/restart-marker.js'
@@ -88,13 +86,11 @@ import { createTokenConfig } from './token-config.js'
 import { hostModeInfo, runningHostVersion } from './compat/host-mode.js'
 import { applyUpdateOnly } from './update-only.js'
 import { hostUpdateSources } from './update-sources.js'
-import { checkPatchWrite, notePatchWriteWarning, takePatchGuardWarnings } from './compat/patch-dialect.js'
 import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
 import { presetRosterOf, reachNoticeForAgent } from './compat/preset-reach.js'
 import { installHttpApi, type WebServerService } from './http-api.js'
 import { createMcpManager } from './mcp/manager.js'
 import { createMcpPromptShadow, type McpPromptSectionService } from './mcp/prompt-shadow.js'
-import type { JsonFileRead } from './mcp/disabled-tools.js'
 // 确认卡回显"新 URL"时要打码（查询串里的凭据不该明文进卡片），口径与列表视图同一份实现。
 import { maskUrlQuery } from './mcp/secret-guard.js'
 import { createCandidates } from './scenes/candidates.js'
@@ -104,7 +100,6 @@ import type { PluginInventoryService } from './mcp/manager.js'
 export { normalizeKnownTools, countEnabledTools } from './mcp/manager.js'
 // cordis.patch.yml 受管行的生成/解析/块编辑（从本文件 apply 闭包抽出，纯字符串运算）。
 import { hubBackupDir, hubPath, hubRoot, migrateHubLayoutSync, relocateEntries } from './hub.js'
-import { createHubFileLock } from './hub-lock.js'
 // 分域的 HTTP ops（从本文件 handlers 表抽出，依赖显式传参）。
 import { buildCompatOps } from './ops/compat.js'
 import { createUpdateChecker } from './update-check.js'
@@ -191,8 +186,11 @@ import { ARG_CONDITIONAL_CONFIRM_TOOLS, argConditionalConfirmReason, isMustAskCo
 import { createScenePromptSync } from './scene-prompt-sync.js'
 import { extractExportTurns, serializeTranscript } from './exports/transcript.js'
 import { spawn } from 'node:child_process'
-import { appendFile, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { createHostPatchRuntime, type FsService, type SettingsService, type SandboxPolicyService } from './runtime/host-patch.js'
+import { createJsonFiles } from './runtime/json-files.js'
+import { createWriteLock } from './runtime/write-lock.js'
 
 // ---------------------------------------------------------------------------
 // 本插件碰到的服务面，只声明最小结构类型。完整契约在对应的 @deepseek-ai 包里；
@@ -201,26 +199,6 @@ import { basename, dirname, join, resolve } from 'node:path'
 // HttpReq / HttpRes / WebServerService 原本也住在这里：随 HTTP 路由正文
 // 一起搬进 ./http-api.ts（只有那条路由与下面的 DshContext.webServer 用得到）。
 // ---------------------------------------------------------------------------
-
-interface FsService {
-  resolve(path: string): Promise<string>
-  stat(path: string): Promise<{ isFile(): boolean; isDirectory(): boolean } | undefined>
-  readText(path: string): Promise<string>
-  writeText(path: string, content: string, encoding?: unknown, flag?: unknown, policy?: unknown): Promise<void>
-  listDir(path: string): Promise<Array<{ name: string }>>
-}
-
-interface SettingsService {
-  prepareDocument(): Promise<unknown>
-}
-
-interface SandboxPolicyService {
-  resolve(options: { mode: string }): Promise<unknown>
-}
-
-
-
-
 
 
 // ---------- 技能管理类型（ctx.skills 的最小面）----------
@@ -423,32 +401,9 @@ export default {
     const wait = (ms: number) => ctx.timeout(ms)
     const message = (e: unknown) => String((e && (e as Error).message) || e)
 
-    // 两层串行：`writeChain` 管同一进程内的排队；`hubLock` 管 web / desktop 两个进程
-    // 共用同一个 `$DSH_HOME` 时的整份读-改-写。只保留前者会让后写的整份覆盖先写的
-    // （停用表丢掉一条 = 已停用的 MCP 工具重新可调用）。
-    const hubLock = createHubFileLock(hubPath())
-    let writeChain: Promise<void> = Promise.resolve()
-    /**
-     * 「本条异步调用链已经持有写锁」的标记。
-     *
-     * 为什么必须可重入：锁内确实会回调别的域 —— MCP 改名 / 删台在锁内调
-     * `memoriesService.patchIndex` 同步场景档案，而记忆域自己也取锁。没有这个标记，
-     * 那条 op 会排在**自己**后面：不是报错，是永远不返回。
-     *
-     * 用 `AsyncLocalStorage` 而不是一个布尔：多个请求并发共用同一个进程，布尔会让后到的
-     * 请求误以为自己也持锁，直接跳过排队。
-     *
-     * ⚠️ 由此派生的**游离任务**（在临界区里 `void` 起、活过外层临界区）也会被算作"已持锁"，
-     * 这类任务不得写 hub；现有调用点没有这种形状。
-     */
-    const writeLockScope = new AsyncLocalStorage<true>()
-    function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
-      if (writeLockScope.getStore() === true) return fn()
-      const enter = (): Promise<T> => writeLockScope.run(true, fn)
-      const run = writeChain.then(() => hubLock.run(enter), () => hubLock.run(enter))
-      writeChain = run.then(() => undefined, () => undefined)
-      return run
-    }
+    const { withWriteLock } = createWriteLock(hubPath())
+    const { ensurePaths, cachedPaths, exists, readPatch, patchCarrierText, listPatchBackups, cleanPatchBackups, writePatch, withPatchWarnings } = createHostPatchRuntime({ fs, settings, sandboxPolicy, message })
+    const { readJsonFile, readJsonFileStrict, writeJsonFile } = createJsonFiles({ message })
 
     // ---------- 技能管理（核心服务，移植自 dsh-skills-manager）----------
     // 文件操作核心在 ./skills/core.js 与 ./skills/readonly-discovery.js（原样移植，
@@ -1485,12 +1440,12 @@ export default {
       // 同源）。`readGlobalAgentsMdSync` 的去重/兜底必须读它 —— `resolveDshHome()` 是另一条
       // 独立来源（见 `ensurePaths` 的注释「不合并是有意的」），两边不同时会取到另一个文件、
       // 去重永远不相等 → 同一份预设正文注入两遍。
-      // 惰性求值：`cached` 在下面的 path discovery 段才声明（`let`），而本箭头函数只在 op
-      // 被调用时才求值 —— 那时 `ensurePaths()` 早已跑过。外面这层 `try` 是防**将来**有人在
-      // apply 中途同步调用 memories op 那种时序（`let` 的 TDZ 会抛 ReferenceError）。
+      // 惰性求值：路径缓存在首次 `ensurePaths()` 后才有值，而本箭头函数只在 op 被调用时
+      // 才求值。外面这层 `try` 是防**将来**有人在 apply 中途同步调用 memories op 那种
+      // 时序（路径尚未推导时返回 null）。
       globalAgentsMdPath: () => {
         try {
-          const p = cached
+          const p = cachedPaths()
           if (!p) return null
           const sep = p.home.indexOf('\\') >= 0 ? '\\' : '/'
           return p.home + sep + 'AGENTS.md'
@@ -3503,349 +3458,6 @@ export default {
       return '~/.dsh/AGENTS.md 当前内容就是它'
     }
 
-    // ---------- path discovery ----------
-    // 已知限制：profile 探测按 profiles/<name>/cordis.patch.yml 是否存在，依次试
-    // PROFILE_CANDIDATES（'web' → 'headless'，见 host-names.ts），再退回"任何有补丁的
-    // profile"，最后落到 DEFAULT_PROFILE_NAME。目录名不在候选里、又还没有补丁文件的
-    // profile 探测不到。
-    let cached: { home: string; profileDir: string; profileName: string; projectPatch: string; globalPatch: string; bundlePatch: string } | null = null
-    async function ensurePaths() {
-      if (cached) return cached
-      let home: string | null = null
-      let derivedProfileDir: string | null = null
-      let derivedProfileName: string | null = null
-      let docObserved: string | undefined
-      let docError: string | undefined
-      try {
-        // 注意：这里的 home 来自宿主文档路径的切片，与 `skills/core.js` 的
-        // `resolveDshHome()`（`$DSH_HOME` ‖ `~/.dsh`）是**两条独立来源**，本插件同时用着两者。
-        // 不合并是有意的：合并会改变所有 profile 补丁的落点，属于行为变更，留给结构性重构那一档。
-        const doc = await settings.prepareDocument()
-        if (typeof doc === 'string' && doc) {
-          docObserved = doc
-          const i = Math.max(doc.lastIndexOf('\\'), doc.lastIndexOf('/'))
-          const docDir = i > 0 ? doc.slice(0, i) : doc
-          // 0.1.7 起 `prepareDocument()` 返回的是 **profile 补丁**（`configEditor.documentPath`，
-          // 形如 `<home>\profiles\web\cordis.patch.yml`）；0.1.5 返回的才是主目录下的设置文档。
-          // 直接切片会把 profile 目录当成主目录 —— globalPatch 随之指到 profile 补丁，
-          // 全局补丁里那些 MCP 行就全部读不到了（实测如此）。所以先认这个形状：
-          // 目录以 `profiles\<name>` 结尾 ⇒ 它自己就是 profileDir，主目录上溯两级。
-          const profileShaped = /^(.+)[\\/]profiles[\\/]([^\\/]+)$/.exec(docDir)
-          if (profileShaped) {
-            home = profileShaped[1]
-            derivedProfileDir = docDir
-            derivedProfileName = profileShaped[2]
-          } else {
-            home = docDir
-          }
-        }
-      } catch (e) {
-        docError = String((e as { message?: string })?.message ?? e)
-      }
-      if (!home) {
-        // 推导失败从「静默抛错」升级为「具名上报 + 抛错」：这条路径正是 0.1.7 升级事故的
-        // 源头（prepareDocument 返回语义一变这里就指错目录，MCP 页与补丁读写全部失明），
-        // 下次契约再变，兼容页必须第一眼看到推导挂了，而不是等某个页面空白再倒查。
-        noteRuntime({
-          id: 'paths.home-derivation',
-          label: '主目录推导',
-          kind: 'read',
-          fallback: 'refuse-operation',
-          detail: docError !== undefined
-            ? `settings.prepareDocument() 抛错：${docError}。主目录推导失败，MCP 页与补丁读写不可用。`
-            : 'settings.prepareDocument() 未返回可用路径（宿主路径契约可能又变了）。主目录推导失败，MCP 页与补丁读写不可用。',
-        })
-        throw new Error('无法确定 DSH 主目录（settings.prepareDocument 未返回路径）')
-      }
-      const sep = home.indexOf('\\') >= 0 ? '\\' : '/'
-      // prepareDocument 给出的就是**现存**的 profile 补丁路径（官方注释如此），所以
-      // 推导出的 profileDir 直接可信；只有它没给出 profile 形状时才走下面的候选探测。
-      const profileShapedPatchExists = derivedProfileDir !== null
-        && (await exists(derivedProfileDir + sep + 'cordis.patch.yml'))
-      // —— 推导自检：健康时不留 note（运行时上报一律渲染成兼容页的问题行，
-      // 常驻健康行会违反「琥珀只留给故障」的口径），只在推导结果反常时记，恢复时收掉。
-      // 两条不变量照着 0.1.7 事故的形状挑：那次推出的「主目录」其实存在（是 profile 目录），
-      // 存在性检查抓不住，**profiles 子目录**检查才抓得住 —— 主目录下永远有 profiles\
-      //（本插件自己的 profile 就住在里面）。官方再改一次语义，两道检查至少一道当场报警。
-      const derivationNote = (detail: string): void => {
-        noteRuntime({
-          id: 'paths.home-derivation',
-          label: '主目录推导',
-          kind: 'read',
-          fallback: 'refuse-operation',
-          detail,
-        })
-      }
-      if (!(await exists(home))) {
-        derivationNote(`推导出的主目录不存在：${home}（设置文档路径：${docObserved ?? '未知'}）。推导结果不可信，MCP 页与补丁读写会落空。`)
-      } else if (!(await exists(home + sep + 'profiles'))) {
-        derivationNote(`推导出的主目录下没有 profiles 目录：${home}（设置文档路径：${docObserved ?? '未知'}）。主目录很可能指错了 —— 直接切片一个 profile 补丁路径就是这个形状；MCP 页与补丁读写会读错文件。`)
-      } else if (derivedProfileDir !== null && !profileShapedPatchExists) {
-        derivationNote(`设置文档路径呈 profile 目录形状，但其中没有 cordis.patch.yml：${docObserved}。官方承诺返回「现存」的 profile 补丁路径，形状对不上说明契约又变了；已回退候选探测。`)
-      } else {
-        clearRuntimeNote('paths.home-derivation')
-      }
-      let profileDir: string | null = profileShapedPatchExists ? derivedProfileDir : null
-      let profileName = derivedProfileName ?? DEFAULT_PROFILE_NAME
-      for (const name of profileDir === null ? PROFILE_CANDIDATES : []) {
-        if (await exists(home + sep + 'profiles' + sep + name + sep + 'cordis.patch.yml')) {
-          profileDir = home + sep + 'profiles' + sep + name
-          profileName = name
-          break
-        }
-      }
-      if (!profileDir) {
-        try {
-          const t = await fs.resolve(home + sep + 'profiles')
-          const entries = await fs.listDir(t)
-          for (const e of entries) {
-            if (e.name === 'node_modules') continue
-            if (await exists(home + sep + 'profiles' + sep + e.name + sep + 'cordis.patch.yml')) {
-              profileDir = home + sep + 'profiles' + sep + e.name
-              profileName = e.name
-              break
-            }
-          }
-        } catch (e) { /* ignore */ }
-      }
-      if (!profileDir) profileDir = home + sep + 'profiles' + sep + DEFAULT_PROFILE_NAME
-      cached = {
-        home,
-        profileDir,
-        profileName,
-        projectPatch: profileDir + sep + 'cordis.patch.yml',
-        globalPatch: home + sep + 'cordis.patch.yml',
-        // 0.1.7 bundle 层：插件包内自己的 cordis.patch.yml（`dsh.bundle.patch`）定义 loader
-        // 条目。它只是「覆盖目标存在吗」的凭证与读取参照，**绝不是令牌的写点** —— 那份文件
-        // 是仓库镜像（sync 每次构建覆盖），把令牌写进去等于把明文密钥提交进仓库。
-        bundlePatch: profileDir + sep + 'node_modules' + sep + 'dsh-plugin-tool-management' + sep + 'cordis.patch.yml',
-      }
-      return cached
-    }
-
-    async function exists(abs: string): Promise<boolean> {
-      try {
-        const t = await fs.resolve(abs)
-        return (await fs.stat(t)) !== undefined
-      } catch (e) { return false }
-    }
-
-    // 一次性数据迁移（旧插件名 / 旧侧车名 / 旧 hub 目录名）已统一收进 hub.ts 的
-    // `migrateHubLayoutSync()`（在 apply() 开头、任何读盘之前同步跑一次）——
-    // 这里不再维护第二份迁移表，避免两处口径漂移。
-
-    async function readPatch(abs: string): Promise<string> {
-      try {
-        const t = await fs.resolve(abs)
-        return await fs.readText(t)
-      } catch (e) {
-        if (String((e as { code?: string }).code) === 'FS_NOT_FOUND') return ''
-        throw e
-      }
-    }
-
-    /**
-     * 宿主平面 patch 文本（全局 + 当前 profile 两份 `cordis.patch.yml` 拼接）。
-     *
-     * 官方载体行（`dsh-tool-skill` / `dsh-agent-instructions`）预设事实的第二来源：
-     * 组合文本里缺席时，注入侧（`candidates.presetFactsForAgent`）与兼容页矩阵
-     * （`preset-reach` op）都拿它做并集判定，两处同一份文本、不会各说各话。
-     * 不带缓存：调用方各有自己的节拍（注入事实 15s TTL、矩阵点开才算），缺文件返回空串。
-     */
-    async function patchCarrierText(): Promise<string> {
-      const paths = await ensurePaths()
-      const [globalText, profileText] = await Promise.all([readPatch(paths.globalPatch), readPatch(paths.projectPatch)])
-      return globalText + '\n' + profileText
-    }
-
-    // 每次写补丁前留一份带时间戳的副本：cordis.patch.yml 改坏能让 DSH 起不来，
-    // 所以写前那份必须不靠 git 也能拿回来。
-    const KEEP_PATCH_BACKUPS = 5
-    /**
-     * 备份名里的时间戳：**到毫秒 + 进程内序号**（定宽）。
-     *
-     * 为什么不能只到秒：同一次操作里常常连写两遍补丁（`mcpm-set-enabled`
-     * 的强制写 + 恢复写、整理补丁的批量写），两次落在同一秒时**后一份备份会覆盖前一份** ——
-     * `KEEP_PATCH_BACKUPS=5` 于是不是"留 5 个历史状态"而是"留 5 个秒"，最坏情况下唯一能回滚的
-     * 中间副本被挤掉。序号保证同一毫秒内也不撞名。
-     *
-     * 两段都是**定宽**，所以按名字排序仍然等于按时间排序（`listPatchBackups` 的剪枝依赖这一点）。
-     */
-    let backupSeq = 0
-    function backupStamp(): string {
-      const d = new Date()
-      const p = (n: number, w = 2) => String(n).padStart(w, '0')
-      backupSeq = (backupSeq + 1) % 1000
-      return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + p(d.getMilliseconds(), 3) + p(backupSeq, 3)
-    }
-    // 改 patch 前的自动备份：写在 `hub/backups/`（不再堆在 `$DSH_HOME` 根下）。
-    // 两个 patch 都叫 `cordis.patch.yml`（全局 + `profiles/<名字>/`），所以备份名里带上层级，
-    // 否则两处在同一个目录里互相撞名、互相挤掉。最坏情况（配置写坏导致 DSH 起不来）
-    // 按文档里的路径找回：`~/.dsh/tool-management/backups/`。
-    async function backupPatchFile(abs: string, previous: string): Promise<void> {
-      const i = Math.max(abs.lastIndexOf('\\'), abs.lastIndexOf('/'))
-      if (i <= 0) return
-      const base = abs.slice(i + 1)
-      const profile = /(?:^|[\\/])profiles[\\/]([^\\/]+)$/.exec(abs.slice(0, i))
-      const tag = profile ? 'profile-' + profile[1].replace(/[^A-Za-z0-9._-]/g, '_') : 'global'
-      const stem = base + '.' + tag
-      const dir = hubBackupDir()
-      await mkdir(dir, { recursive: true })
-      // 补丁备份含明文 env / headers 凭据：POSIX 上 0600。备份名带时间戳，每次都是新文件，
-      // writeFile 的 mode 会生效；Windows 忽略。
-      await writeFile(join(dir, stem + '.bak-' + backupStamp()), previous, { encoding: 'utf8', mode: 0o600 })
-      try {
-        // 旧位置的备份没有层级后缀（迁移搬进来的），只统计不删错别人的。
-        const mine = (name: string): boolean => name.startsWith(stem + '.bak-') || (tag === 'global' && name.startsWith(base + '.bak-'))
-        const names = (await readdir(dir)).filter(mine).sort()
-        for (const stale of names.slice(0, Math.max(0, names.length - KEEP_PATCH_BACKUPS))) {
-          await unlink(join(dir, stale))
-        }
-      } catch (e) { /* pruning is best-effort */ }
-    }
-
-    /**
-     * 备份名：`cordis.patch.yml[.<层级标签>].bak-<时间戳>`。
-     *
-     * ⚠ 不能用 `hub.ts` 的 `isPatchBackupName` 来列目录：它只认**没有层级标签**的老名字
-     * （`cordis.patch.yml.bak-<时间戳>`，那是备份还堆在 `$DSH_HOME` 根下的时期的产物），
-     * 而现在 `backupPatchFile` 写出来的名字都带 `.global` / `.profile-<名>` 标签 ——
-     * 用它列目录会得到 0 份。它的用途是启动期搬运旧文件，语义不同，别混。
-     */
-    function isBackupFileName(name: string): boolean {
-      // 两代时间戳都认：老名字到秒（`\d{6}`），加了毫秒与序号（共 `\d{12}`）。
-      // 只认新格式会让**存量备份**在清单与自动剪枝里集体消失 —— 它们既不再被剪掉，
-      // 也不再出现在「清理旧备份」里，等于把明文密钥副本永久留在盘上。
-      return /^cordis\.patch\.yml(?:\.[A-Za-z0-9._-]+)?\.bak-\d{8}-\d{6}(?:\d{6})?$/.test(basename(String(name || '')))
-    }
-
-    /**
-     * 一份备份属于**哪一份 patch**（备份名里的层级标签）。
-     *
-     * 保留 N 份必须按层级分别算 —— 全局一份、每个 profile 一份，各自独立留 N 份
-     * （这才是 `KEEP_PATCH_BACKUPS` 的真实语义；全局共 N 份会把别的层级的备份挤掉）。
-     * 更早期的备份没有标签，统一归到 `legacy`，同样单独留 N 份。
-     */
-    function backupLevelOf(name: string): string {
-      if (/\.global\.bak-/.test(name)) return 'global'
-      const m = /\.profile-([^.]+)\.bak-/.exec(name)
-      return m ? 'profile:' + m[1] : 'legacy'
-    }
-
-    /** `hub/backups/` 里的 patch 备份清单（只读；新的在前）。 */
-    async function listPatchBackups(): Promise<Array<{ name: string; level: string; mtime: number; size: number }>> {
-      const dir = hubBackupDir()
-      let names: string[]
-      try { names = await readdir(dir) } catch { return [] }
-      const out: Array<{ name: string; level: string; mtime: number; size: number }> = []
-      for (const name of names) {
-        if (!isBackupFileName(name)) continue
-        try {
-          const st = await stat(join(dir, name))
-          if (!st.isFile()) continue
-          out.push({ name, level: backupLevelOf(name), mtime: Number(st.mtimeMs) || 0, size: Number(st.size) || 0 })
-        } catch { /* 单个文件 stat 不了就跳过，不阻断清单 */ }
-      }
-      return out.sort((a, b) => b.mtime - a.mtime)
-    }
-
-    /**
-     * 清理旧备份：**每个层级各删最旧的若干份**（`delByLevel[层级] = 份数`，该层不足就删空它）。
-     *
-     * 为什么需要它：每份备份都是**整份 patch 的副本**，`env` / `headers` 与 `config.token`
-     * 在里面是明文 —— 5 份备份就是 5 份明文副本，而它们常常挤在几分钟内（本机实测 4 分钟），
-     * 对"回滚"几乎没有额外价值，对"密钥扩散"却全是成本。自动剪枝只保证上限，不提供"我现在
-     * 就想把它们清掉"的出口 —— 这个 op 就是那个出口。
-     *
-     * 口径沿革：先是"每层留 N 份"，再改成"每层各删 N 份"，最后落到
-     * **每个层级各选一份数** —— 两个层级的份数本来就不等（实测 4 / 5），共用一个 N 时总数
-     * 只能凑出偶数、份数少的那层先被删光就断档（选 5 得到 9），选中的档位与"删了几个"对不上。
-     * 逐层各选就没这个限制，而且"这一份是从哪层删的"一一对应。
-     *
-     * 只删 `hub/backups/` 下的备份文件，**不碰活动配置**。
-     */
-    async function cleanPatchBackups(delByLevel: Record<string, number>): Promise<{ removed: string[]; failed: string[]; kept: number }> {
-      const dir = hubBackupDir()
-      const all = await listPatchBackups()
-      const byLevel = new Map<string, Array<{ name: string }>>()
-      for (const f of all) {
-        const list = byLevel.get(f.level)
-        if (list) list.push(f)
-        else byLevel.set(f.level, [f])
-      }
-      const doomed: string[] = []
-      // 清单新的在前 → 留下前 (份数 - 该层要删的数) 份，删掉剩下的（正是最旧的那几份）。
-      // 层级之间互不牵连：某一层份数少只影响它自己，不再有"共用一个 N"带来的断档。
-      for (const [level, list] of byLevel) {
-        const n = Math.max(0, Math.min(list.length, Math.floor(Number((delByLevel || {})[level]) || 0)))
-        for (const f of list.slice(list.length - n)) doomed.push(f.name)
-      }
-      const removed: string[] = []
-      const failed: string[] = []
-      for (const name of doomed) {
-        try { await unlink(join(dir, name)); removed.push(name) } catch { failed.push(name) }
-      }
-      return { removed, failed, kept: all.length - removed.length }
-    }
-
-    /**
-     * 写**宿主**的补丁文件（全局 + profile 各一份），是插件里唯一改宿主配置的地方。
-     *
-     * 为什么固定用 `danger-full-access`：目标是 `~/.dsh/cordis.patch.yml` 与
-     * `profiles/<名>/cordis.patch.yml`，都在插件自己的数据目录（`hub/`）之外，属于宿主配置；
-     * 写它们必须显式升级沙箱策略，没有更窄的模式可用（本文件只声明了
-     * `resolve({ mode })`，不去猜官方还有哪些模式 —— 要用别的模式得先读官方源码确认）。
-     *
-     * 调用面（19 处，务必保持收敛）：MCP 域的增 / 改 / 删 / 启停 / 全部启停 / 整理补丁 /
-     * 重启 / 导入 / 导出，以及「设置令牌」。技能 / 记忆 / 提示词 / 子智能体 / 场景 /
-     * 历史这些域**一概不经过这里**，它们只写 `hub/` 下自己的文件。
-     * 新增"要改宿主配置"的路径请走这个函数（备份与原子替换都在这里），不要绕过它自己写；
-     * 反过来，不写宿主配置的动作也不该调用它 —— 多用一次就多扩散一次策略升级。
-     */
-    async function writePatch(abs: string, content: string): Promise<void> {
-      const policy = await sandboxPolicy.resolve({ mode: 'danger-full-access' })
-      let previous = ''
-      try { previous = await readPatch(abs) } catch (e) { /* 读不到就没有基线，校验按「没有基线」判 */ }
-      // 写前校验（非对称策略，理由与三条分支见 compat/patch-dialect.ts 的文件头）：
-      // 只有「我们这次把产物改成了官方解析不了的样子」才拦；复刻过期 / 依赖缺失一律放行 + 上报。
-      const verdict = await checkPatchWrite(previous, content)
-      if (!verdict.allow) throw new Error(verdict.error)
-      try {
-        if (previous && previous !== content) await backupPatchFile(abs, previous)
-      } catch (e) {
-        // 备份失败不阻断写入（旧行为），但必须让回执说出来：用户以为有备份、
-        // 出事时却找不到那才是更坏的结局。warning 走与补丁校验同一条消费式通道。
-        notePatchWriteWarning('补丁备份失败（写入照常进行，但没有可回滚副本）：' + message(e))
-      }
-      // 同目录临时文件 + rename 原子替换：进程中断/磁盘满最坏留下一个 .tmp 兄弟，
-      // 不会截断补丁本体。官方 app-boot 写这两个补丁文件用的是同一套模式
-      // （`filename + '.tmp'` → rename + 瞬时错误重试，lib/index.js `_writeFile`），
-      // 所以 HMR 对 rename 的容忍不需要额外验证。内容写仍走宿主 fs 服务
-      // （沙箱策略与审批语义不变），rename 只是元数据动作。
-      const temp = abs + '.' + randomUUID().slice(0, 8) + '.dsh-tmp'
-      try {
-        await fs.writeText(await fs.resolve(temp), content, undefined, undefined, policy)
-        await renameWithRetry(temp, abs)
-      } catch (e) {
-        await rm(temp, { force: true }).catch(() => undefined)
-        throw e
-      }
-    }
-
-    /**
-     * 写入回执的 warning 附着点：把本次请求里「补丁校验没做成」的结论挂在结果上。
-     *
-     * 口径与既有回执一致 —— `warning` 是**一个字符串**（MCP 域已有同款字段，界面按
-     * `mcp.msg.warn` 渲染）。原有 warning 保留，本插件的追加在后面，用「；」分隔。
-     */
-    function withPatchWarnings(result: any): any {
-      const warnings = takePatchGuardWarnings()
-      if (warnings.length === 0 || !result || typeof result !== 'object') return result
-      const extra = warnings.join('；')
-      if (typeof result.warning === 'string' && result.warning !== '') return { ...result, warning: result.warning + '；' + extra }
-      return { ...result, warning: extra }
-    }
-
     // ---------- 访问令牌：宿主侧配置的读写（兼容页就地开关） ----------
     // 正文 整段搬到 ./token-config.ts（一字未改，只把八个 apply 作用域名字改走
     // deps）。这一段是 apply 里唯一**改写宿主启动配置**的手：四个方向的凭证判据、写点优先级、
@@ -3855,39 +3467,6 @@ export default {
       ensurePaths, readPatch, writePatch, withWriteLock, message,
       TOKEN, CONFIG_TOKEN, CONFIG_TOKEN_FROM_FILE, tokenMatches,
     })
-
-    // ---------- 通用侧车 JSON 读写 ----------
-    // 为什么留在 index.ts：注入设置（inject-settings.json）也在用这一对，搬进
-    // ./mcp/manager.ts 就得为一对 6 行函数再加一层 deps 转发。
-    async function readJsonFile(abs: string): Promise<any> {
-      try { return JSON.parse(await readFile(abs, 'utf8')) } catch (e) { return null }
-    }
-    /**
-     * 严格读：把「文件不在」与「读不出来 / 解析不了」分开。
-     *
-     * 停用表是安全控制，不能沿用 readJsonFile 的「异常 = null = 空表」。这里不调
-     * ensurePaths —— 侧车落点走 resolveDshHome，与补丁路径推导无关。
-     */
-    async function readJsonFileStrict(abs: string): Promise<JsonFileRead> {
-      let text: string
-      try {
-        text = await readFile(abs, 'utf8')
-      } catch (e) {
-        if (String((e as { code?: string })?.code || '') === 'ENOENT') return { status: 'missing' }
-        return { status: 'unreadable', error: message(e) }
-      }
-      try {
-        // Windows 编辑器可能在开头写 BOM；它不是结构错误，先去掉再解析。
-        return { status: 'ok', value: JSON.parse(text.replace(/^\uFEFF/, '')) }
-      } catch (e) {
-        return { status: 'corrupt', error: message(e) }
-      }
-    }
-    async function writeJsonFile(abs: string, data: any): Promise<void> {
-      // 侧车是插件私有配置（备注 / 设置 / 停用表 / 工具表 / 令牌相关状态），
-      // POSIX 上按 0600 落盘；Windows 的 mode 语义不生效，无需特判。
-      await writeFileAtomically(abs, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-    }
 
     // ---------- MCP 管理域 ----------
     // 侧车读写（备注 / 设置 / 停用表）+ 补丁受管行的生成与块编辑 + 16 个 op，实现在
@@ -5063,7 +4642,7 @@ export default {
       ...hostUpdateSources(ctx),
       // 与模式判定同一个版本读取器，避免「页面按 A 判模式、更新检查按 B 找版本」。
       hostVersion: () => runningHostVersion(),
-      profile: () => cached?.profileName,
+      profile: () => cachedPaths()?.profileName,
     })
     // 预热不 await：更新检查失败（无网 / 代理 / registry 故障）不影响任何启动路径。
     updateChecker.start()

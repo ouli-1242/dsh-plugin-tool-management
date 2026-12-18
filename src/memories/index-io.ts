@@ -373,7 +373,7 @@ export async function quarantineIndex(stateDir: string): Promise<void> {
   const key = resolve(stateDir)
   if (corruptIndexes.has(key)) return
   const abs = join(stateDir, MEMORIES_INDEX_FILE)
-  // 同毫秒两次隔离会撞名：Date.now() 之外补一个进程内序号（与 index.ts 的 backupStamp 同思路）。
+  // 同毫秒两次隔离会撞名：Date.now() 之外补一个进程内序号（与 runtime/host-patch.ts 的 backupStamp 同思路）。
   const kept = `${abs}.corrupt-${quarantineStamp()}`
   try {
     renameSync(abs, kept)
