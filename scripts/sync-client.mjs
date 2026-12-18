@@ -30,22 +30,44 @@ const SLICES = [
   '20-helpers.js',      // 核心 helper：异常文案 / 样式注入 / 令牌行 / 通用小工具
   '20b-scope.js',       // 会话作用域：面板顶部下拉 + 三态开关的数据源（0.21.2）
   '21-compat-data.js',  // 兼容页的数据表与路由判定（OPERATION_LABELS / AUDIT_OP_LABELS / operationRoutes）
-  '22-compat-page.js',  // CompatPage 一个组件（兼容与体检页的全部渲染）
+  '21b-api-helpers.js', // 工厂作用域：跨页错误翻译 / callApi / 同步告警 / 来源显示名
+  '21c-domain-limits.js', // 工厂作用域：跨页输入预算常量
+  '21d-skill-model.js', // 工厂作用域：技能域纯模型（frontmatter / 匹配 / 上传判定）
+  '21e-mcp-json-model.js', // 工厂作用域：MCP JSON 导入导出的纯模型
+  '22-compat-page.js',  // CompatPage：状态、工具表勾选与方案
+  '22b-compat-plans.js', // CompatPage 续片：工具表方案、总览本地化与检查项
+  '22c-compat-token.js', // CompatPage 续片：令牌管理弹窗与体检页主体
+  '22d-compat-audit.js', // CompatPage 续片：最近改动、整机迁移与旧备份清理
   '23-export-hub.js',   // 导出枢纽 _pages（必须落在 factory 作用域）+ 交给 DICT 的那段说明
+  '24-scene-model.js',  // 工厂作用域：场景 / 记忆域纯模型（显示名 / 归属 / 默认勾选 / 回收站详情）
+  '25-history-model.js', // 工厂作用域：归档会话视图模型 historyView
   '30-dict.js',         // DICT：中英两份词典
+  '31-memory-model.js', // 工厂作用域：记忆页视图模型 memoryView
   '40-apply-head.js',   // apply 开头：取词服务、slots 守卫、各页共享的 mt / opMsg
   '40b-settings-nav-icon.js', // 设置侧栏「工具」行的图标：走官方 settings.section.icon 插槽（0.2.2 起）
-  '41-mcp.js',          // FeedbackLinks + MCPPage + PromptsPage + ToolsSection
-  '42-shared-ui.js',    // 通用 helper 与弹窗：callApi / Modal / Trash / Import / Export / DirPicker
-  '42b-mcp-json.js',    // MCP JSON 导入/导出：结构识别与名字净化 + 两个弹窗（属于 MCP 域，原先寄在这里）
-  '43-skills.js',       // SkillManagerSection + historyView
-  '44-sessions.js',     // SessionsPage + 场景纯函数（sceneLabel / clipText / …）
-  '45-scenes.js',       // ScenesPage
-  '45b-linkage.js',     // LinkagePage
+  '41-mcp.js',          // 顶部更新栏 FeedbackLinks / UpdateOnlySection
+  '41b-mcp-page.js',    // MCPPage
+  '41c-prompts-page.js', // PromptsPage
+  '41d-tools-section.js', // ToolsSection（设置页页签容器）
+  '42-shared-ui.js',    // 通用 helper 与弹窗原语：Modal / Notice / 列表 / 表单
+  '42c-trash-modal.js', // 回收站弹窗 TrashModal 与各域分组配置
+  '42d-shared-modals.js', // 共享弹窗：导入 / 导出 / 目录选择 / 保留期 / 租约浮窗
+  '42b-mcp-json.js',    // MCP JSON 导入/导出弹窗（模型在 21e-mcp-json-model.js）
+  '43-skills.js',       // SkillManagerSection
+  '44-sessions.js',     // SessionsPage
+  '45-scenes.js',       // ScenesPage：状态与基础回调
+  '45c-scenes-editor.js', // ScenesPage 续片：场景编辑器表单与提交
+  '45d-scenes-editor-ui.js', // ScenesPage 续片：档案四组的读取与编辑弹窗
+  '45e-scenes-render.js', // ScenesPage 续片：进入前预览与整页渲染
+  '45b-linkage.js',     // LinkageModal
   '46-subagents.js',    // SubagentsPage（含 effort 缓存）
-  '46b-memory-view.js', // memoryView：把记忆数据整理成场景分组的纯渲染函数
-  '47-memory.js',       // MemoryPage
-  '48-slash.js',        // 斜杠命令「工具」段（宿主 / 菜单；不在设置页里）
+  '47-memory.js',       // MemoryPage：状态与写操作
+  '47b-memory-render.js', // MemoryPage 续片：渲染前数据整理与记忆 CRUD 弹窗
+  '47c-memory-auto.js', // MemoryPage 续片：自主记忆总览与卡片
+  '47d-memory-auto-style.js', // MemoryPage 续片：自主记忆设置、复习与笔记风格
+  '47e-memory-page-render.js', // MemoryPage 续片：页头、预算、场景卡与整页渲染返回
+  '48-slash.js',        // 斜杠命令「工具」段的纯 helper
+  '48b-slash-mount.js', // 斜杠命令挂载与菜单交互
   '49-sidebar-entry.js',// 侧栏入口（main 面板 + sidebar.panellist 那一行，兼容页那颗开关管）
   '90-apply-tail.js',   // apply 收尾（注册各页 + 导出 _pages）
 ]
