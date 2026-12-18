@@ -2131,7 +2131,7 @@ test('备份名与 peer range：两代时间戳都认、两份范围不漂移', 
 test('宿主模式：只有完整功能范围内的版本才装配管理写入', () => {
   // 模式按版本判定，不看能力探测：同名成员改语义时探测发现不了。越界或读不到版本一律
   // update-only —— 无法确认安全性时选择不改数据。
-  assert.deepEqual([...VERIFIED_HOST_VERSIONS], ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'])
+  assert.deepEqual([...VERIFIED_HOST_VERSIONS], ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'])
   for (const version of VERIFIED_HOST_VERSIONS) {
     assert.equal(hostModeOf(version), 'full', `${version} 应在完整功能范围内`)
   }

@@ -55,13 +55,13 @@ export const IDENTITY_PACKAGES = [
  * 本插件适配器已验证的宿主版本清单，按版本从旧到新排列。
  * 同代内追加官方 rc 并完成兼容核验后加进来；界面、兼容矩阵与 doctor 都按这份清单判「已验证」。
  */
-export const VERIFIED_HOST_VERSIONS = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'] as const
+export const VERIFIED_HOST_VERSIONS = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'] as const
 /** 版本是否在本插件适配验证清单内。 */
 export function isVerifiedHostVersion(version: string | null | undefined): boolean {
   return typeof version === 'string' && (VERIFIED_HOST_VERSIONS as readonly string[]).includes(version)
 }
 /** 最近一次验证的宿主版本：保留给只有单值字段的载荷与旧调用方；完整清单见 {@link VERIFIED_HOST_VERSIONS}。 */
-export const VERIFIED_HOST_VERSION: string = VERIFIED_HOST_VERSIONS[VERIFIED_HOST_VERSIONS.length - 1] ?? '0.3.0-rc.3'
+export const VERIFIED_HOST_VERSION: string = VERIFIED_HOST_VERSIONS[VERIFIED_HOST_VERSIONS.length - 1] ?? '0.3.0-rc.4'
 /**
  * 每个操作依赖的能力集合，按「缺成员时插件怎么达到同样结果」分组。
  *

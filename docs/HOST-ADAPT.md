@@ -17,8 +17,8 @@
 | --- | --- | --- |
 | `EXPECTED_PEER_RANGE` | `src/compat/host-ranges.ts` | `>=0.3.0-rc.1` |
 | `SUPPORTED_HOST_RANGE` | `src/compat/host-ranges.ts` | `>=0.3.0-rc.1 <0.3.1` |
-| `VERIFIED_HOST_VERSIONS` | `src/compat/host-roots.ts` | `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3` |
-| `VERIFIED_HOST_VERSION` | `src/compat/host-roots.ts` | 清单最高一版（`0.3.0-rc.3`），保留给单值载荷 |
+| `VERIFIED_HOST_VERSIONS` | `src/compat/host-roots.ts` | `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3` / `0.3.0-rc.4` |
+| `VERIFIED_HOST_VERSION` | `src/compat/host-roots.ts` | 清单最高一版（`0.3.0-rc.4`），保留给单值载荷 |
 | `EXPECTED_MIN_HOST_VERSION` | `src/compat/probe.ts` | 从 `EXPECTED_PEER_RANGE` 派生，不手写 |
 
 两个范围各管一件事：

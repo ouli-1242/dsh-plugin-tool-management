@@ -103,7 +103,7 @@
 
 当前生效的口径：
 
-- **两层范围**：`EXPECTED_PEER_RANGE`（`src/compat/host-ranges.ts`）是安装 / 挂载范围，上界开放；`SUPPORTED_HOST_RANGE` 是完整功能范围，只覆盖已验证的这一代。宿主在安装范围内、完整功能范围外时，插件进入「仅更新」模式：只显示版本与升级键，不装配管理服务、模型工具与启动期对账。`VERIFIED_HOST_VERSIONS`（`src/compat/host-roots.ts`）是已验证宿主版本清单（当前 `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3`）；`VERIFIED_HOST_VERSION` 取清单最后一版，只保留给单值载荷。
+- **两层范围**：`EXPECTED_PEER_RANGE`（`src/compat/host-ranges.ts`）是安装 / 挂载范围，上界开放；`SUPPORTED_HOST_RANGE` 是完整功能范围，只覆盖已验证的这一代。宿主在安装范围内、完整功能范围外时，插件进入「仅更新」模式：只显示版本与升级键，不装配管理服务、模型工具与启动期对账。`VERIFIED_HOST_VERSIONS`（`src/compat/host-roots.ts`）是已验证宿主版本清单（当前 `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3` / `0.3.0-rc.4`）；`VERIFIED_HOST_VERSION` 取清单最后一版，只保留给单值载荷。
 - **安装范围三处同源**：`EXPECTED_PEER_RANGE` = `package.json` 的 `engines.dsh` = 全部 11 个 `@deepseek-ai/dsh-*` 的 peer 范围。`test/contracts.test.mjs` 钉住这条关系，同时钉住完整功能范围严格窄于安装范围。不许用 `^`。
 - **预发布只在同元组内匹配**：官方预发布走 `x.y.z-alpha.N` / `x.y.z-rc.N`，范围要逐段写。同元组内的预发布被一个分支天然覆盖，追加同代 alpha / rc 不必改范围；跨元组才需要新增 `||` 分支。
 - **版本比较分语义**：挂载判定跟官方 `dsh-app-boot` 的 `includePrerelease: true`；完整功能判定（`src/compat/host-mode.ts`、`scripts/compat-matrix.mjs` 的 `supported`）与 npm 默认语义一致，跨元组预发布一律拒；`src/update-check.ts` 的 `pickBestCompatible` 也用 `includePrerelease: true`。完整对照见 `docs/HOST-ADAPT.md` §2.3。
