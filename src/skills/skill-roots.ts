@@ -365,3 +365,31 @@ export async function overlapsUserSkillRoot(path: string): Promise<boolean> {
   }
   return false;
 }
+
+/**
+ * 参与扫描的来源 = 全部来源 − 用户已移除的 − 用户已永久删除的。
+ *
+ * 「移除来源」与「停用来源」是两件事：
+ *   - 停用（`sources[key] = false`）：仍然读取并列出技能，只是不可调用；
+ *   - 移除（出现在 `removedSources`）：**连目录都不读**，技能不出现在列表里，
+ *     也不参与 provider 候选。源文件不动，清掉这个标记即恢复。
+ *
+ * 「永久删除」（`forgottenSources`）是移除的**终点**：这条来源从插件里彻底消失 ——
+ * 不再读取（与移除同）、并且连"已移除"那行记录也不再出现（见 `state()` 的 roots 过滤）。
+ * 两者都**不碰磁盘**。
+ */
+export function activeUserRoots(stateValue: unknown): SkillSource[] {
+  const state = stateValue as
+    | { removedSources?: unknown; forgottenSources?: unknown }
+    | null
+    | undefined;
+  const removed = new Set(
+    state && Array.isArray(state.removedSources) ? state.removedSources : [],
+  );
+  const forgotten = new Set(
+    state && Array.isArray(state.forgottenSources) ? state.forgottenSources : [],
+  );
+  return userRoots().filter(
+    (root) => !removed.has(root.key) && !forgotten.has(root.key),
+  );
+}

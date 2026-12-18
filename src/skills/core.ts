@@ -24,39 +24,25 @@ import {
   promises as fs,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import {
-  discoverReadonlyEntries,
-  validDiscoveryName,
-} from "./readonly-discovery.js";
-import { isSameOrDescendant } from "../paths.js";
 // 回收站条目 id（与 hub / 记忆 / 人设 / 场景 / 提示词共用一个生成器）。不能引 `../hub.js` ——
 // 那边引了本文件的 resolveDshHome，引回去就是环；所以生成器放在 `../trash-id.js` 这一叶上。
 import { newTrashId } from "../trash-id.js";
+import { resolveEntry } from "./entry-lookup.js";
 import type {
-  CreateSkillResult,
   CustomRoot,
-  EntryLocation,
   EntryPathTarget,
   FailureResult,
   LogFn,
   ProjectSource,
-  ProviderCandidate,
   RenameOptions,
   RootInput,
-  ScanResult,
-  SkillEntry,
   SkillSource,
   SkillToggleResult,
   TrashMetadata,
   WritableRootResult,
   WriteOptions,
 } from "./core-types.js";
-import {
-  OFFICIAL_SOURCE_KEY,
-  officeKitApplies,
-  officialOfficeRuntimeSection,
-} from "./official.js";
-import { parseSkillDoc, toKebab, unquote } from "./frontmatter.js";
+import { parseSkillDoc } from "./frontmatter.js";
 
 // 拆出去的公开函数照旧挂在 core.js 上（tools/skills.ts 引 toKebab，memories/* 与 ops/memory.ts
 // 引 parseSkillDoc / unquote，契约测试也按 lib/skills/core.js 取它们）。
@@ -83,6 +69,7 @@ export { entryPath, renameWithRetry } from "./core-util.js";
 // 不回引本文件；userRoots / projectRoots / trashRootPath 有外部引方（service.ts、
 // system-trash.ts），而 core.js 的公开面里还挂着另外四件 —— 全部照旧从 core.js 出口走。
 export {
+  activeUserRoots,
   customRootKey,
   isDefaultSkillSource,
   managerHomePath,
@@ -125,31 +112,19 @@ import {
   customRootsFromState,
   effectiveSkillPolicy,
   entryOf,
-  groupLoadableSkillsByName,
-  isInsideResolvedRoot,
   readManagerState,
-  scanDeduplicatedRoots,
-  writeFileAtomically,
   writeManagerState,
 } from "./manager-state.js";
 
-import {
-  KEBAB_RE,
-  normalizeUploadPath,
-  pathsOverlap,
-  uploadError,
-  writeUploadedEntries,
-} from "./upload-pipeline.js";
+import { pathsOverlap } from "./upload-pipeline.js";
 import {
   customRootKey,
   isDefaultSkillSource,
   managerHomePath,
   managerStatePath,
   projectIdentity,
-  projectRoots,
   projectSourceSafe,
   readonlyError,
-  resolvedPath,
   rootByKey,
   rootDefinition,
   trashRootPath,
@@ -159,15 +134,11 @@ import {
 // ./import-pipeline.js。那一层只向下引 core-util.js、不回引本文件，所以这一侧引它是单向的。
 import {
   codedError,
-  entryPath,
   lstatOrNull,
   renameWithRetry,
-  pathIdentity,
-  temporaryPath,
   TRANSIENT_RENAME_CODES,
 } from "./core-util.js";
 
-const USER_DSH_POLICY_RANK = 399;
 const MAX_BROWSE_ENTRIES = 500;
 
 /**
@@ -558,101 +529,9 @@ function reservedSourceError(
 
 // ── 条目定位 / 扫描 ─────────────────────────────────────────────────────────
 
-/** 按名称解析条目（bundle 优先，其次 flat）。找不到返回 null。 */
-export async function resolveEntry(
-  root: RootInput,
-  name: string,
-): Promise<EntryLocation | null> {
-  const definition = rootDefinition(root);
-  if (definition && !definition.mutable) {
-    if (!validDiscoveryName(name)) return null;
-    return (
-      (await discoverReadonlyEntries(definition.path)).entries.find(
-        (entry) => entry.name === name,
-      ) || null
-    );
-  }
-  // 传入 definition 对象时取它的 path；其余情况按 key 字符串处理。
-  root = definition ? definition.path : (root as string);
-  try {
-    const bundlePath = entryPath(root, name);
-    if (bundlePath === null) return null;
-    const rootPath = resolve(root);
-    const rootStat = await lstatOrNull(rootPath);
-    if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink())
-      return null;
-    const rootReal = await resolvedPath(rootPath);
-    const bundleStat = await lstatOrNull(bundlePath);
-    if (
-      bundleStat &&
-      bundleStat.isDirectory() &&
-      !bundleStat.isSymbolicLink()
-    ) {
-      const bundleDoc = join(bundlePath, "SKILL.md");
-      const docStat = await lstatOrNull(bundleDoc);
-      if (
-        docStat &&
-        docStat.isFile() &&
-        !docStat.isSymbolicLink() &&
-        (await isInsideResolvedRoot(rootReal, bundleDoc))
-      ) {
-        return {
-          kind: "bundle",
-          docPath: bundleDoc,
-          entryPath: bundlePath,
-          realDocPath: await fs.realpath(bundleDoc),
-          realEntryPath: await fs.realpath(bundlePath),
-          linked: false,
-        };
-      }
-    }
-    const flatDoc = resolve(rootPath, `${name}.md`);
-    if (!isSameOrDescendant(rootPath, flatDoc) || rootPath === flatDoc)
-      return null;
-    const flatStat = await lstatOrNull(flatDoc);
-    if (
-      flatStat &&
-      flatStat.isFile() &&
-      !flatStat.isSymbolicLink() &&
-      (await isInsideResolvedRoot(rootReal, flatDoc))
-    ) {
-      const realDocPath = await fs.realpath(flatDoc);
-      return {
-        kind: "flat",
-        docPath: flatDoc,
-        entryPath: flatDoc,
-        realDocPath,
-        realEntryPath: realDocPath,
-        linked: false,
-      };
-    }
-    return null;
-  } catch {
-    // lstat 与 realpath/readFile 之间允许来源变化，调用方统一按不存在处理。
-    return null;
-  }
-}
-
 /** 只读来源递归发现；可写 DSH 根维持顶层扫描及链接写边界。 */
 
 /** 同一真实技能优先归属直接 SSOT；同类条目再按来源 rank 决胜。 */
-
-/** 详情与列表共享路径去重，扫描定位信息时不读取无关技能正文。 */
-async function visibleEntryForRoot(
-  root: SkillSource,
-  name: string,
-): Promise<SkillEntry | null> {
-  if (!validDiscoveryName(name)) return null;
-  // custom 来源只扫自身（不在 userRoots 里，否则根本找不到条目）。
-  const roots =
-    root.scope === "project" || CUSTOM_ROOT_KEY_RE.test(root.key || "")
-      ? [root]
-      : userRoots();
-  const scans = await scanDeduplicatedRoots(roots, { metadataOnly: true });
-  return (
-    scans.get(root.key)?.entries.find((entry) => entry.name === name) || null
-  );
-}
 
 // ── Manager 本地策略（外部源只读，启停状态写入 DSH_HOME）────────────────────
 
@@ -663,34 +542,6 @@ async function visibleEntryForRoot(
  */
 
 /** 状态文件已存在但不可用时一律关闭外部来源，避免损坏配置重新暴露技能。 */
-
-/**
- * 参与扫描的来源 = 全部来源 − 用户已移除的 − 用户已永久删除的。
- *
- * 「移除来源」与「停用来源」是两件事：
- *   - 停用（`sources[key] = false`）：仍然读取并列出技能，只是不可调用；
- *   - 移除（出现在 `removedSources`）：**连目录都不读**，技能不出现在列表里，
- *     也不参与 provider 候选。源文件不动，清掉这个标记即恢复。
- *
- * 「永久删除」（`forgottenSources`）是移除的**终点**：这条来源从插件里彻底消失 ——
- * 不再读取（与移除同）、并且连"已移除"那行记录也不再出现（见 `state()` 的 roots 过滤）。
- * 两者都**不碰磁盘**。
- */
-export function activeUserRoots(stateValue: unknown): SkillSource[] {
-  const state = stateValue as
-    | { removedSources?: unknown; forgottenSources?: unknown }
-    | null
-    | undefined;
-  const removed = new Set(
-    state && Array.isArray(state.removedSources) ? state.removedSources : [],
-  );
-  const forgotten = new Set(
-    state && Array.isArray(state.forgottenSources) ? state.forgottenSources : [],
-  );
-  return userRoots().filter(
-    (root) => !removed.has(root.key) && !forgotten.has(root.key),
-  );
-}
 
 /** 裁剪自定义来源列表：非法条目丢弃，key/path 绑定校验，label 规整。 */
 
@@ -1270,616 +1121,9 @@ export async function deleteSkill(
  * input: { name, entries:[{path,data(base64)}] } 或 { name, zip:base64 }。
  */
 
-// ── 创建 / 详情 / Provider ─────────────────────────────────────────────────
-
-function yamlString(value: unknown): string {
-  return JSON.stringify(String(value));
-}
-
-/** 新建技能入参。 */
-interface CreateSkillInput {
-  name: unknown;
-  description?: unknown;
-  body?: unknown;
-  form?: unknown;
-  /** 随技能一起落盘的附件（`{ path, data(base64) }[]`），只有 bundle 形态收 —— 见 `createSkill`。 */
-  files?: unknown;
-}
-
-/** 新建技能选项。 */
-interface CreateSkillOptions {
-  root?: RootInput;
-}
-
-/** 新建一条技能，按落点写到对应根下。 */
-export async function createSkill(
-  input: CreateSkillInput,
-  log: LogFn | undefined,
-  options: CreateSkillOptions = {},
-): Promise<CreateSkillResult | FailureResult> {
-  // 默认落点是「DSH 技能目录」。hub（`tool-management/skills/`）只服务
-  // 「导入技能」功能 —— 那边走
-  // `skillCreateRootPath()`，不经这里。调用方显式传 options.root（如项目根）时仍以调用方为准。
-  const requestedRoot = Object.prototype.hasOwnProperty.call(options, "root")
-    ? options.root
-    : rootByKey("dsh") || rootByKey("hub");
-  const definition = await checkedWritableRootDefinition(requestedRoot);
-  if (definition && definition.ok === false) return definition;
-  if (!definition) {
-    // 区分「来源根本不存在」与「来源存在但只读」：旧实现两种都回
-    // 「该技能来源不允许启用或停用」，创建失败时这条提示既指错动作又指错原因。
-    if (!rootDefinition(requestedRoot)) {
-      return {
-        ok: false,
-        code: "error.root.unknown",
-        params: { root: String(requestedRoot == null ? "" : requestedRoot) },
-        error: `技能来源不存在：${requestedRoot == null || requestedRoot === "" ? "(空)" : requestedRoot}`,
-      };
-    }
-    return readonlyError("create");
-  }
-  const root = definition.path;
-  const requestedName = String((input && input.name) || "").trim();
-  const name = toKebab(requestedName);
-  const description = String((input && input.description) || "").trim();
-  const body = String((input && input.body) || "").trim();
-  const form = String((input && input.form) || "bundle") === "flat" ? "flat" : "bundle";
-  if (!name || !KEBAB_RE.test(name) || entryPath(root, name) === null)
-    return {
-      ok: false,
-      error: `无法生成合法 kebab-case 名称（原始名: ${requestedName}）`,
-      code: "error.import.invalidName",
-      params: { name: requestedName },
-    };
-  if (!description)
-    return {
-      ok: false,
-      error: "技能简介不能为空",
-      code: "error.create.descriptionRequired",
-    };
-  if (!body)
-    return {
-      ok: false,
-      error: "技能正文不能为空",
-      code: "error.create.bodyRequired",
-    };
-  if (description.length > 500 || body.length > 1 << 18)
-    return { ok: false, error: "技能内容过长", code: "error.create.tooLarge" };
-  // 附件的闸一律复用导入那条链（normalizeUploadPath + writeUploadedEntries 里的 32 MiB /
-  // 64 MiB / 1000 条），不另立规矩：界面上新建的技能与导入的技能带同一份 `references/`
-  // 时，落盘形态必须一致。SKILL.md 是本次要写的正文，不能被附件占用。
-  const files: unknown[] = Array.isArray(input && input.files) ? (input.files as unknown[]) : [];
-  try {
-    for (const item of files) {
-      const rel = normalizeUploadPath((item as { path?: unknown })?.path).path;
-      if (/(^|\/)skill\.md$/i.test(rel))
-        return {
-          ok: false,
-          error: `附件不能占用 SKILL.md（正文由本次创建写入）: ${rel}`,
-          code: "error.create.reservedPath",
-          params: { path: rel },
-        };
-    }
-  } catch (error) {
-    return uploadError(error);
-  }
-  if (files.length && form === "flat")
-    return {
-      ok: false,
-      error: "单文件技能不能带附件：附件需要目录形态",
-      code: "error.create.filesWithFlat",
-    };
-  if (
-    await safeExistingEntryPaths(root, name).then((items) => items.length > 0)
-  )
-    return {
-      ok: false,
-      error: `同名技能已存在: ${name}`,
-      code: "error.create.conflict",
-      params: { name },
-    };
-  await fs.mkdir(root, { recursive: true });
-  const content = `---\nname: ${name}\ndescription: ${yamlString(description)}\n---\n\n${body}\n`;
-  if (form === "flat") {
-    // flat 形态：直接写 <root>/<name>.md（规则/单文件技能用；bundle 见下方目录分支）
-    const flatPath = resolve(root, `${name}.md`);
-    await writeFileAtomically(flatPath, content);
-    if (log) log("create", `创建 ${flatPath}`);
-    return { name, path: flatPath, root: definition.key };
-  }
-  // 上方 entryPath(root, name) === null 的守卫已保证目标非空，断言只为让类型收敛。
-  const target = entryPath(root, name) as string;
-  const stage = temporaryPath(target, "create");
-  try {
-    await fs.mkdir(stage);
-    await fs.writeFile(join(stage, "SKILL.md"), content, "utf8");
-    // 附件写进**同一个临时目录**再整体改名到位：中途失败时目标路径根本不存在，
-    // 不会留下「有 SKILL.md 没有 references」的半截技能（下方 catch 顺手把 stage 清掉）。
-    if (files.length) await writeUploadedEntries(stage, files);
-    await renameWithRetry(stage, target);
-  } catch (error) {
-    await fs.rm(stage, { recursive: true, force: true }).catch(() => undefined);
-    // 带附件时把失败收拢成结果对象：路径非法 / 超限这些都是用户输入问题，抛出去只会
-    // 让界面拿到一句英文堆栈。不带附件时照旧抛（与改动前一字不差）。
-    if (files.length) return uploadError(error);
-    throw error;
-  }
-  if (log) log("create", `创建 ${join(target, "SKILL.md")}`);
-  return { name, path: join(target, "SKILL.md"), root: definition.key };
-}
-
-/** 更新技能入参。与 `CreateSkillInput` 的差别就在"可选"：省略 = 保持原样。 */
-interface UpdateSkillInput {
-  name: unknown;
-  description?: unknown;
-  body?: unknown;
-}
-
-/**
- * 改写一份**已存在**的技能（bundle 的 `SKILL.md` 或 flat 的 `<name>.md`）。
- *
- * 为什么是独立函数、而不是给 `createSkill` 加一个 `allowOverwriteInOwnRoot` 开关：
- * 「静默覆盖」这件事不该出现在同一个入口的签名里 —— 调用方读到的函数名必须已经说明了
- * 它是破坏性的，否则一次参数写错就从"新建"变成"覆盖别人的技能"。
- *
- * 写入复用同一套原子写（stage 文件 + `renameWithRetry`）。bundle 形态**只换 SKILL.md**，
- * 目录里其余文件（附件、脚本、参考文档）原样留着 —— 整目录替换会把它们全删掉。
- *
- * 边界：只在 `options.root`（默认 hub = `$DSH_HOME/tool-management/skills`）**里面已经
- * 存在**的那一份上写。文件不在那里就是"不存在"，**绝不新建**（新建是 `createSkill` 的事，
- * 它的冲突检查会拒掉同名）。
- *
- * 「胜出者必须是 hub 这一份」这层判定不在这里：它要读来源排序与首选设置，属于状态层
- * （见 service.ts 的 `skill-update` op）。本函数只保证"不越出给定根"。
- */
-export async function updateSkill(
-  input: UpdateSkillInput,
-  log: LogFn | undefined,
-  options: CreateSkillOptions = {},
-): Promise<CreateSkillResult | FailureResult> {
-  const requestedRoot = Object.prototype.hasOwnProperty.call(options, "root")
-    ? options.root
-    : rootByKey("hub") || rootByKey("dsh");
-  const definition = await checkedWritableRootDefinition(requestedRoot);
-  if (definition && definition.ok === false) return definition;
-  if (!definition) {
-    if (!rootDefinition(requestedRoot)) {
-      return {
-        ok: false,
-        code: "error.root.unknown",
-        params: { root: String(requestedRoot == null ? "" : requestedRoot) },
-        error: `技能来源不存在：${requestedRoot == null || requestedRoot === "" ? "(空)" : requestedRoot}`,
-      };
-    }
-    return readonlyError("update");
-  }
-  const root = definition.path;
-  const requestedName = String((input && input.name) || "").trim();
-  const name = toKebab(requestedName);
-  if (!name || !KEBAB_RE.test(name) || entryPath(root, name) === null)
-    return {
-      ok: false,
-      error: `无法生成合法 kebab-case 名称（原始名: ${requestedName}）`,
-      code: "error.import.invalidName",
-      params: { name: requestedName },
-    };
-  // 形态判定与 `resolveEntry` 同口径：bundle 目录优先，其次 flat 单文件。
-  const bundleDir = entryPath(root, name) as string;
-  const bundleDoc = join(bundleDir, "SKILL.md");
-  const flatDoc = resolve(root, `${name}.md`);
-  const exists = async (p: string): Promise<boolean> =>
-    await fs.stat(p).then(() => true).catch(() => false);
-  const existingDoc = (await exists(bundleDoc)) ? bundleDoc : (await exists(flatDoc)) ? flatDoc : null;
-  if (!existingDoc)
-    return {
-      ok: false,
-      code: "error.update.notFound",
-      error: `技能不存在（本插件落点里没有 ${name}）：本工具只改本插件自己写的技能，不新建、也不动官方根里的`,
-      params: { name },
-    };
-  const current = parseSkillDoc(await fs.readFile(existingDoc, "utf8"));
-  const curDescription = unquote(String(current.map.description ?? "")).trim();
-  const curBody = String(current.body ?? "").trim();
-  // 省略 = 保持。注意区分"未给"与"给了空串"：空串是显式意图，会被下面的必填校验挡下并
-  // 说明缺哪个 —— 静默保留会让模型以为清掉了。
-  const description = input && input.description !== undefined
-    ? String(input.description).trim()
-    : curDescription;
-  const body = input && input.body !== undefined ? String(input.body).trim() : curBody;
-  if (!description)
-    return { ok: false, error: "技能简介不能为空", code: "error.create.descriptionRequired" };
-  if (!body)
-    return { ok: false, error: "技能正文不能为空", code: "error.create.bodyRequired" };
-  if (description.length > 500 || body.length > 1 << 18)
-    return { ok: false, error: "技能内容过长", code: "error.create.tooLarge" };
-  const content = `---\nname: ${name}\ndescription: ${yamlString(description)}\n---\n\n${body}\n`;
-  if (existingDoc === flatDoc) {
-    await writeFileAtomically(flatDoc, content);
-    if (log) log("update", `更新 ${flatDoc}`);
-    return { name, path: flatDoc, root: definition.key };
-  }
-  const stage = temporaryPath(existingDoc, "update");
-  try {
-    await fs.writeFile(stage, content, "utf8");
-    await renameWithRetry(stage, existingDoc);
-  } catch (error) {
-    await fs.rm(stage, { force: true }).catch(() => undefined);
-    throw error;
-  }
-  if (log) log("update", `更新 ${existingDoc}`);
-  return { name, path: existingDoc, root: definition.key };
-}
-
-/** 详情弹窗列出的 bundle 附件上限：再多就不是给人看的清单了。 */
-const MAX_DETAIL_ATTACHMENTS = 200;
-const MAX_DETAIL_ATTACHMENT_DEPTH = 6;
-
-/**
- * 列出 bundle 目录里除顶层 `SKILL.md` 之外的普通文件（相对路径 + 字节数）。
- *
- * 走 lstat 并跳过符号链：这份清单会原样列进详情弹窗、也会打印给模型看，
- * 里面混一条指向目录树之外的链就是误导。深度与条数都有上限，超了如实标 truncated。
- */
-async function listBundleAttachments(dir: string): Promise<{
-  files: Array<{ path: string; size: number }>;
-  truncated: boolean;
-}> {
-  const files: Array<{ path: string; size: number }> = [];
-  let truncated = false;
-  async function walk(base: string, prefix: string, depth: number): Promise<void> {
-    let items;
-    try {
-      items = await fs.readdir(base, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const item of items) {
-      const rel = prefix ? `${prefix}/${item.name}` : item.name;
-      if (depth === 0 && item.name.toLowerCase() === "skill.md") continue;
-      const abs = join(base, item.name);
-      let stat;
-      try {
-        stat = await fs.lstat(abs);
-      } catch {
-        continue;
-      }
-      if (stat.isSymbolicLink()) continue;
-      if (stat.isDirectory()) {
-        if (depth + 1 >= MAX_DETAIL_ATTACHMENT_DEPTH) continue;
-        await walk(abs, rel, depth + 1);
-        continue;
-      }
-      if (!stat.isFile()) continue;
-      if (files.length >= MAX_DETAIL_ATTACHMENTS) {
-        truncated = true;
-        return;
-      }
-      files.push({ path: rel, size: stat.size });
-    }
-  }
-  await walk(dir, "", 0);
-  files.sort((a, b) => a.path.localeCompare(b.path));
-  return { files, truncated };
-}
-
-/**
- * 一条技能的详情：正文、元数据与随包附件清单。
- *
- * @param keyOrRoot 来源 key，或已解析好的来源定义（自定义来源由 service 层解析后传入）
- * @param name 技能名（frontmatter 里的声明名，不是文件夹名）
- * @param options.projectCwds 项目来源要在这些工作区里解析
- * @returns 成功时带正文与附件清单；来源未知 / 技能不存在 / 不可加载时返回带 `code` 的失败回执
- */
-export async function skillDetail(
-  keyOrRoot: RootInput,
-  name: string,
-  options: { projectCwds?: string[] } = {},
-) {
-  const scopedRoots = await projectRoots(options.projectCwds);
-  // 支持传 key 或 definition（自定义来源由 service 层解析后传入）。
-  const root =
-    (keyOrRoot && typeof keyOrRoot === "object" && typeof keyOrRoot.key === "string" ? keyOrRoot : null) ||
-    rootByKey(keyOrRoot) ||
-    scopedRoots.find((item) => item.key === keyOrRoot);
-  if (!root) {
-    const unknownRoot = (keyOrRoot && typeof keyOrRoot === "object" && keyOrRoot.key) || keyOrRoot;
-    return {
-      ok: false,
-      error: `未知技能来源: ${unknownRoot}`,
-      code: "error.root.unknown",
-      params: { root: unknownRoot },
-    };
-  }
-  const entry = await visibleEntryForRoot(root, name);
-  if (!entry)
-    return {
-      ok: false,
-      error: `技能不存在: ${name}`,
-      code: "error.skill.notFound",
-      params: { name },
-    };
-  let raw;
-  try {
-    raw = await fs.readFile(entry.realDocPath || entry.docPath, "utf8");
-  } catch {
-    return {
-      ok: false,
-      error: `技能不存在: ${name}`,
-      code: "error.skill.notFound",
-      params: { name },
-    };
-  }
-  const doc = parseSkillDoc(raw);
-  const summary = entryOf(name, entry.kind, entry.docPath, doc);
-  // bundle 才有附件；flat 是单文件，给 null 让调用方分清"没有目录"与"目录是空的"。
-  const attachments =
-    entry.kind === "bundle" ? await listBundleAttachments(dirname(entry.docPath)) : null;
-  return {
-    root: root.key,
-    name,
-    declaredName: summary.declaredName,
-    description: summary.description,
-    path: entry.docPath,
-    kind: entry.kind,
-    body: doc.body.trim(),
-    frontmatter: summary.hasFrontmatter
-      ? Object.fromEntries(Object.entries(doc.map))
-      : null,
-    diagnostics: summary.diagnostics,
-    loadable: summary.loadable,
-    sourceReadOnly: !root.mutable,
-    attachments: attachments ? attachments.files : null,
-    attachmentsTruncated: attachments ? attachments.truncated : false,
-  };
-}
-
-/**
- * provider 候选缓存：按 cwd 分桶，TTL + 同键在飞合流 + 失效代数。
- *
- * 宿主会在每次目录刷新 / 多个查看方查询时调 `list()`；每次全量扫描来源并读正文
- * （自定义只读目录实测约 30ms）太贵。失效由 `invalidateSkills()` 主动触发：watcher
- * 发现文件变化、插件写操作成功、会话层技能启停变化都会调它。
- */
-const PROVIDER_CACHE_TTL_MS = 2000;
-const PROVIDER_CACHE_MAX = 24;
-const providerCandidateCache = new Map<string, { at: number; value: ProviderCandidate[] }>();
-const providerCandidateInflight = new Map<string, { gen: number; promise: Promise<ProviderCandidate[]> }>();
-let providerCandidateGeneration = 0;
-
-/**
- * 清空 provider 候选缓存并换代：在飞的扫描结果不会在失效后回填。
- *
- * @remarks 由 skills 服务的 `invalidateSkills()` 调用；宿主 provider 的 `control.invalidate()`
- * 会另行清掉宿主自己的目录缓存。
- */
-export function invalidateProviderCandidates(): void {
-  providerCandidateGeneration += 1;
-  providerCandidateCache.clear();
-  providerCandidateInflight.clear();
-}
-
-async function computeProviderCandidates(
-  options: { cwd?: string } = {},
-): Promise<ProviderCandidate[]> {
-  const policyResult = await readManagerState();
-  const candidates: ProviderCandidate[] = [];
-  const user = activeUserRoots(policyResult.state).concat(
-    customRootsFromState(policyResult.state).filter(
-      (root) => !policyResult.state.removedSources.includes(root.key),
-    ),
-  );
-  const userScans = await scanDeduplicatedRoots(user);
-  const items = user.flatMap((root) =>
-    (userScans.get(root.key) as ScanResult).entries.map((entry) => ({
-      root,
-      entry,
-    })),
-  );
-  const cwd =
-    options && typeof options.cwd === "string" ? options.cwd : undefined;
-  if (cwd) {
-    const roots = await projectRoots([cwd]);
-    for (const root of roots) {
-      const scanned = (await scanDeduplicatedRoots([root])).get(
-        root.key,
-      ) as ScanResult;
-      for (const entry of scanned.entries) items.push({ root, entry });
-    }
-  }
-  // 与管理页 markWinners 同一个 preferred 表、同一个分组函数 —— 界面与模型必须挑同一个赢家。
-  const preferredSkills = policyResult.state.preferredSkills || null;
-  for (const group of groupLoadableSkillsByName(items, preferredSkills).values()) {
-    const { root, entry } = group[0];
-    const project = root.scope === "project";
-    const policyOnly = root.mutable;
-    const policy = effectiveSkillPolicy(policyResult, root, entry);
-    // 近作用域先于 rank 决胜；冲突时必须提供真正的赢家，避免预设原生副本回流。
-    // 禁用状态不参与选赢家，禁用赢家仍需阻断低优先级副本。
-    const needsOverlay =
-      !policyOnly ||
-      group.length > 1 ||
-      policy.override !== undefined ||
-      !entry.invocationPolicyValid ||
-      policyResult.writable === false;
-    if (!needsOverlay) continue;
-    candidates.push({
-      name: entry.declaredName,
-      description: entry.description,
-      invocation: {
-        modelInvocable: policy.modelInvocable,
-        userInvocable: policy.userInvocable,
-      },
-      provider: "dsh-plugin-tool-management-external",
-      source: project
-        ? (root.kind as string)
-        : root.key === "official"
-          ? "bundled"
-          : root.key === "dsh"
-          ? "user-dsh"
-          : CUSTOM_ROOT_KEY_RE.test(root.key)
-            ? "custom"
-            : `agent-${root.key}`,
-      rank: project
-        ? root.rank - 1
-        : root.key === "dsh"
-          ? USER_DSH_POLICY_RANK
-          : (entry.providerRank ?? root.rank),
-      locator: {
-        rootKey: root.key,
-        entryName: entry.name,
-        path: entry.docPath,
-        realEntryPath: entry.realEntryPath,
-        realDocPath: entry.realDocPath,
-      },
-      resourceBase: {
-        kind: "directory",
-        path: entry.kind === "bundle" ? entry.realEntryPath : root.path,
-      },
-      path: entry.docPath,
-      metadata: {
-        dshSkillsManager: {
-          root: root.key,
-          readOnly: !root.mutable,
-          sourceReadOnly: !root.mutable,
-          policyOnly,
-        },
-      },
-    });
-  }
-  return candidates;
-}
-
-/**
- * 生成 manager provider 候选：保留禁用候选以阻止低优先级重名副本意外激活。
- *
- * **同名首选必须传进分组**。此前这里调
- * `groupLoadableSkillsByName(items)` 时没带 `preferred`，而管理页（`markWinners`）带了 ——
- * 于是「同名首选」只在界面上生效：用户把 A 设为首选，界面把 A 标成「同名首选」、把 B 标成
- * 「被覆盖」，模型侧却仍按 rank 拿到 B。**界面说的和模型用的不是同一份**，且没有任何一处报错。
- *
- * 分组函数本身是共用的（同一份排序规则），缺的只是这个参数；传进去两侧即同源。
- * 未命中（键已失效 / 来源被移除）时分组函数自己退化为纯 rank 顺序，与界面一致。
- */
-export async function listProviderCandidates(
-  options: { cwd?: string } = {},
-): Promise<ProviderCandidate[]> {
-  const key = options && typeof options.cwd === "string" ? options.cwd : "";
-  const hit = providerCandidateCache.get(key);
-  if (hit !== undefined && Date.now() - hit.at < PROVIDER_CACHE_TTL_MS) {
-    return hit.value.slice();
-  }
-  const running = providerCandidateInflight.get(key);
-  if (running !== undefined && running.gen === providerCandidateGeneration) {
-    return (await running.promise).slice();
-  }
-  const gen = providerCandidateGeneration;
-  let promise: Promise<ProviderCandidate[]>;
-  promise = computeProviderCandidates(options).then((value) => {
-    // 扫描期间发生过失效 → 这份结果可能是旧快照，不落缓存。
-    if (gen === providerCandidateGeneration) {
-      providerCandidateCache.set(key, { at: Date.now(), value });
-      while (providerCandidateCache.size > PROVIDER_CACHE_MAX) {
-        const oldest = providerCandidateCache.keys().next();
-        if (oldest.done === true) break;
-        providerCandidateCache.delete(oldest.value);
-      }
-    }
-    return value;
-  }).finally(() => {
-    const current = providerCandidateInflight.get(key);
-    if (current !== undefined && current.promise === promise) providerCandidateInflight.delete(key);
-  });
-  providerCandidateInflight.set(key, { gen, promise });
-  return (await promise).slice();
-}
-
-/**
- * 按候选取回技能正文 —— 宿主 provider 的 `get()` 走这里。
- *
- * 候选里的 locator 是**上一次扫描时的快照**，取回时必须逐项复核（来源、声明名、真实路径、
- * 文档真实路径）：任何一项对不上就返回 `undefined`，让宿主回落到别的 provider。返回 `undefined`
- * 与返回空正文是两件事 —— 前者表示「这条我不认」，后者会被模型当成一份空技能。
- *
- * @param candidate 扫描阶段产出的候选（含 locator）
- * @param options.cwd 项目来源要在哪个工作区里重新解析
- * @returns 技能正文与元数据；候选失效、路径对不上或读取失败时为 `undefined`
- */
-export async function getProviderSkill(
-  candidate: ProviderCandidate | null | undefined,
-  options: { cwd?: string } = {},
-) {
-  const locator = candidate && candidate.locator;
-  if (
-    !locator ||
-    typeof locator.path !== "string" ||
-    typeof locator.rootKey !== "string" ||
-    typeof locator.realEntryPath !== "string" ||
-    typeof locator.realDocPath !== "string"
-  )
-    return undefined;
-  let root: SkillSource | null | undefined = rootByKey(locator.rootKey);
-  if (
-    !root &&
-    PROJECT_ROOT_KEY_RE.test(locator.rootKey) &&
-    typeof options.cwd === "string"
-  ) {
-    root = (await projectRoots([options.cwd])).find(
-      (item) => item.key === locator.rootKey,
-    );
-  }
-  // 自定义技能目录不住在 `userRoots()` 里，它住在状态文件的 `customRoots` 里，所以
-  // `rootByKey()` 恒取不到。少了这一支就是「列得出、调不动」：`state()` 扫的是
-  // `userRoots() + customRootsFromState()`，官方 catalog 因此把目录里的技能列给模型，
-  // 而模型真去 `skill` 工具取正文时这里返回 undefined —— 症状是
-  // `skill "brainstorming" is unknown or no longer available`（用户反馈的）。
-  if (
-    !root &&
-    CUSTOM_ROOT_KEY_RE.test(locator.rootKey)
-  ) {
-    root = customRootsFromState((await readManagerState()).state).find(
-      (item) => item.key === locator.rootKey,
-    );
-  }
-  if (!root) return undefined;
-  try {
-    const entry = await resolveEntry(root, String(locator.entryName || ""));
-    if (!entry || resolve(entry.docPath) !== resolve(locator.path))
-      return undefined;
-    if (
-      pathIdentity(entry.realEntryPath) !== pathIdentity(locator.realEntryPath)
-    )
-      return undefined;
-    if (pathIdentity(entry.realDocPath) !== pathIdentity(locator.realDocPath))
-      return undefined;
-    const doc = parseSkillDoc(
-      await fs.readFile(entry.realDocPath || entry.docPath, "utf8"),
-    );
-    const summary = entryOf(locator.entryName, entry.kind, entry.docPath, doc);
-    if (!summary.loadable || summary.declaredName !== candidate.name)
-      return undefined;
-    // 官方 office 操作技能：补上官方 provider 在 get 时追加的 LibreOffice Kit 段
-    // （SKILL.md 明文引用这段的 node/cli 路径，见上方块注释）。按正文判断而不是按技能名，
-    // 官方增删 / 改名操作技能时不会漏挂。
-    const officeRuntime =
-      locator.rootKey === OFFICIAL_SOURCE_KEY && officeKitApplies(doc.body)
-        ? officialOfficeRuntimeSection()
-        : "";
-    return {
-      name: candidate.name,
-      description: candidate.description,
-      invocation: candidate.invocation,
-      provider: candidate.provider,
-      source: candidate.source,
-      resourceBase: candidate.resourceBase,
-      path: candidate.path,
-      metadata: candidate.metadata,
-      content: doc.body.trim() + officeRuntime,
-    };
-  } catch {
-    return undefined;
-  }
-}
-
 // ── 状态快照 ────────────────────────────────────────────────────────────────
 
-export { KEBAB_RE };
+export { KEBAB_RE } from "./upload-pipeline.js";
+export { resolveEntry } from "./entry-lookup.js";
+export { createSkill, updateSkill, skillDetail } from "./skill-files.js";
+export { invalidateProviderCandidates, listProviderCandidates, getProviderSkill } from "./provider-candidates.js";
