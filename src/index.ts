@@ -10,7 +10,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { symbols } from '@deepseek-ai/cordis'
-import { defineTool as hostDefineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { createRequire } from 'node:module'
 import { createHistoryDomain } from './sessions/history.js'
 import type { SessionsRegistry } from './sessions/history.js'
@@ -20,7 +20,6 @@ import { resolveDshHome, trashRootPath } from './skills/core.js'
 import { setOfficialPresetId } from './skills/official.js'
 import { createPromptsService } from './prompts/service.js'
 import { createQuickPromptsService } from './prompts/quick-service.js'
-import { isInsideRootResolved } from './paths.js'
 import { MCP_RESOURCE_TOOL_NAMES, MCP_TOOL_PREFIX, serverNameCandidates, splitMcpToolName, toolSchemasOf, type McpToolNameParts } from './host-names.js'
 import { createMemoriesService } from './memories/service.js'
 import { createArchiveEngine } from './memories/archive-engine.js'
@@ -32,8 +31,7 @@ import { registerBootReconciler, reconcileMcpRestart, runBootReconcilers } from 
 import { pruneDesktopAuthCookies } from './desktop-cookie-prune.js'
 import { hasMcpRestartMarker, pidLikelyAlive, readMcpRestartMarker } from './mcp/restart-marker.js'
 import { runStateDoctor } from './ops/state-doctor.js'
-import { createSubagentService, decideToolFilter, defaultPersonasDir } from './subagents/service.js'
-import type { ToolFilterDecision } from './subagents/service.js'
+import { createSubagentService } from './subagents/service.js'
 import { createSubagentCatalog } from './subagents/catalog.js'
 import { createSkillCatalog, skillCatalogNeedsTakeover } from './skills/catalog.js'
 import { SKILL_PROVIDER_NAME } from './skills/provider-registration.js'
@@ -68,7 +66,6 @@ import { createReviewBudget, createReviewer } from './evolution/review.js'
 import { healthOf, runSweep, shouldSweepNow, type SweepEntry, type SweepReport } from './evolution/maintenance.js'
 // 真源状态（证据 / 计数器 / 墓碑）：读坏就停写，不静默覆盖。
 import { createEvolutionState, tierOf } from './evolution/state.js'
-import { buildScopeQuestion, scopeChoiceOf, scopeFailureOf, type ScopeAskRequest, type ScopeChoice } from './evolution/scope-card.js'
 // 写入管线：九道门 + 六步落盘。
 import { createLearner } from './evolution/write.js'
 import type { IncrementalSnapshot } from './context-inject-contract.js'
@@ -108,7 +105,7 @@ import { buildSceneCaptureOps } from './ops/scene-capture.js'
 import { buildSessionOps } from './ops/sessions.js'
 import { buildTrashRetentionOps } from './ops/trash-retention.js'
 // 会话作用域：侧车 scope-overrides.json / scope-intent.json + 作用域 op + 启动对账。
-import { rememberSessionCwd, sessionCwdOfId, sessionIdentityOf, sessionScopeIdOf } from './scope/resolve.js'
+import { rememberSessionCwd, sessionIdentityOf, sessionScopeIdOf } from './scope/resolve.js'
 import { createScopeStore } from './scope/store.js'
 import { createLinkageStore } from './linkage/store.js'
 import { buildLinkageOps, type LinkageCatalog, type LinkageCatalogItem } from './linkage/ops.js'
@@ -175,7 +172,6 @@ import { buildLinkageTools } from './tools/linkage.js'
 import { ARG_CONDITIONAL_CONFIRM_TOOLS, argConditionalConfirmReason, isMustAskConfirm } from './confirm-gate.js'
 import { createScenePromptSync } from './scene-prompt-sync.js'
 import { extractExportTurns, serializeTranscript } from './exports/transcript.js'
-import { spawn } from 'node:child_process'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createHostPatchRuntime, type FsService, type SettingsService, type SandboxPolicyService } from './runtime/host-patch.js'
@@ -185,6 +181,9 @@ import { createScopeResolvers } from './runtime/scope-resolvers.js'
 import { createInjectionSnapshots } from './runtime/injection-snapshots.js'
 import { createSceneSwitchSync } from './runtime/scene-switch-sync.js'
 import { installMcpToolGuard } from './runtime/mcp-tool-guard.js'
+import { createAutoMemoryScope } from './runtime/auto-memory-scope.js'
+import { createToolRegistration } from './runtime/tool-registration.js'
+import { createOpsHelpers } from './ops/helpers.js'
 
 // ---------------------------------------------------------------------------
 // 本插件碰到的服务面，只声明最小结构类型。完整契约在对应的 @deepseek-ai 包里；
@@ -2195,188 +2194,9 @@ export default {
       })
       .catch(() => undefined)
 
-    /**
-     * 「这个 agent 现在能不能主动学」。三个条件缺一不可：
-     *
-     *   ① 两个开关至少开一层（解析后的 `enabled`）；只开工作区时还必须拿得到 cwd；
-     *   ② 深度 0（子代理有**自己的** session id，让它学就会把父子两套记忆写进不同目录，
-     *      而回收 / 合并 / 墓碑都按 id 走，父代理根本看不到子代理写的那份）；
-     *   ③ 能取到会话身份（取不到就没有"哪一层"这一说）。
-     *
-     * 状态文件读坏**不**影响可见性：让它调用并拿到"state.json 损坏"比让它消失有用 ——
-     * 用户能从模型的回执里知道出了什么事。停写是在写入管线里做的，不是在这里。
-     */
-    function autoLearnEnabledFor(agent: unknown): boolean {
-      try {
-        if (subagentDepthOf(agent) !== 0) return false
-        const identity = sessionIdentityOf(agent)
-        if (identity === null) return false
-        const scopeKey = identity.cwd ? workspaceMemoryKeyOf(identity.cwd) : undefined
-        const cfg = evolutionRuntime.effectiveSync(scopeKey, identity.sessionId)
-        if (!cfg.enabled) return false
-        // 只开工作区时没有 cwd 就无处可写：让工具消失，别让模型调到一个必然失败的动作。
-        return cfg.learnGlobal || Boolean(identity.cwd)
-      } catch {
-        return false
-      }
-    }
-
-    /**
-     * 「这个 agent 现在能不能读自主笔记」。
-     *
-     * 读与学分开：子代理不能学（写入会让父子记忆分叉），但应该能读到父会话已经学到的内容。
-     * 作用域归到父会话（`sessionScopeIdOf`），开关仍按生效配置判；取不到身份时按关处理。
-     * 不控制注入：子代理的 learned-notes 段仍为空（见 `autoDomainProjection`）。
-     */
-    function autoNotesReadableFor(agent: unknown): boolean {
-      try {
-        const identity = sessionIdentityOf(agent)
-        if (identity === null) return false
-        const sid = sessionScopeIdOf(agent) ?? identity.sessionId
-        // 子会话的头里没带 cwd 时用父会话记下的那份，否则"只开了本工作区"会被误判成关。
-        const cwd = identity.cwd ?? sessionCwdOfId(sid)
-        const scopeKey = cwd ? workspaceMemoryKeyOf(cwd) : undefined
-        const cfg = evolutionRuntime.effectiveSync(scopeKey, sid)
-        return cfg.enabled
-      } catch {
-        return false
-      }
-    }
-
-    /**
-     * 当前实际开启的自主记忆层。`agent` 省略时取全局设置 —— `memory_manager_note` 的工具 schema
-     * 只有一份，不能按会话变；具体会话的层由执行侧再判一次。
-     */
-    function autoNoteLayersFor(agent?: unknown): { global: boolean; workspace: boolean } {
-      try {
-        const identity = agent === undefined ? null : sessionIdentityOf(agent)
-        if (agent !== undefined && identity === null) return { global: false, workspace: false }
-        const scopeKey = identity?.cwd ? workspaceMemoryKeyOf(identity.cwd) : undefined
-        const cfg = evolutionRuntime.effectiveSync(scopeKey, identity?.sessionId)
-        return { global: cfg.learnGlobal === true, workspace: cfg.learnWorkspace === true }
-      } catch {
-        return { global: false, workspace: false }
-      }
-    }
-
-    /** 读侧实际开启的层：子代理按父会话作用域判，与 `autoNotesReadableFor` 同口径。 */
-    function autoNoteReadLayersFor(agent: unknown): { global: boolean; workspace: boolean } {
-      try {
-        const identity = sessionIdentityOf(agent)
-        if (identity === null) return { global: false, workspace: false }
-        const sid = sessionScopeIdOf(agent) ?? identity.sessionId
-        const cwd = identity.cwd ?? sessionCwdOfId(sid)
-        const scopeKey = cwd ? workspaceMemoryKeyOf(cwd) : undefined
-        const cfg = evolutionRuntime.effectiveSync(scopeKey, sid)
-        return { global: cfg.learnGlobal === true, workspace: cfg.learnWorkspace === true }
-      } catch {
-        return { global: false, workspace: false }
-      }
-    }
-
-    /**
-     * 弹卡等待上限（毫秒），**按本会话里「连续没被回答」的次数**递减。
-     *
-     * 一次都没超时过 → 5 分钟：足够读完一条笔记再做决定。
-     * 已经超时一次   → 3 分钟：上一次他没在，多半还没回来，别让他再等满 5 分钟。
-     * 两次以上       → 1 分钟：这个人在忙别的，让 agent 尽快回到正事上。
-     *
-     * 用户答过一次就归零：他回来了，第一张卡理应重新有完整的 5 分钟。
-     * 计数**按会话**，不跨会话累计 —— 另一个对话里的等待与这里无关。
-     */
-    const SCOPE_ASK_TIMEOUT_STEPS = [5 * 60 * 1000, 3 * 60 * 1000, 1 * 60 * 1000]
-
-    /**
-     * 会话 id → 连续超时次数（只增到最后一档为止，答一次就删掉）的上限。
-     *
-     * 条目活到进程退出为止，而每开一个会话就会留下一条：不设上限就是慢性泄漏 ——
-     * 宿主长期开着、会话越开越多时，这张表只长不缩。丢掉的只是一句"下次等短点"的
-     * 提示，不是记忆数据，所以溢出时淘汰最早的即可。
-     */
-    const SCOPE_ASK_MISSES_MAX = 64
-
-    /** 会话 id → 连续超时次数。只增到最后一档为止，答一次就删掉。 */
-    const scopeAskMisses = new Map<string, number>()
-
-    /** 记一次超时；表满时先淘汰最久没被写过的会话（Map 的插入顺序当 LRU 用）。 */
-    function noteScopeAskMiss(sessionId: string): void {
-      if (sessionId === '') return
-      const prev = scopeAskMisses.get(sessionId)
-      // 已有条目先删再写，让它回到插入顺序末尾：淘汰时先丢的是真正常驻的旧会话。
-      if (prev !== undefined) scopeAskMisses.delete(sessionId)
-      else if (scopeAskMisses.size >= SCOPE_ASK_MISSES_MAX) {
-        const oldest = scopeAskMisses.keys().next()
-        if (!oldest.done) scopeAskMisses.delete(oldest.value)
-      }
-      scopeAskMisses.set(sessionId, Math.min((prev ?? 0) + 1, SCOPE_ASK_TIMEOUT_STEPS.length - 1))
-    }
-
-    /** 这一轮该等多久：按本会话已连续超时几次取对应档位。 */
-    function scopeAskTimeoutFor(sessionId: string): number {
-      const misses = scopeAskMisses.get(sessionId) ?? 0
-      const at = Math.min(misses, SCOPE_ASK_TIMEOUT_STEPS.length - 1)
-      return SCOPE_ASK_TIMEOUT_STEPS[at] as number
-    }
-
-    /**
-     * 在对话里问「这条记忆放哪」。
-     *
-     * 走官方 `ctx.userQuestions.ask`，**不传 `wait.callId`**：我们的工具不是
-     * `ask_user_question`，卡片按非 `ask_user_question` 行无法重开；传了 callId 后用户关卡片
-     * 会把等待永久挂起。不传时客户端把关闭当成取消（`ASK_CANCELLED`），可以安全收尾。
-     *
-     * 失败语义（见 scope-card 的 `scopeFailureOf`）：用户关卡片 = 不加入；本轮取消 = 上抛；
-     * 没有 answerer / 非 live root / 未知异常 = 返回 null，调用方退回待确认，不丢笔记。
-     *
-     * 超时（见 `SCOPE_ASK_TIMEOUT_STEPS`）也退回待确认：卡片挂着时工具调用不返回，
-     * agent 只能干等 —— 那是整轮对话里最没价值的一段等待。
-     */
-    async function askMemoryScopeFor(agent: unknown, req: ScopeAskRequest): Promise<ScopeChoice | null> {
-      /** 弹卡是否因超时而结束（与「用户取消了整轮」区分）。跨 try / catch 读，所以提到外面。 */
-      let timedOut = false
-      const askSessionId = sessionIdentityOf(agent)?.sessionId ?? ''
-      try {
-        const svc = typeof ctx.get === 'function' ? ctx.get('userQuestions') as any : undefined
-        if (!svc || typeof svc.ask !== 'function') return null
-        // 等待上限：超过就当用户不在电脑前，退回待确认（`null` → 调用方按 candidate 落盘）。
-        // 不这么做时卡片会一直挂着，而它挡着工具返回 —— agent 只能干等，整轮对话停摆。
-        // 用户回来后在记忆页的待确认里照样能处理，一条都不会丢。
-        //
-        // 为什么不用 `AbortSignal.timeout` 直接判类型：官方把**任何** signal 中止都包成
-        // `ASK_ABORTED`（见 `dsh-user-questions` 的 `abortedQuestion`），超时与用户取消
-        // 在异常上完全同形。所以自己记一个标志，超时触发后据此分流。
-        const waitMs = scopeAskTimeoutFor(askSessionId)
-        const timeout = setTimeout(() => { timedOut = true }, waitMs)
-        const timeoutSignal = AbortSignal.timeout(waitMs)
-        const signal = req.signal === undefined ? timeoutSignal : AbortSignal.any([req.signal, timeoutSignal])
-        try {
-          const answer = await svc.ask({
-            agent,
-            questions: [buildScopeQuestion(req)],
-            signal,
-          })
-          // 答上了：他回来了，本会话的连续超时计数归零 —— 下一张卡重新有完整的 5 分钟。
-          if (askSessionId !== '') scopeAskMisses.delete(askSessionId)
-          return scopeChoiceOf(answer)
-        } finally {
-          clearTimeout(timeout)
-        }
-      } catch (e) {
-        const action = scopeFailureOf(e)
-        if (action === 'abort') {
-          // 超时不是「用户取消了这一轮」：只退回待确认，笔记要留下。
-          // 真取消才向上抛（整轮作废）。
-          if (timedOut) {
-            // 记一次没答上：下一张卡等得短一些。只增到最后一档，避免计数无限长大。
-            noteScopeAskMiss(askSessionId)
-            return null
-          }
-          throw e
-        }
-        if (action === 'skip') return { choice: 'skip' }
-        return null
-      }
-    }
+    const { autoLearnEnabledFor, autoNotesReadableFor, autoNoteLayersFor, autoNoteReadLayersFor, askMemoryScopeFor } = createAutoMemoryScope({
+      ctx, evolutionRuntime,
+    })
 
     /**
      * 记忆域 = 用户手写记忆。
@@ -2896,71 +2716,9 @@ export default {
       bootId: () => BOOT_ID,
     })
 
-    // ---------- ops ----------
-    async function pluginVersion(): Promise<any> {
-      return { ok: true, version: PKG_VERSION }
-    }
-
-
-    // ---------- 用系统默认编辑器打开技能来源 ----------
-    // 发出去就不管：启动器自己 detach，编辑器卡住也不会挂住请求。只接受**已存在的
-    // Markdown 源文件** —— 这条路由虽然同源 + token 门控，也不能变成「启动任意程序」的入口。
-    function openWithSystemEditor(abs: string): boolean {
-      try {
-        const platform = process.platform
-        const command = platform === 'win32' ? 'explorer.exe' : platform === 'darwin' ? 'open' : 'xdg-open'
-        const child = spawn(command, [abs], { detached: true, stdio: 'ignore', windowsHide: true })
-        child.on('error', () => {})
-        child.unref()
-        return true
-      } catch (e) { return false }
-    }
-    async function skillOpen(args: any): Promise<any> {
-      const abs = String((args && args.path) || '').trim()
-      if (!abs) return { ok: false, error: '缺少 path' }
-      if (!/^([A-Za-z]:[\\/]|\\\\|\/)/.test(abs)) return { ok: false, error: '需要绝对路径' }
-      // 接受面与报错文案必须一致：这里认 `.md` / `.markdown` / `.txt`，错误文案就得照实说
-      // （此前写"只支持打开 Markdown 源文件"，把 `.txt` 藏在接受面里 —— 用户按文案判断
-      // 哪些文件能开，会与实际对不上）。
-      if (!/\.(md|markdown|txt)$/i.test(abs)) return { ok: false, error: '只支持打开文本源文件（.md / .markdown / .txt）' }
-      // 边界：只允许打开「技能来源」或人设目录里的文件。这个 op 会把路径交给系统默认编辑器，
-      // 不设边界就等于「任意绝对路径 → 启动外部程序」（此前只校验了后缀与存在性）。
-      const inPersonas = await isInsideRootResolved(defaultPersonasDir(), abs).catch(() => false)
-      if (!inPersonas && !(await skillsService.isInsideKnownSkillRoot(abs))) {
-        return { ok: false, error: '只能打开技能来源或人设目录内的文件' }
-      }
-      if (!(await exists(abs))) return { ok: false, error: '文件不存在：' + abs }
-      if (!openWithSystemEditor(abs)) return { ok: false, error: '无法调用系统默认打开方式' }
-      return { ok: true, path: abs }
-    }
-
-    /** 调用方 agent 跑在哪个 Agent 预设上；判断不了返回 null（绝不猜）。 */
-    function currentPresetId(agentCtx: unknown): string | null {
-      if (agentCtx === undefined || agentCtx === null) return null
-      try {
-        const roster = candidates.presetRoster()
-        if (roster === undefined || typeof roster.composedPreset !== 'function') return null
-        const id = String(roster.composedPreset(agentCtx) ?? '')
-        return id === '' ? null : id
-      } catch { return null }
-    }
-
-    /**
-     * 人设的工具限制：按**当前会话的预设**决定这次委派下发什么（规则见 decideToolFilter）。
-     * 已知工具名 = 宿主平面（含 MCP）∪ 当前预设的工具；枚举失败时退化成宿主平面，
-     * 于是模式名单里的预设侧工具会被如实记为"当前不存在"，而不是造成官方 restrict 抛错。
-     */
-    async function subagentToolFilterFor(persona: any, agentCtx: unknown): Promise<ToolFilterDecision> {
-      let hostNames: string[] = []
-      try {
-        hostNames = (await toolSchemasOf(tools)).map((s) => String(s.name)).filter(Boolean)
-      } catch { hostNames = [] }
-      const mcp = hostNames.filter((name) => name.startsWith(MCP_TOOL_PREFIX))
-      const known = new Set<string>(hostNames)
-      const presetId = currentPresetId(agentCtx)
-      if (presetId !== null) for (const name of await candidates.presetToolNames(presetId)) known.add(name)
-      return decideToolFilter(persona, presetId, { names: known, mcp })
-    }
+    const { pluginVersion, skillOpen, subagentToolFilterFor } = createOpsHelpers({
+      version: PKG_VERSION, skills: skillsService, exists, tools, candidates: () => candidates,
+    })
 
 
     // ---------- 候选源（场景 / 表单的取数）----------
@@ -5514,43 +5272,7 @@ export default {
     }
 
     // ---------- agent-facing tools (standard ctx.tools.register + defineTool) ----------
-    /**
-     * 采纳遥测：把每个工具包一层，模型一调就记一笔"哪个域被伸手了"（见 context-inject 的
-     * `noteToolUse`）。计数在宿主工具对象之外，所以**参数校验失败也算**——我们要测的是
-     * "模型知不知道有这个域、会不会去用"，不是"调用写得对不对"。
-     *
-     * 只统计本插件自己的工具，不走 `tools/result` 这类宿主事件：事件的作用域语义一旦变化，
-     * 遥测会静默变成 0，而 0 恰好会被读成"模型从来不用"——一个假结论比没有结论更糟。
-     * 包自己的工具是确定性的：工具在，观测就在。
-     */
-    const trackAdoption = (def: ToolDefinition): ToolDefinition => {
-      const name = String((def as { name?: unknown }).name ?? '')
-      const run = (def as { execute?: unknown }).execute
-      if (name === '' || typeof run !== 'function') return def
-      return {
-        ...def,
-        async execute(args: unknown, exec: unknown) {
-          try { if (contextInjectorNote !== null) contextInjectorNote(name, exec && (exec as { agent?: unknown }).agent) } catch { /* 遥测绝不能影响工具 */ }
-          return (run as (a: unknown, e: unknown) => unknown)(args, exec)
-        },
-      } as ToolDefinition
-    }
-    /**
-     * 与宿主 `defineTool` **同签名的**本地包装。
-     *
-     * 为什么用同名遮蔽而不是逐个改 14 个注册点：采纳遥测必须覆盖**每一个**域工具，
-     * 漏一个就得到"这个域从来没用过"的假结论。遮蔽 import 让"新加工具自动被统计"成为
-     * 默认，而不是靠后来者记得手动加。
-     *
-     * 类型上刻意**不重写签名**，而是把箭头函数断言成 `typeof hostDefineTool`：宿主签名带
-     * `const S/O` 类型参数，照着写一遍会让 TS 在每个调用点上多展开一层 `InferObject<S, ?>`，
-     * 直接撞 "Excessive stack depth comparing types"。断言成宿主自己的类型之后，
-     * 14 个调用点的参数表推断与改造前**完全一致** —— 宿主改签名时该报错的地方照旧报错；
-     * 包装体本身只是转发（参数收 `unknown`、原样交给宿主），不参与推断，也就没有可失效的类型。
-     */
-    const hostDefineToolAny = hostDefineTool as unknown as (options: unknown) => ToolDefinition
-    const defineTool = ((options: unknown): ToolDefinition =>
-      trackAdoption(hostDefineToolAny(options))) as unknown as typeof hostDefineTool
+    const { defineTool } = createToolRegistration({ noteToolUse: () => contextInjectorNote })
 
     // 各域共用的那一份依赖（形状见 tools/deps.ts）。defineTool 带着遥测一起传下去 ——
     // 各域必须用它，直接 import 宿主的那个会丢掉采纳统计。
