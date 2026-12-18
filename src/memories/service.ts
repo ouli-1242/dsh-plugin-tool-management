@@ -78,7 +78,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { isInsideRootResolved, isValidSegment } from '../paths.js'
 import { parseSkillDoc, renameWithRetry, resolveDshHome, rewriteFrontmatterFields, unquote, yamlFieldLines } from '../skills/core.js'
 import { expandUploads, planMemoryImport } from '../imports/upload.js'
-import { isDefaultPresetId, normalizePresetId } from '../prompts/preset-id.js'
+import { normalizePresetId } from '../prompts/preset-id.js'
 import { normalizeArchive, type ModeState, type SceneArchive } from './archive.js'
 import { isValidTrashId, listTrashEntries, moveOutOfTrash, moveToTrash, newTrashId, purgeTrashEntry, readTrashEntry } from '../hub.js'
 // 预算 / 保留场景名 / 段渲染常量（抽到 ./constants.ts：投影函数与本服务共用，
@@ -507,8 +507,6 @@ export function createMemoriesService(ctx: any, deps: MemoriesDeps): MemoriesSer
    * 变成一条假的「已清空」。界面侧由 `scenePrompt()` 自己接住（它本来就把失败当"没绑"）。
    */
   function readPresetTextSync(id: string): string {
-    // 内置默认行不是磁盘上的预设目录：它的正文就是当前全局 AGENTS.md。
-    if (isDefaultPresetId(id)) return readGlobalAgentsMdSync()
     const file = join(stateDir, PRESETS_DIR, id, 'AGENTS.md')
     let key: string
     let isFile = false
@@ -539,20 +537,11 @@ export function createMemoriesService(ctx: any, deps: MemoriesDeps): MemoriesSer
 
   /** 预设文件是否存在（同步；绑定前校验用，避免悬空绑定）。 */
   function presetExistsSync(id: string): boolean {
-    // 内置默认行始终存在（正文可能为空，绑定后按空预设处理）。
-    if (isDefaultPresetId(id)) return true
     try {
       return statSync(join(stateDir, PRESETS_DIR, id, 'AGENTS.md')).isFile()
     } catch {
       return false
     }
-  }
-
-  /** 预设正文的来源路径（展示给模型与界面）：默认行指向全局文件本身。 */
-  function presetSourcePath(id: string): string {
-    return isDefaultPresetId(id)
-      ? `${dshHomeDisplay()}/AGENTS.md`
-      : `${dshHomeDisplay()}/${HUB_DIR}/${PRESETS_DIR}/${id}/AGENTS.md`
   }
 
   /**
@@ -1136,7 +1125,7 @@ export function createMemoriesService(ctx: any, deps: MemoriesDeps): MemoriesSer
       let text = ''
       try { text = readPresetTextSync(override.presetId) } catch { text = '' /* 读不动 = 退化，不报错 */ }
       if (text.trim() !== '') {
-        const path = presetSourcePath(override.presetId)
+        const path = `${dshHomeDisplay()}/${HUB_DIR}/${PRESETS_DIR}/${override.presetId}/AGENTS.md`
         return {
           path,
           digest: createHash('sha1').update(text).digest('hex'),
@@ -1153,7 +1142,7 @@ export function createMemoriesService(ctx: any, deps: MemoriesDeps): MemoriesSer
       })
     }
     if (choice === 'scene-preset' && scene !== null) {
-      const path = presetSourcePath(scene.presetId)
+      const path = `${dshHomeDisplay()}/${HUB_DIR}/${PRESETS_DIR}/${scene.presetId}/AGENTS.md`
       return {
         path,
         digest: createHash('sha1').update(scene.text).digest('hex'),
