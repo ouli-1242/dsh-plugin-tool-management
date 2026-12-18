@@ -1697,17 +1697,31 @@ export async function skillDetail(
 }
 
 /**
- * 生成 manager provider 候选：保留禁用候选以阻止低优先级重名副本意外激活。
+ * provider 候选缓存：按 cwd 分桶，TTL + 同键在飞合流 + 失效代数。
  *
- * **同名首选必须传进分组**。此前这里调
- * `groupLoadableSkillsByName(items)` 时没带 `preferred`，而管理页（`markWinners`）带了 ——
- * 于是「同名首选」只在界面上生效：用户把 A 设为首选，界面把 A 标成「同名首选」、把 B 标成
- * 「被覆盖」，模型侧却仍按 rank 拿到 B。**界面说的和模型用的不是同一份**，且没有任何一处报错。
- *
- * 分组函数本身是共用的（同一份排序规则），缺的只是这个参数；传进去两侧即同源。
- * 未命中（键已失效 / 来源被移除）时分组函数自己退化为纯 rank 顺序，与界面一致。
+ * 宿主会在每次目录刷新 / 多个查看方查询时调 `list()`；每次全量扫描来源并读正文
+ * （自定义只读目录实测约 30ms）太贵。失效由 `invalidateSkills()` 主动触发：watcher
+ * 发现文件变化、插件写操作成功、会话层技能启停变化都会调它。
  */
-export async function listProviderCandidates(
+const PROVIDER_CACHE_TTL_MS = 2000;
+const PROVIDER_CACHE_MAX = 24;
+const providerCandidateCache = new Map<string, { at: number; value: ProviderCandidate[] }>();
+const providerCandidateInflight = new Map<string, { gen: number; promise: Promise<ProviderCandidate[]> }>();
+let providerCandidateGeneration = 0;
+
+/**
+ * 清空 provider 候选缓存并换代：在飞的扫描结果不会在失效后回填。
+ *
+ * @remarks 由 skills 服务的 `invalidateSkills()` 调用；宿主 provider 的 `control.invalidate()`
+ * 会另行清掉宿主自己的目录缓存。
+ */
+export function invalidateProviderCandidates(): void {
+  providerCandidateGeneration += 1;
+  providerCandidateCache.clear();
+  providerCandidateInflight.clear();
+}
+
+async function computeProviderCandidates(
   options: { cwd?: string } = {},
 ): Promise<ProviderCandidate[]> {
   const policyResult = await readManagerState();
@@ -1796,6 +1810,50 @@ export async function listProviderCandidates(
     });
   }
   return candidates;
+}
+
+/**
+ * 生成 manager provider 候选：保留禁用候选以阻止低优先级重名副本意外激活。
+ *
+ * **同名首选必须传进分组**。此前这里调
+ * `groupLoadableSkillsByName(items)` 时没带 `preferred`，而管理页（`markWinners`）带了 ——
+ * 于是「同名首选」只在界面上生效：用户把 A 设为首选，界面把 A 标成「同名首选」、把 B 标成
+ * 「被覆盖」，模型侧却仍按 rank 拿到 B。**界面说的和模型用的不是同一份**，且没有任何一处报错。
+ *
+ * 分组函数本身是共用的（同一份排序规则），缺的只是这个参数；传进去两侧即同源。
+ * 未命中（键已失效 / 来源被移除）时分组函数自己退化为纯 rank 顺序，与界面一致。
+ */
+export async function listProviderCandidates(
+  options: { cwd?: string } = {},
+): Promise<ProviderCandidate[]> {
+  const key = options && typeof options.cwd === "string" ? options.cwd : "";
+  const hit = providerCandidateCache.get(key);
+  if (hit !== undefined && Date.now() - hit.at < PROVIDER_CACHE_TTL_MS) {
+    return hit.value.slice();
+  }
+  const running = providerCandidateInflight.get(key);
+  if (running !== undefined && running.gen === providerCandidateGeneration) {
+    return (await running.promise).slice();
+  }
+  const gen = providerCandidateGeneration;
+  let promise: Promise<ProviderCandidate[]>;
+  promise = computeProviderCandidates(options).then((value) => {
+    // 扫描期间发生过失效 → 这份结果可能是旧快照，不落缓存。
+    if (gen === providerCandidateGeneration) {
+      providerCandidateCache.set(key, { at: Date.now(), value });
+      while (providerCandidateCache.size > PROVIDER_CACHE_MAX) {
+        const oldest = providerCandidateCache.keys().next();
+        if (oldest.done === true) break;
+        providerCandidateCache.delete(oldest.value);
+      }
+    }
+    return value;
+  }).finally(() => {
+    const current = providerCandidateInflight.get(key);
+    if (current !== undefined && current.promise === promise) providerCandidateInflight.delete(key);
+  });
+  providerCandidateInflight.set(key, { gen, promise });
+  return (await promise).slice();
 }
 
 /**

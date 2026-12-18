@@ -28,6 +28,7 @@ import {
   updateSkill,
   skillDetail,
   listProviderCandidates,
+  invalidateProviderCandidates,
   getProviderSkill,
   userRoots,
   projectRoots,
@@ -282,6 +283,7 @@ export function createSkillsService(ctx: any, deps: { sessionViewOf?: SkillProvi
 
   const providerInvalidators = new Set<() => void>()
   const invalidateSkills = () => {
+    invalidateProviderCandidates()
     for (const invalidate of providerInvalidators) {
       try { invalidate() } catch { /* 单个失效不影响其余 */ }
     }

@@ -198,7 +198,10 @@ let officialPresetId = DEFAULT_PRESET_ID;
  */
 export function setOfficialPresetId(id: string | undefined): void {
   const clean = typeof id === "string" ? id.trim() : "";
-  if (clean !== "") officialPresetId = clean;
+  if (clean !== "") {
+    officialPresetId = clean;
+    officialFailureAt = 0;
+  }
 }
 
 /**
@@ -493,16 +496,27 @@ function copyPresetSkills(from: string, to: string): void {
   }
 }
 
+/** 物化失败后的短暂冷却：失败不能被永久缓存，但同一轮扫描会反复问 `userRoots()`，每次重试都是全量同步探测。 */
+const OFFICIAL_FAILURE_COOLDOWN_MS = 2000;
+let officialFailureAt = 0;
+
 /** 官方内置技能的只读来源；materialize 不出真实目录时返回 null（不凭空列出）。 */
 export function officialSkillRoot(): SkillSource | null {
-  // **只缓存成功结果**。
+  // **只缓存成功结果**；失败只做短冷却，过后仍会重试。
   //
-  // 早先连 `null` 一起缓存：物化失败一次（官方包在启动后才就位、或那一次拷贝碰到权限
+  // 不把 `null` 永久缓存：物化失败一次（官方包在启动后才就位、或那一次拷贝碰到权限
   // 问题）之后，整个进程生命周期里「官方内置」整组都不会再出现，用户看不到也修不了，
-  // 只能重启。物化本身是幂等的，失败后重试的代价只是一次目录拷贝。
+  // 只能重启。也不让失败无冷却地重试：`readManagerState` 一次就会经归一化 / 校验多次
+  // 调 `userRoots()`，包不可解析时每次都是全量同步探测，单次读取能放大到几十毫秒。
   if (officialRootCache !== undefined) return officialRootCache;
+  if (officialFailureAt !== 0 && Date.now() - officialFailureAt < OFFICIAL_FAILURE_COOLDOWN_MS)
+    return null;
   const dir = materializeOfficialSkills();
-  if (dir === null) return null
+  if (dir === null) {
+    officialFailureAt = Date.now();
+    return null;
+  }
+  officialFailureAt = 0;
   officialRootCache = {
     key: OFFICIAL_SOURCE_KEY,
     path: dir,

@@ -182,6 +182,27 @@ export function entryOf(
     diagnostics,
   };
 }
+/** 单次扫描内并发读 SKILL.md 的窗口：目录条目通常很少，取 8 足以掩盖 Windows 上的串行 I/O 延迟，又不至于一次打开过多句柄。 */
+const SCAN_READ_CONCURRENCY = 8;
+
+/** 有界并发映射；结果按输入顺序返回，worker 自己吞掉单条错误。 */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index] as T);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 /** 扫一个来源根下的全部技能条目；不可变来源（官方 / 项目）按只读处理。 */
 export async function scanEntries(
   root: RootInput,
@@ -192,23 +213,30 @@ export async function scanEntries(
     const discovered = await discoverReadonlyEntries(definition.path);
     // metadataOnly 时条目的摘要字段由调用方按需读取（见 visibleEntryForRoot）。
     if (options.metadataOnly) return discovered as unknown as ScanResult;
-    const entries: SkillEntry[] = [];
-    for (const entry of discovered.entries) {
-      try {
-        entries.push({
-          ...entryOf(
-            entry.name,
-            entry.kind,
-            entry.docPath,
-            parseSkillDoc(await fs.readFile(entry.realDocPath, "utf8")),
-          ),
-          ...entry,
-        });
-      } catch {
-        /* 忽略已失效或不可读技能。 */
-      }
-    }
-    return { ...discovered, entries };
+    const loaded = await mapWithConcurrency(
+      discovered.entries,
+      SCAN_READ_CONCURRENCY,
+      async (entry): Promise<SkillEntry | null> => {
+        try {
+          return {
+            ...entryOf(
+              entry.name,
+              entry.kind,
+              entry.docPath,
+              parseSkillDoc(await fs.readFile(entry.realDocPath, "utf8")),
+            ),
+            ...entry,
+          };
+        } catch {
+          /* 忽略已失效或不可读技能。 */
+          return null;
+        }
+      },
+    );
+    return {
+      ...discovered,
+      entries: loaded.filter((entry): entry is SkillEntry => entry !== null),
+    };
   }
   // 传入 definition 对象时取它的 path；其余情况按 key 字符串处理。
   root = definition ? definition.path : (root as string);
@@ -221,56 +249,73 @@ export async function scanEntries(
   } catch {
     return { exists: false, entries: [] };
   }
-  const byName = new Map<string, SkillEntry>();
   const rootReal = await resolvedPath(root);
-  for (const it of items) {
-    try {
-      if (it.isSymbolicLink()) continue;
-      if (it.isDirectory() && entryPath(root, it.name) !== null) {
-        const docPath = join(root, it.name, "SKILL.md");
-        const st = await lstatOrNull(docPath);
+  type ScannedItem = { kind: "bundle" | "flat"; key: string; entry: SkillEntry };
+  const scanned = await mapWithConcurrency(
+    items,
+    SCAN_READ_CONCURRENCY,
+    async (it): Promise<ScannedItem | null> => {
+      try {
+        if (it.isSymbolicLink()) return null;
+        if (it.isDirectory() && entryPath(root, it.name) !== null) {
+          const docPath = join(root, it.name, "SKILL.md");
+          const st = await lstatOrNull(docPath);
+          if (!st || !st.isFile() || st.isSymbolicLink()) return null;
+          const realDocPath = await fs.realpath(docPath);
+          if (!isSameOrDescendant(rootReal, realDocPath)) return null;
+          const doc = options.metadataOnly
+            ? { map: {}, hasFrontmatter: false }
+            : parseSkillDoc(await fs.readFile(docPath, "utf8"));
+          return {
+            kind: "bundle",
+            key: it.name,
+            entry: {
+              ...entryOf(it.name, "bundle", docPath, doc),
+              entryPath: join(root, it.name),
+              realDocPath,
+              realEntryPath: await fs.realpath(join(root, it.name)),
+              linked: false,
+            },
+          };
+        }
         if (
-          !st ||
-          !st.isFile() ||
-          st.isSymbolicLink() ||
-          !(await isInsideResolvedRoot(rootReal, docPath))
-        )
-          continue;
-        const doc = options.metadataOnly
-          ? { map: {}, hasFrontmatter: false }
-          : parseSkillDoc(await fs.readFile(docPath, "utf8"));
-        byName.set(it.name, {
-          ...entryOf(it.name, "bundle", docPath, doc),
-          entryPath: join(root, it.name),
-          realDocPath: await fs.realpath(docPath),
-          realEntryPath: await fs.realpath(join(root, it.name)),
-          linked: false,
-        });
-      } else if (
-        it.isFile() &&
-        it.name.toLowerCase().endsWith(".md") &&
-        it.name.toLowerCase() !== "skill.md" &&
-        entryPath(root, it.name.slice(0, -3)) !== null
-      ) {
-        const skillName = it.name.slice(0, -3);
-        if (byName.has(skillName)) continue;
-        const docPath = join(root, it.name);
-        if (!(await isInsideResolvedRoot(rootReal, docPath))) continue;
-        const doc = options.metadataOnly
-          ? { map: {}, hasFrontmatter: false }
-          : parseSkillDoc(await fs.readFile(docPath, "utf8"));
-        const realDocPath = await fs.realpath(docPath);
-        byName.set(skillName, {
-          ...entryOf(skillName, "flat", docPath, doc),
-          entryPath: docPath,
-          realDocPath,
-          realEntryPath: realDocPath,
-          linked: false,
-        });
+          it.isFile() &&
+          it.name.toLowerCase().endsWith(".md") &&
+          it.name.toLowerCase() !== "skill.md" &&
+          entryPath(root, it.name.slice(0, -3)) !== null
+        ) {
+          const skillName = it.name.slice(0, -3);
+          const docPath = join(root, it.name);
+          const realDocPath = await fs.realpath(docPath);
+          if (!isSameOrDescendant(rootReal, realDocPath)) return null;
+          const doc = options.metadataOnly
+            ? { map: {}, hasFrontmatter: false }
+            : parseSkillDoc(await fs.readFile(docPath, "utf8"));
+          return {
+            kind: "flat",
+            key: skillName,
+            entry: {
+              ...entryOf(skillName, "flat", docPath, doc),
+              entryPath: docPath,
+              realDocPath,
+              realEntryPath: realDocPath,
+              linked: false,
+            },
+          };
+        }
+        return null;
+      } catch {
+        /* 跳过不可读条目 */
+        return null;
       }
-    } catch {
-      /* 跳过不可读条目 */
-    }
+    },
+  );
+  const byName = new Map<string, SkillEntry>();
+  // 按 readdir 原始顺序入表，保留同名 flat 条目遇到 bundle 时“先到先得”的既有语义。
+  for (const item of scanned) {
+    if (!item) continue;
+    if (item.kind === "flat" && byName.has(item.key)) continue;
+    byName.set(item.key, item.entry);
   }
   const entries: SkillEntry[] = [...byName.values()].sort((a, b) =>
     a.name.localeCompare(b.name),
@@ -378,12 +423,9 @@ export function failClosedManagerState(): ManagerState {
 export function validPolicyLists(value: unknown, allowMissing = false): boolean {
   if (value === undefined && allowMissing) return true;
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const knownRoots = new Set(userRoots().map((root) => root.key));
   for (const [key, list] of Object.entries(value)) {
-    if (
-      !userRoots().some((root) => root.key === key) &&
-      !PROJECT_ROOT_KEY_RE.test(key)
-    )
-      continue;
+    if (!knownRoots.has(key) && !PROJECT_ROOT_KEY_RE.test(key)) continue;
     if (!Array.isArray(list) || list.some((name) => !validStateSkillName(name)))
       return false;
   }
@@ -398,6 +440,7 @@ export function validManagerStateDocument(value: ManagerStateDocument): boolean 
     value.version !== 1
   )
     return false;
+  const roots = userRoots();
   if (
     !value.sources ||
     typeof value.sources !== "object" ||
@@ -443,7 +486,7 @@ export function validManagerStateDocument(value: ManagerStateDocument): boolean 
     for (const key of Object.values(value.preferredSkills))
       if (typeof key !== "string") return false;
   }
-  for (const root of userRoots()) {
+  for (const root of roots) {
     if (isDefaultSkillSource(root.key)) continue;
     if (typeof value.sources[root.key] !== "boolean") return false;
     const list = value.disabledSkills[root.key];
@@ -469,7 +512,9 @@ export function normalizeManagerState(value: ManagerStateDocument): ManagerState
   // 自定义来源先归一，其 sources/policy 键才有归属。
   normalized.customRoots = normalizeCustomRoots(value.customRoots);
   const customKeys = new Set(normalized.customRoots.map((root) => root.key));
-  for (const root of userRoots()) {
+  const roots = userRoots();
+  const knownRootKeys = new Set(roots.map((root) => root.key));
+  for (const root of roots) {
     // 默认来源不接收 sources 标志：旧版本写过的 `sources.hub = false` 在这里被丢弃，
     // 于是「曾经把 hub 停用掉」的用户升级后自动回到必须读取的状态（技能不丢，只是策略位作废）。
     if (
@@ -514,7 +559,7 @@ export function normalizeManagerState(value: ManagerStateDocument): ManagerState
     for (const [name, rootKey] of Object.entries(preferred)) {
       if (!validPreferredSkillName(name) || typeof rootKey !== "string") continue;
       if (
-        !userRoots().some((root) => root.key === rootKey) &&
+        !knownRootKeys.has(rootKey) &&
         !customKeys.has(rootKey) &&
         !PROJECT_ROOT_KEY_RE.test(rootKey)
       )
@@ -525,10 +570,7 @@ export function normalizeManagerState(value: ManagerStateDocument): ManagerState
   // 已移除的来源：只保留「确实是已知来源 key」的条目，其余丢弃（避免脏键让整份状态非法）。
   {
     const raw = Array.isArray(value.removedSources) ? value.removedSources : [];
-    const known = new Set([
-      ...userRoots().map((root) => root.key),
-      ...customKeys,
-    ]);
+    const known = new Set([...knownRootKeys, ...customKeys]);
     normalized.removedSources = [
       ...new Set(
         raw.filter(
@@ -544,10 +586,7 @@ export function normalizeManagerState(value: ManagerStateDocument): ManagerState
   // —— 一条来源要么"已移除"、要么"已永久删除"，同时挂在两份名单上只会让两处显示打架。
   {
     const raw = Array.isArray(value.forgottenSources) ? value.forgottenSources : [];
-    const known = new Set([
-      ...userRoots().map((root) => root.key),
-      ...customKeys,
-    ]);
+    const known = new Set([...knownRootKeys, ...customKeys]);
     const forgotten = [
       ...new Set(
         raw.filter(
@@ -608,10 +647,55 @@ export function normalizeCustomRoots(value: unknown): CustomRoot[] {
   }
   return out;
 }
+/**
+ * 读缓存：按路径与文件 stat 签名命中，避免每次读盘、解析与归一化。
+ *
+ * 缓存里的 state 会被部分写路径直接修改（读-改-写），所以对外返回克隆；
+ * `writeManagerState` 成功后清空，外部手改文件则由 stat 签名变化自然失效。
+ */
+let managerStateCache: { signature: string; result: ManagerStateReadResult } | null = null;
+
+function cloneManagerState(state: ManagerState): ManagerState {
+  const cloneBuckets = (map: Record<string, string[]>): Record<string, string[]> => {
+    const out: Record<string, string[]> = {};
+    for (const key of Object.keys(map || {})) {
+      const list = map[key];
+      out[key] = Array.isArray(list) ? [...list] : list;
+    }
+    return out;
+  };
+  return {
+    version: state.version,
+    sources: { ...(state.sources || {}) },
+    disabledSkills: cloneBuckets(state.disabledSkills),
+    enabledSkills: cloneBuckets(state.enabledSkills),
+    customRoots: (state.customRoots || []).map((root) => ({ ...root })),
+    preferredSkills: { ...(state.preferredSkills || {}) },
+    removedSources: [...(state.removedSources || [])],
+    forgottenSources: [...(state.forgottenSources || [])],
+  };
+}
+
+function cloneManagerStateResult(result: ManagerStateReadResult): ManagerStateReadResult {
+  return { state: cloneManagerState(result.state), warning: result.warning, writable: result.writable };
+}
+
 /** 读技能状态侧车。文件不存在按出厂值；读坏或解析不了时 `failClosed`，并把原因带回去。 */
 export async function readManagerState(): Promise<ManagerStateReadResult> {
+  const path = managerStatePath();
+  let signature: string | null = null;
   try {
-    const raw = await fs.readFile(managerStatePath(), "utf8");
+    const st = await fs.stat(path);
+    signature = `${path}|${st.mtimeMs}:${st.size}:${st.ino}`;
+  } catch (error: any) {
+    if (error && error.code === "ENOENT") signature = `${path}|missing`;
+  }
+  if (signature !== null && managerStateCache !== null && managerStateCache.signature === signature) {
+    return cloneManagerStateResult(managerStateCache.result);
+  }
+  let result: ManagerStateReadResult;
+  try {
+    const raw = await fs.readFile(path, "utf8");
     const parsed = JSON.parse(raw);
     // 版本号在归一化时不会被保留（恒为 1），所以要在解析结果上直接判：
     // 缺失按 1 处理（更早的文档没有这个字段），存在但不是 1 才判非法。
@@ -639,7 +723,7 @@ export async function readManagerState(): Promise<ManagerStateReadResult> {
     const normalized = normalizeManagerState(parsed);
     if (!validManagerStateDocument(normalized))
       throw codedError("invalid manager state schema", "error.state.invalid");
-    return {
+    result = {
       state: normalized,
       warning: null,
       writable: true,
@@ -647,17 +731,20 @@ export async function readManagerState(): Promise<ManagerStateReadResult> {
   } catch (error: any) {
     // 系统异常按可选 code 读取，保持既有 ENOENT 判定。
     if (error && error.code === "ENOENT")
-      return { state: defaultManagerState(), warning: null, writable: true };
-    return {
-      state: failClosedManagerState(),
-      writable: false,
-      warning: {
-        code: "warning.state.invalid",
-        params: { path: managerStatePath() },
-        error: `技能管理器状态文件不可读，所有技能已安全停用且状态写入已锁定: ${managerStatePath()}`,
-      },
-    };
+      result = { state: defaultManagerState(), warning: null, writable: true };
+    else
+      result = {
+        state: failClosedManagerState(),
+        writable: false,
+        warning: {
+          code: "warning.state.invalid",
+          params: { path },
+          error: `技能管理器状态文件不可读，所有技能已安全停用且状态写入已锁定: ${path}`,
+        },
+      };
   }
+  if (signature !== null) managerStateCache = { signature, result };
+  return cloneManagerStateResult(result);
 }
 /** 原子写技能状态侧车（目录不存在时先建）。 */
 export async function writeManagerState(value: ManagerState): Promise<void> {
@@ -666,6 +753,7 @@ export async function writeManagerState(value: ManagerState): Promise<void> {
     managerStatePath(),
     `${JSON.stringify(normalizeManagerState(value), null, 2)}\n`,
   );
+  managerStateCache = null;
 }
 /** 某条技能在某来源下的显式覆盖：`true` 开、`false` 关、`undefined` 没记过。 */
 export function managerSkillOverride(

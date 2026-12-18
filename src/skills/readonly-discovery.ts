@@ -47,124 +47,197 @@ export function validDiscoveryName(name: unknown): boolean {
   );
 }
 
+/** 同层目录并发处理的窗口：每个技能目录要跑 realpath + lstat，串行在 Windows 上是主要发现耗时。 */
+const DISCOVERY_CONCURRENCY = 8;
+
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      out[index] = await worker(items[index] as T);
+    }
+  });
+  await Promise.all(runners);
+  return out;
+}
+
+interface DiscoveryTask {
+  path: string;
+  depth: number;
+  ancestors: Set<string>;
+}
+
+interface DiscoveryOutcome {
+  /** 该任务处理中发现的条目（只含本目录或其自身 bundle）。 */
+  entries: ReadonlyDiscoveredEntry[];
+  /** 该任务下次要遍历的子目录（已带上祖先链）。 */
+  children: DiscoveryTask[];
+}
+
 /** 只返回文件定位信息，不读取正文，供列表、详情及策略复用同一发现与去重规则。 */
 export async function discoverReadonlyEntries(root: string): Promise<ReadonlyDiscoveryResult> {
   const rootPath = resolve(root);
-  const queue: { path: string; depth: number; ancestors: Set<string> }[] = [
+  let queue: DiscoveryTask[] = [
     { path: rootPath, depth: 0, ancestors: new Set<string>() },
   ];
   const byName = new Map<string, ReadonlyDiscoveredEntry>();
   let directories = 0;
+  let enqueued = 1;
   let entries = 0;
   let exists = false;
   let truncated = false;
-  for (let cursor = 0; cursor < queue.length; cursor++) {
+  while (queue.length > 0) {
     if (directories >= MAX_DIRECTORIES || entries >= MAX_ENTRIES) {
       truncated = true;
       break;
     }
-    // 队列只在本轮末尾 push、从不删除，循环条件已保证 cursor < queue.length。
-    const current = queue[cursor]!;
-    let realDirectory: string;
-    const items: Dirent[] = [];
-    try {
-      realDirectory = await fs.realpath(current.path);
-      const key = identity(realDirectory);
-      if (current.ancestors.has(key)) continue;
-      // 普通 bundle 是叶子，在枚举前识别，避免资源文件耗尽整根预算。
-      // 根自身的 SKILL.md 可与其他技能并存，因此根目录继续发现。
-      if (current.depth > 0) {
-        const docPath = join(current.path, "SKILL.md");
-        let docStat: Stats | undefined;
-        try {
-          docStat = await fs.lstat(docPath);
-        } catch (error) {
-          // fs 抛出的错误按 Node 错误形状读取 code（此处只关心 ENOENT）
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-        if (docStat?.isFile() && !docStat.isSymbolicLink()) {
-          const name = relative(rootPath, current.path).split(sep).join("/");
-          const realDocPath = await fs.realpath(docPath);
-          directories++;
-          byName.set(name, {
-            name,
-            kind: "bundle",
-            docPath,
-            entryPath: current.path,
-            realDocPath,
-            realEntryPath: realDirectory,
-            linked: identity(resolve(current.path)) !== identity(realDirectory),
-          });
-          continue;
-        }
-      }
-      const directory = await fs.opendir(current.path);
-      if (current.depth === 0) exists = true;
-      directories++;
-      for await (const item of directory) {
-        if (entries >= MAX_ENTRIES) {
-          truncated = true;
-          break;
-        }
-        entries++;
-        items.push(item);
-      }
-    } catch {
-      continue;
-    } // 失效链接或不可读目录不阻断其他来源。
-    items.sort((a, b) => a.name.localeCompare(b.name));
-    const ancestors = new Set(current.ancestors).add(identity(realDirectory));
-    for (const item of items) {
-      const path = join(current.path, item.name);
-      const name = relative(rootPath, path).split(sep).join("/");
-      if (!validDiscoveryName(name)) continue;
+    let wave = queue;
+    queue = [];
+    // 每个被处理的任务至多计一个目录；先按剩余目录预算截断，和串行预算保持同一上界。
+    const remainingDirs = Math.max(0, MAX_DIRECTORIES - directories);
+    if (wave.length > remainingDirs) {
+      wave = wave.slice(0, remainingDirs);
+      truncated = true;
+    }
+    const outcomes = await mapLimit(wave, DISCOVERY_CONCURRENCY, async (current): Promise<DiscoveryOutcome | null> => {
+      let realDirectory: string;
+      const items: Dirent[] = [];
       try {
-        const stat = await fs.lstat(path);
-        if (stat.isDirectory() || stat.isSymbolicLink()) {
-          if (identity(item.name) === "node_modules") continue;
-          if (stat.isSymbolicLink() && !(await fs.stat(path)).isDirectory())
-            continue;
-          if (current.depth >= MAX_DEPTH) {
+        realDirectory = await fs.realpath(current.path);
+        const key = identity(realDirectory);
+        if (current.ancestors.has(key)) return null;
+        // 普通 bundle 是叶子，在枚举前识别，避免资源文件耗尽整根预算。
+        // 根自身的 SKILL.md 可与其他技能并存，因此根目录继续发现。
+        if (current.depth > 0) {
+          const docPath = join(current.path, "SKILL.md");
+          let docStat: Stats | undefined;
+          try {
+            docStat = await fs.lstat(docPath);
+          } catch (error) {
+            // fs 抛出的错误按 Node 错误形状读取 code（此处只关心 ENOENT）
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+          if (docStat?.isFile() && !docStat.isSymbolicLink()) {
+            const name = relative(rootPath, current.path).split(sep).join("/");
+            const realDocPath = await fs.realpath(docPath);
+            directories++;
+            return {
+              entries: [{
+                name,
+                kind: "bundle",
+                docPath,
+                entryPath: current.path,
+                realDocPath,
+                realEntryPath: realDirectory,
+                linked: identity(resolve(current.path)) !== identity(realDirectory),
+              }],
+              children: [],
+            };
+          }
+        }
+        const directory = await fs.opendir(current.path);
+        if (current.depth === 0) exists = true;
+        directories++;
+        for await (const item of directory) {
+          if (entries >= MAX_ENTRIES) {
             truncated = true;
+            break;
+          }
+          entries++;
+          items.push(item);
+        }
+      } catch {
+        return null; // 失效链接或不可读目录不阻断其他来源。
+      }
+      items.sort((a, b) => a.name.localeCompare(b.name));
+      const ancestors = new Set(current.ancestors).add(identity(realDirectory));
+      const found: ReadonlyDiscoveredEntry[] = [];
+      const children: DiscoveryTask[] = [];
+      for (const item of items) {
+        const path = join(current.path, item.name);
+        const name = relative(rootPath, path).split(sep).join("/");
+        if (!validDiscoveryName(name)) continue;
+        try {
+          // Dirent 已带类型时不再逐项 lstat；只有类型未知或符号链接才需要额外系统调用。
+          let symbolic = item.isSymbolicLink();
+          let isDirectory = item.isDirectory();
+          let isFile = item.isFile();
+          if (!symbolic && !isDirectory && !isFile) {
+            const stat = await fs.lstat(path);
+            symbolic = stat.isSymbolicLink();
+            isDirectory = stat.isDirectory();
+            isFile = stat.isFile();
+          }
+          if (isDirectory || symbolic) {
+            if (identity(item.name) === "node_modules") continue;
+            if (symbolic && !(await fs.stat(path)).isDirectory()) continue;
+            if (current.depth >= MAX_DEPTH) {
+              truncated = true;
+              continue;
+            }
+            // 待遍历队列也受目录预算约束，避免宽目录占用无界内存。
+            if (enqueued >= MAX_DIRECTORIES) {
+              truncated = true;
+              continue;
+            }
+            // 入口预算在结果归并阶段按队列顺序扣减，此处只记候选子目录。
+            children.push({ path, depth: current.depth + 1, ancestors });
             continue;
           }
-          // 待遍历队列也受目录预算约束，避免宽目录占用无界内存。
-          if (queue.length >= MAX_DIRECTORIES) {
-            truncated = true;
-            continue;
-          }
-          queue.push({ path, depth: current.depth + 1, ancestors });
+          if (!isFile) continue;
+          const bundle = item.name === "SKILL.md";
+          // 保留既有顶层单文件技能兼容，不把嵌套 README 或参考文档识别成技能。
+          const flat =
+            current.depth === 0 &&
+            item.name.toLowerCase().endsWith(".md") &&
+            item.name.toLowerCase() !== "skill.md";
+          if (!bundle && !flat) continue;
+          const entryName = bundle
+            ? relative(rootPath, current.path).split(sep).join("/") || "."
+            : item.name.slice(0, -3);
+          if (!validDiscoveryName(entryName)) continue;
+          const realDocPath = await fs.realpath(path);
+          const entryPath = bundle ? current.path : path;
+          const realEntryPath = bundle ? realDirectory : realDocPath;
+          found.push({
+            name: entryName,
+            kind: bundle ? "bundle" : "flat",
+            docPath: path,
+            entryPath,
+            realDocPath,
+            realEntryPath,
+            linked: identity(resolve(entryPath)) !== identity(realEntryPath),
+          });
+        } catch {
+          /* 来源在扫描期间失效时跳过；加载前仍复验真实路径。 */
+        }
+      }
+      return { entries: found, children };
+    });
+    const next: DiscoveryTask[] = [];
+    for (const outcome of outcomes) {
+      if (outcome === null) continue;
+      for (const entry of outcome.entries) {
+        // 单文件技能先到先得；bundle 与既有路径同名则覆盖（与原串行实现一致）。
+        if (entry.kind === "flat" && byName.has(entry.name)) continue;
+        byName.set(entry.name, entry);
+      }
+      for (const child of outcome.children) {
+        if (enqueued >= MAX_DIRECTORIES) {
+          truncated = true;
           continue;
         }
-        if (!stat.isFile()) continue;
-        const bundle = item.name === "SKILL.md";
-        // 保留既有顶层单文件技能兼容，不把嵌套 README 或参考文档识别成技能。
-        const flat =
-          current.depth === 0 &&
-          item.name.toLowerCase().endsWith(".md") &&
-          item.name.toLowerCase() !== "skill.md";
-        if (!bundle && !flat) continue;
-        const entryName = bundle
-          ? relative(rootPath, current.path).split(sep).join("/") || "."
-          : item.name.slice(0, -3);
-        if (!validDiscoveryName(entryName)) continue;
-        const realDocPath = await fs.realpath(path);
-        const entryPath = bundle ? current.path : path;
-        const realEntryPath = bundle ? realDirectory : realDocPath;
-        if (!bundle && byName.has(entryName)) continue;
-        byName.set(entryName, {
-          name: entryName,
-          kind: bundle ? "bundle" : "flat",
-          docPath: path,
-          entryPath,
-          realDocPath,
-          realEntryPath,
-          linked: identity(resolve(entryPath)) !== identity(realEntryPath),
-        });
-      } catch {
-        /* 来源在扫描期间失效时跳过；加载前仍复验真实路径。 */
+        enqueued++;
+        next.push(child);
       }
     }
+    queue = next;
   }
   return {
     exists,
