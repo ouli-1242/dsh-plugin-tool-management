@@ -1671,7 +1671,7 @@
             if (draft) { setEditModal(draft); return }
             // id 可改：改名 = 目录改名，宿主会把场景绑定一起改名（见 rules-rebind-prompt）。
             apiCall('agentsmd-read', { id: p.id }).then(function (res) {
-              if (res && res.ok) setEditModal({ id: p.id, nextId: p.id, content: res.content, description: p.description || '', stamp: res.stamp, builtin: p.builtin === true })
+              if (res && res.ok) setEditModal({ id: p.id, nextId: p.id, content: res.content, description: p.description || '', stamp: res.stamp })
               else actionFailed(res)
             }).catch(actionFailed)
           }
@@ -1686,7 +1686,7 @@
             apiCall('agentsmd-read', { id: editModal.id }).then(function (res) {
               setBusy(null)
               if (res && res.ok) {
-                setEditModal({ id: editModal.id, nextId: editModal.nextId || editModal.id, content: res.content, description: editModal.description || '', stamp: res.stamp, builtin: editModal.builtin === true })
+                setEditModal({ id: editModal.id, nextId: editModal.nextId || editModal.id, content: res.content, description: editModal.description || '', stamp: res.stamp })
               } else actionFailed(res)
             }).catch(function (e) { setBusy(null); actionFailed(e) })
           }
@@ -2195,14 +2195,10 @@
                     // 2026-09-17：未锁定时切换要可用，并且同步写进场景档案），所以不再拦截；
                     // 只在 title 里把后果说出来，用户点了才知道会发生什么。
                     var applyRebinds = !!sceneDriver && sceneDriver.presetId !== p.id
-                    // 内置「默认」行：正文就是当前 ~/.dsh/AGENTS.md，实时读取；不可删除、
-                    // 不显示应用开关（它永远是文件本身），只保留编辑（保存写回文件）。
-                    var builtin = p.builtin === true
                     // 列表行两行制（REDESIGN §3.4，切片四）：行 1 状态点 + id + 至多 1 个
-                    // 「需要处理」的 tag（内容与 AGENTS.md 不一致）；行 2 描述 + 元信息。
-                    // 「生效中」由行首点承担（含义在悬停里），「AGENTS.md 里是它 / 退出场景
-                    // 后恢复」降为行 2 的弱色元信息；场景绑定不在这里标（谁在引用它，
-                    // 点「删除」时会逐条说出来）。
+                    // tag（生效中 / 内容与 AGENTS.md 不一致）；行 2 描述 + 元信息。
+                    // 「AGENTS.md 里是它 / 退出场景后恢复」降为行 2 的弱色元信息；
+                    // 场景绑定不在这里标（谁在引用它，点「删除」时会逐条说出来）。
                     return React.createElement(ListRow, {
                       key: p.id,
                       dots: [React.createElement(StatusDot, {
@@ -2219,14 +2215,12 @@
                             : t('agm.inactive')),
                       })],
                       name: p.id,
-                      tag: builtin
-                        ? React.createElement('span', { className: 'dsm-tag' }, t('agm.builtin.tag'))
-                        : (!scopeIsSession() && fileMismatch ? React.createElement('span', { className: 'dsm-tag dsm-tag-off', title: t('agm.file.mismatch.hint') }, t('agm.file.mismatch')) : null),
+                      tag: !scopeIsSession() && fileMismatch
+                        ? React.createElement('span', { className: 'dsm-tag dsm-tag-off', title: t('agm.file.mismatch.hint') }, t('agm.file.mismatch'))
+                        : (!scopeIsSession() && rowOn ? React.createElement('span', { className: 'dsm-tag' }, t('agm.active')) : null),
                       // 会话层只留描述：AGENTS.md 的文件比对 / 退出恢复是全局口径，摆在这一层会各说各话。
                       meta: [
-                        builtin
-                          ? null
-                          : (p.description ? React.createElement('span', { key: 'desc', className: 'dsm-listrow-meta-desc', title: p.description }, p.description) : null),
+                        p.description ? React.createElement('span', { key: 'desc', className: 'dsm-listrow-meta-desc', title: p.description }, p.description) : null,
                         // 会话层沿用（全局 / 场景 / 冻结快照）时点出「这不是本会话单独应用的」，
                         // 否则用户会以为右边那颗开关本来就开着。
                         scopeIsSession() && sessionActive && !sessionOwned
@@ -2235,7 +2229,7 @@
                         !scopeIsSession() && !p.active && p.fileApplied ? React.createElement('span', { key: 'applied', className: 'dsm-listrow-meta-info', title: t('agm.file.applied.hint') }, t('agm.file.applied')) : null,
                         !scopeIsSession() && restoreRef ? React.createElement('span', { key: 'restore', className: 'dsm-listrow-meta-info', title: t('agm.restore.tag.hint') }, t('agm.restore.tag')) : null,
                       ],
-                      side: builtin ? null : React.createElement(Switch, {
+                      side: React.createElement(Switch, {
                         // 「应用 / 取消应用」同一颗药丸开关（0.19.1 起有两个方向）：
                         //   关 → 点 = 应用（把这份内容写进 AGENTS.md）；
                         //   开（AGENTS.md 里就是它）→ 点 = **取消应用**（把 AGENTS.md 恢复成
@@ -2287,7 +2281,7 @@
                             scopeIsSession() && sessionPrompt
                               ? { key: 'restore-global', label: t('scope.prompt.restoreGlobal'), disabled: busy !== null || scopeState.locked === true, onClick: function () { setApplyConfirm({ id: sessionPrompt.presetId || '', unapply: true, session: true }) } }
                               : null,
-                            builtin ? null : {
+                            {
                               key: 'delete', label: t('agm.btn.delete'), danger: true,
                               disabled: busy !== null || promptWriteBlocked,
                               title: blockingTexts.length > 0 ? t('agm.btn.delete.blocked.refs', { refs: blockingTexts.join(t('agm.ref.sep')) }) : promptBlockTitle,
@@ -2411,9 +2405,9 @@
             editModal ? React.createElement(Modal, { className: 'dsm-modal-form-tall', title: t('agm.edit.title') + ' · ' + editModal.id, closeLabel: t('btn.close'), onClose: function () { stashFormDraft('prompt:edit:' + editModal.id, editModal); setEditModal(null) } },
               React.createElement('div', { className: 'dsm-field' },
                 React.createElement('label', { className: 'dsm-label' }, t('agm.field.id')),
-                React.createElement('input', { className: 'dsm-control', value: editModal.nextId || '', disabled: editModal.builtin === true, onChange: function (e) { setEditModal(Object.assign({}, editModal, { nextId: e.target.value, error: null })) } }),
+                React.createElement('input', { className: 'dsm-control', value: editModal.nextId || '', onChange: function (e) { setEditModal(Object.assign({}, editModal, { nextId: e.target.value, error: null })) } }),
                 React.createElement('p', { className: 'dsm-help' }, t('agm.field.id.hint'))),
-              editModal.builtin ? null : React.createElement('div', { className: 'dsm-field' },
+              React.createElement('div', { className: 'dsm-field' },
                 // 上限与宿主侧 `src/prompts/service.ts` 的 `DEFAULT_PRESET_DESC_MAX_LENGTH`
                 // 同数（客户端镜像 `PRESET_DESC_MAX`）：描述从 0.14.0 起会进模型清单
                 // （`prompt_manager_list` 要打出来，模型才能在预设之间做选择），所以它有了

@@ -10,7 +10,6 @@ import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { stampConflict, stampOfText } from '../stale-write.js'
-import { DEFAULT_PRESET_ID, isDefaultPresetId } from '../prompts/preset-id.js'
 
 type PromptsServiceLike = ReturnType<typeof createPromptsService>
 type ScenePromptSyncLike = ReturnType<typeof createScenePromptSync>
@@ -64,6 +63,9 @@ export function buildPromptOps(deps: PromptOpsDeps): Record<string, (args: any) 
     //   - `fileApplied` = 文件比对结果（AGENTS.md 里确实是它）。两者同时为真说明
     //     场景绑的就是已应用的那份，正文一致时宿主不会再注入第二遍（去重）。
     'agentsmd-list': async (args: any) => {
+      // 检测全局 AGENTS.md 是否被外部改成了不属于任何预设的内容：是就按时间戳自动建一条
+      // 预设（内容与文件相同 → 自动生效），原预设全部保留。
+      await deps.promptsService.materializeGlobal()
       const base = await deps.promptsService.list()
       if (!base || base.ok === false) return base
       // 会话层「生效中」：拿本会话真正注入的正文与每份预设的正文比对（沿用的可能是
@@ -137,9 +139,6 @@ export function buildPromptOps(deps: PromptOpsDeps): Record<string, (args: any) 
         args && typeof args.description === 'string' ? String(args.description) : undefined,
       )
       if (!res || res.ok === false) return res
-      // 默认行直接写全局 AGENTS.md：等同用户手改文件，不走场景同步（否则场景驱动时会
-      // 立刻被场景绑定的预设写回去），也没有改名可同步。
-      if (isDefaultPresetId(id)) return res
       let renamed: any = {}
       if (res.renamedFrom) {
         try {
@@ -217,7 +216,6 @@ export function buildPromptOps(deps: PromptOpsDeps): Record<string, (args: any) 
     // 「有引用」—— 否则用户会去改一堆并不存在的引用。
     'agentsmd-remove': async (args: any) => {
       const id = String((args && args.id) || '')
-      if (isDefaultPresetId(id)) return { ok: false, error: `「${DEFAULT_PRESET_ID}」是内置默认提示词，不能删除` }
       const refs = await deps.scenePromptSync.refs()
       if (refs === null) {
         deps.warn('prompts: reference probe failed; remove refused')
