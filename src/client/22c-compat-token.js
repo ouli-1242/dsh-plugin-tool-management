@@ -1,9 +1,8 @@
 // CompatPage 续片：令牌管理弹窗与体检页主体。
-      // ── 令牌管理弹窗（手工拼装 —— `Modal` 在 apply 内引用不到，照备份弹窗的模式）──
+      // ── 令牌管理弹窗（按本页既有手动拼装写法）──
       // 遮罩点击关闭 + 头部标题/关闭键 + body + 底部动作行；Esc 关闭 / Tab 焦点陷阱
-      // 复用模块作用域的那三个助手；打开时的聚焦见 tokenDialogRef 上的 effect。
-      // 弹窗内不挂令牌提示（TokenGateNotice 在 apply 内，引它=白屏）：被令牌挡下的操作
-      // 由弹窗自己的错误行如实显示。
+      // 复用共享的弹窗键盘助手；打开时的聚焦见 tokenDialogRef 上的 effect。
+      // 弹窗内不挂令牌提示：被令牌挡下的操作由弹窗自己的错误行如实显示。
       let tokenModalEl = null
       if (tokenModal) {
         const m = tokenModal
@@ -159,7 +158,7 @@
           if (key === 'memoryWorkspace') return out
           out.push(key === 'memoryGlobal' ? 'memory' : key)
           return out
-        }, [])
+        }, /** @type {string[]} */ ([]))
         // 多域**挤在一块**（用户 2026-10-12：「分六行很占用空间，能不能一行显示，而且还能美观、
         // 简洁、高级」）：每颗 chip 等宽排开，开 = 成功色描边 + 主字色、关 = 默认描边 + 灰字。
         // 不用一排 32px 开关 —— 名字与开关并排要 ~105px，七份就是 700px；chip 把「名字」本身
@@ -648,8 +647,7 @@
               }))))
       }
       if (error) body.push(React.createElement('div', {
-        // CompatPage 在 apply **之外**，用不了 apply 内的 `Notice`（那会白屏），所以这里
-        // 按本页既有写法手工拼；令牌没过时同样要挂跳转按钮 —— 本页就是目的地，按下即聚焦输入框。
+        // 本页既有写法是手工拼错误行（带跳转按钮，令牌没过时按下即聚焦输入框）。
         className: 'dsm-feedback dsm-error' + (isTokenGateText(error) ? ' dsm-feedback-row' : ''),
         role: 'alert',
       },

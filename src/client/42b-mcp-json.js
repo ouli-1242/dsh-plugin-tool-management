@@ -104,7 +104,7 @@
             h('div', { className: 'dsm-imp-foot' },
               h('span', { className: 'dsm-imp-count' }, t('mcp.importJson.chosen', { count: chosen.length }))))
 
-      return h(Modal, { className: 'dsm-modal-lg', title: t('mcp.importJson.title'), closeLabel: t('btn.close'), onClose: props.onClose },
+      return h(Modal, { t: t, className: 'dsm-modal-lg', title: t('mcp.importJson.title'), closeLabel: t('btn.close'), onClose: props.onClose },
         h('div', { className: 'dsm-form' },
           h('p', { className: 'dsm-help' }, t('mcp.importJson.hint')),
           h('textarea', {
@@ -182,7 +182,7 @@
           }
         } catch (e) { /* 剪贴板不可用就算了：下面的文本仍可手动选中复制 */ }
       }
-      return h(Modal, { className: 'dsm-modal-lg', title: t('mcp.exportJson.title'), closeLabel: t('btn.close'), onClose: props.onClose },
+      return h(Modal, { t: t, className: 'dsm-modal-lg', title: t('mcp.exportJson.title'), closeLabel: t('btn.close'), onClose: props.onClose },
         h('div', { className: 'dsm-form' },
           h(Notice, { kind: 'warn', text: t('mcp.exportJson.warn') }),
           h('div', { className: 'dsm-field' },
@@ -199,5 +199,5 @@
         h('div', { className: 'dsm-modal-actions' },
           h('button', { type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: loading || busy || !json || !String(dir || '').trim(), onClick: doExport }, busy ? t('mcp.exportJson.exporting') : t('mcp.exportJson.exportBtn')),
           h('button', { type: 'button', className: 'dsm-btn dsm-btn-secondary', disabled: loading || !!err || !json, onClick: copy }, copied ? t('mcp.exportJson.copied') : t('mcp.exportJson.copy'))),
-        picking ? h(DirPickerModal, { key: 'mcp-export-dir', title: t('export.pickDir'), initial: String(dir || ''), closeLabel: t('btn.close'), onClose: function () { setPicking(false) }, onPick: function (p) { setDir(p); setPicking(false) } }) : null)
+        picking ? h(DirPickerModal, { t: t, key: 'mcp-export-dir', title: t('export.pickDir'), initial: String(dir || ''), closeLabel: t('btn.close'), onClose: function () { setPicking(false) }, onPick: function (p) { setDir(p); setPicking(false) } }) : null)
     }

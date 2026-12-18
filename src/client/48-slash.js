@@ -24,8 +24,6 @@
     var SLASH_SOURCE_NAME = 'tool-management'
     /** 快捷提示词那一段自己的源名（与「工具」段分开注册，才能排到官方「技能」段之后）。 */
     var QUICK_SOURCE_NAME = 'tool-quick-prompts'
-    /** 「全局」保留场景的目录名 —— 与服务端 `src/memories/constants.ts` 的 `GLOBAL_SCENE` 同值。 */
-    var GLOBAL_SCENE = 'global'
     /** 面包屑第一颗「工具」的出口值：半个 token，代表"回到域列表"（`header` 与 `onPick` 共用）。 */
     var SLASH_ROOT_CRUMB = '/tool-'
     /** 域清单读到的数据用多久（界面本身 5s 轮询，这里比它短一档，够一次连续输入）。 */

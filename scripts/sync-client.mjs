@@ -43,17 +43,12 @@ const SLICES = [
   '25-history-model.js', // 工厂作用域：归档会话视图模型 historyView
   '30-dict.js',         // DICT：中英两份词典
   '31-memory-model.js', // 工厂作用域：记忆页视图模型 memoryView
-  '40-apply-head.js',   // apply 开头：取词服务、slots 守卫、各页共享的 mt / opMsg
-  '40b-settings-nav-icon.js', // 设置侧栏「工具」行的图标：走官方 settings.section.icon 插槽（0.2.2 起）
-  '41-mcp.js',          // 顶部更新栏 FeedbackLinks / UpdateOnlySection
-  '41b-mcp-page.js',    // MCPPage
-  '41c-prompts-page.js', // PromptsPage
-  '41d-tools-section.js', // ToolsSection（设置页页签容器）
   '42-shared-ui.js',    // 通用 helper 与弹窗原语：Modal / Notice / 列表 / 表单
   '42c-trash-modal.js', // 回收站弹窗 TrashModal 与各域分组配置
   '42d-shared-modals.js', // 共享弹窗：导入 / 导出 / 目录选择 / 保留期 / 租约浮窗
   '42b-mcp-json.js',    // MCP JSON 导入/导出弹窗（模型在 21e-mcp-json-model.js）
-  '43-skills.js',       // SkillManagerSection
+  '41b-mcp-page.js',    // MCPPage
+  '41c-prompts-page.js', // PromptsPage
   '44-sessions.js',     // SessionsPage
   '45-scenes.js',       // ScenesPage：状态与基础回调
   '45c-scenes-editor.js', // ScenesPage 续片：场景编辑器表单与提交
@@ -66,10 +61,16 @@ const SLICES = [
   '47c-memory-auto.js', // MemoryPage 续片：自主记忆总览与卡片
   '47d-memory-auto-style.js', // MemoryPage 续片：自主记忆设置、复习与笔记风格
   '47e-memory-page-render.js', // MemoryPage 续片：页头、预算、场景卡与整页渲染返回
+  '40-apply-head.js',   // apply 开头：取词服务与宿主接线（页面经显式 props 取 t / timer）
+  '40b-settings-nav-icon.js', // 设置侧栏「工具」行的图标：走官方 settings.section.icon 插槽（0.2.2 起）
+  '41-mcp.js',          // 顶部更新栏 FeedbackLinks / UpdateOnlySection
+  '41d-tools-section.js', // ToolsSection（设置页页签容器）
+  '43-skills.js',       // SkillManagerSection
   '48-slash.js',        // 斜杠命令「工具」段的纯 helper
   '48b-slash-mount.js', // 斜杠命令挂载与菜单交互
   '49-sidebar-entry.js',// 侧栏入口（main 面板 + sidebar.panellist 那一行，兼容页那颗开关管）
   '90-apply-tail.js',   // apply 收尾（注册各页 + 导出 _pages）
+
 ]
 
 // SLICES 是显式数组、没有 glob，所以「新增分片却忘了登记」不会报错，只会继续发旧代码 ——
@@ -83,6 +84,17 @@ if (onDisk.join('\u0000') !== listed.join('\u0000')) {
 }
 
 const parts = SLICES.map((name) => readFileSync(join(root, 'src', 'client', name), 'utf8'))
+// 分片共享同一个 factory 作用域：ESM import/export 与相对路径 require 都不被宿主
+// ModuleLoader 支持，出现即当场失败（完整依赖方向检查见 scripts/check-architecture.mjs）。
+for (let i = 0; i < SLICES.length; i += 1) {
+  const name = SLICES[i]
+  if (/^\s*(?:import|export)\s/m.test(parts[i])) {
+    throw new Error(`[sync-client] ${name} 含 import/export；客户端分片共享同一个 factory 作用域，不能写模块语法`)
+  }
+  if (/\brequire\s*\(\s*['"]\./.test(parts[i])) {
+    throw new Error(`[sync-client] ${name} 含相对路径 require；宿主 ModuleLoader 不保证相对解析`)
+  }
+}
 // 分片末尾不带换行（切分时按行 join），所以片间必须补一个 —— 否则上一片末行与下一片首行
 // 会粘成一行（实测症状是 `…字面量只留下面那一处。    const CSS =`，`node --check` 直接报语法错）。
 const eol = parts[0].includes('\r\n') ? '\r\n' : '\n'

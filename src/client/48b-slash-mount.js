@@ -49,6 +49,7 @@
          * 重新算候选，每次一个 HTTP 请求会把输入拖慢。缓存按 sessionId 分桶：同一份菜单在
          * 两个对话里看到的勾可以不同，共用一个槽就是串内容。
          */
+        /** @type {{ at: number, sessionId: string | null, overrides: any, effective: any, scene: string | null, mode: string | null, promise: Promise<any> | null, rev: number, dirty: boolean, fetchSeq: number, stamp: string }} */
         const slashScopeCache = {
           at: 0, sessionId: null, overrides: null, effective: null, scene: null, mode: null, promise: null,
           // 层内容代号：每换一份内容 +1，域缓存据此判断"清单里的勾是不是按当前层算的"（0.21.2 复核三）。
@@ -91,7 +92,7 @@
           slashScopeCache.sessionId = key
           const seq = slashScopeCache.fetchSeq + 1
           slashScopeCache.fetchSeq = seq
-          slashScopeCache.promise = apiCall('scope-get', { sessionId: key }).then(function (res) {
+          const promise = apiCall('scope-get', { sessionId: key }).then(function (res) {
             const ok = res && res.ok !== false
             const overrides = ok ? (res.overrides || {}) : {}
             const effective = ok ? (res.effective || {}) : {}
@@ -140,7 +141,8 @@
             }
             return scopeSnapshotOf(key)
           })
-          return slashScopeCache.promise
+          slashScopeCache.promise = promise
+          return promise
         }
         function scopeOfSession(sessionId) {
           if (!sessionId) return Promise.resolve(null)
@@ -768,6 +770,7 @@
         const QUICK_TTL_MS = 15000
         // 会话层（0.21.2）：这份缓存**按会话分桶** —— 同一份清单在两个对话里 `enabled` 可以不同，
         // 共用一个槽会让 A 的开关状态出现在 B 的菜单里。键 = sessionId（取不到用空串）。
+        /** @type {{ at: number, promise: Promise<any> | null, rows: any[] | null, key: string | null }} */
         const quickCache = { at: 0, promise: null, rows: null, key: null }
         /** 作废贴文字段的快捷词缓存（工具菜单写完调用；见 `refreshAfterWrite`）。 */
         function invalidateQuickCache() {

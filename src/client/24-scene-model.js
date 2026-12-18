@@ -179,3 +179,6 @@ function enabledMemoryCount(rules) {
       if (Array.isArray(data.memories)) rows.push([t('trash.preview.field.memories'), String(data.memories.length)])
       return rows
     }
+
+    /** 「全局」保留场景的目录名 —— 与服务端 `src/memories/constants.ts` 的 `GLOBAL_SCENE` 同值。 */
+    var GLOBAL_SCENE = 'global'

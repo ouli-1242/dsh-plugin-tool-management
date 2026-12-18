@@ -586,7 +586,7 @@
         // ⚠️ 判据用上面那三个分支的**补集**，不能写 `preview.files` —— 那个字段在
         // openPreview 里就初始化成 `[]` 了，空数组是 truthy，来源记录那档会被误挂 fill。
         const isFilePreview = !preview.error && !preview.meta && !preview.loading
-        return React.createElement(Modal, {
+        return React.createElement(Modal, { t: t,
           key: 'trash-preview-modal',
           title: preview.name,
           closeLabel: t('btn.close'),
@@ -604,7 +604,7 @@
       // 比不报更让人怀疑自己看错了。
       const totalCount = groupIds.reduce(function (n, gid) { return n + (dataOf(gid).entries || []).length }, 0)
       const totalReady = groupIds.every(function (gid) { return dataOf(gid).loading !== true })
-      const trashNode = React.createElement(Modal, {
+      const trashNode = React.createElement(Modal, { t: t,
         key: 'trash-modal',
         title: React.createElement('span', { className: 'dsm-modal-title-row' },
           props.title || t('trash.title'),

@@ -622,7 +622,7 @@
      * @param args 参数。
      * @param skipBootstrap 仅供引导自身使用（引导要发的正是 token-status，等自己会死锁）。
      */
-    function apiCall(op, args, skipBootstrap) {
+    function apiCall(op, args, skipBootstrap = false) {
       const send = function () {
         // `x-dsh-plugin` is the cross-site (CSRF) gate header the host half
         // requires on every request; a cross-origin page cannot attach it

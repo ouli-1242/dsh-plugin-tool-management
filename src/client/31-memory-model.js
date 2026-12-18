@@ -53,7 +53,7 @@
         if (g === '_ws' || g.indexOf('_ws/') === 0) {
           if (liveWs !== null && g.indexOf('_ws/') === 0) {
             var hash = g.slice('_ws/'.length).split('/')[0]
-            if (liveWs[hash] !== true) return
+            if (hash === undefined || liveWs[hash] !== true) return
           }
           if (matchRule(r)) wsRules.push(r)
           return

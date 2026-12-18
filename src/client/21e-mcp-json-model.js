@@ -41,7 +41,9 @@
     function mcpServerMapOf(parsed) {
       var wrappers = ['mcpServers', 'servers', 'mcp']
       for (var i = 0; i < wrappers.length; i += 1) {
-        var v = parsed[wrappers[i]]
+        var wrapper = wrappers[i]
+        if (!wrapper) continue
+        var v = parsed[wrapper]
         if (isPlainObject(v) && Object.keys(v).length && Object.keys(v).some(function (k) { return isPlainObject(v[k]) })) return v
       }
       return null

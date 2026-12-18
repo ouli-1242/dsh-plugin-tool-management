@@ -28,14 +28,14 @@
         // 各处输入框取用。放在 apply 开头是因为它**不依赖 ctx**（apiCall 直接走 fetch），
         // 而用户打开那些弹窗要晚得多 —— 早一点发出去，打开时就已经到位（见 20 片的说明）。
         loadDefaultIoDir()
-        // ---------- 闭包边界纪律（07 审查五档问题：8 页共用一个闭包）----------
-        // 单文件 + ModuleLoader 的形态下不再拆文件（用户 2026-09-19 裁定：内部重组、不引
-        // 打包器），页面间共享只能走两条显式通道，违反即回退成「隐式闭包共享」：
-        //   ① factory 模块作用域（4 空格缩进）：纯函数与常量 —— clipText / sceneLabel /
-        //      sceneOfGroup / errMsg / 校验器等，不依赖 t / ctx；
-        //   ② apply 作用域（8 空格缩进）：宿主接线 —— t / mt / apiCall / NS 等绑定产物。
-        // 页面组件内部**不得**引用其他页面作用域的变量（sceneLabel 白屏事故的根因类），
-        // 新的共享件一律按上述两档上移，经参数或显式引用传递。
+        // ---------- 模块边界纪律 ----------
+        // 单文件 + ModuleLoader 的形态下按构建期分片共享同一个 factory 作用域，不再引打包器。
+        // 两条显式通道，违反即回退成「隐式闭包共享」：
+        //   ① factory 模块作用域（4 空格缩进）：纯函数、常量、共享组件与各页面组件；
+        //      页面不直接读 apply 里的绑定，而是经显式 props 取 `t` / `timer` 等接线。
+        //   ② apply 作用域（8 空格缩进）：宿主接线 —— `t` / `mt` / `apiCall` / `NS` 等绑定产物，
+        //      以及页签容器与斜杠 / 侧栏挂载；向页面显式传参。
+        // 页面组件内部**不得**引用其他页面作用域的变量，新的共享件一律按上述两档上移。
         // ---------- 取词服务（必须最先绑定）----------
         // 放在 apply 开头而不是页面组件附近：设置页的导航标题（slots.inject('settings.section')）
         // 是**注册期**取值，晚绑定会让它在英文界面下永远是中文。
@@ -126,7 +126,7 @@
           } catch (e) {
             tokenDialogHost = null
             try {
-              console.warn('[dsh-plugin-tool-management] 填写令牌弹窗不可用，退回跳兼容页：' + (e && e.message ? e.message : e))
+              console.warn('[dsh-plugin-tool-management] 填写令牌弹窗不可用，退回跳兼容页：' + errMsg(e))
             } catch (err) { /* 控制台不可用 */ }
             openTokenPanel()
           }
@@ -458,28 +458,6 @@
         const slots = ctx.get('slots')
         if (slots === undefined) return
 
-        /** MCP 页的本地取词：模块作用域的 t 在 apply 里被 locale 覆盖，这里每次取值都用最新的那个。 */
-        const mt = (key, params) => t(key, params)
-        /** MCP 保存后统一的操作反馈：成功 / 成功但有 loader 告警 / 失败。 */
-        const opMsg = (res) => (
-          res && res.warning
-            ? { kind: 'warn', text: mt('mcp.msg.warn', { warning: res.warning }) }
-            : { kind: 'ok', text: mt('mcp.msg.ok') }
-        )
-        const emptyForm = () => ({ serverName: '', transport: 'streamable-http', url: '', command: '', args: '', headers: '', env: '', level: 'global', note: '' })
-        const kvToLines = (obj) => (obj ? Object.keys(obj).map((k) => k + '=' + obj[k]).join('\n') : '')
-        // 级别筛选选项：必须在**渲染时**取词。原来写成模块级常量，apply() 早于 locale
-        // 注册，导致英文界面下这四项永远显示中文（且再也翻不过来）。
-        const mcpLevelOptions = () => [
-          { value: '', label: mt('mcp.level.all') },
-          { value: 'global', label: mt('mcp.level.global') },
-          { value: 'project', label: mt('mcp.level.project') },
-          { value: 'loader', label: mt('mcp.level.loader') },
-        ]
-        const MCP_TRANSPORT_OPTIONS = [
-          { value: 'streamable-http', label: 'streamable-http' },
-          { value: 'stdio', label: 'stdio' },
-        ]
         // 界面侧**不再打码**（原来这里有个 maskSecret：保留前 4 个字符 + `****`）。
         // 打码的唯一出处是宿主（`src/mcp/secret-guard.ts` / `maskSecretValue`）：列表视图走
         // `mcpm-list` 拿到的已经是打码值，明文视图走 `mcpm-reveal` 拿到的是真值，两边都

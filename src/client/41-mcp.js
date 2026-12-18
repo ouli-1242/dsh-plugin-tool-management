@@ -22,6 +22,7 @@
         var updateProbe = { info: null, asked: false }
         // 宿主模式（完整 / 仅更新）与首次判定结果。会话级缓存：设置面板每次打开都会重挂，
         // 重挂不该重新探测；宿主换版本要重启，那时页面本来就会重载。
+        /** @type {{ mode: string | null, info: any }} */
         var hostModeProbe = { mode: null, info: null }
 
         function FeedbackLinks() {
@@ -132,7 +133,7 @@
                 title: t('link.project'),
               },
                 React.createElement(GithubMark16, null))),
-            cardOpen ? React.createElement(Modal, {
+            cardOpen ? React.createElement(Modal, { t: t,
               title: t('update.install.title', { version: targetVersion }),
               closeLabel: t('btn.close'),
               onClose: function () { setCardOpen(false) },
@@ -165,6 +166,7 @@
          * 其余 op 会 404；先渲染再报错只会让用户以为功能坏了。
          */
         function UpdateOnlySection() {
+          /** @type {any} */
           var info = hostModeProbe.info || {}
           var host = String(info.hostVersion || info.host || '?')
           var supported = String(info.supportedHostRange || '')

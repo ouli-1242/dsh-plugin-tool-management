@@ -88,14 +88,14 @@
             var host = scrollHostRef.current
             if (host) host.scrollTop = 0
           }, [active])
-          var page = active === 'scenes' ? React.createElement(ScenesPage)
-            : active === 'mcp' ? React.createElement(MCPPage)
+          var page = active === 'scenes' ? React.createElement(ScenesPage, { t: t })
+            : active === 'mcp' ? React.createElement(MCPPage, { t: t, timer: ctx })
             : active === 'skills' ? React.createElement(SkillManagerSection, { t: t })
-            : active === 'subagents' ? React.createElement(SubagentsPage)
-            : active === 'prompts' ? React.createElement(PromptsPage)
-            : active === 'memory' ? React.createElement(MemoryPage)
+            : active === 'subagents' ? React.createElement(SubagentsPage, { t: t })
+            : active === 'prompts' ? React.createElement(PromptsPage, { t: t })
+            : active === 'memory' ? React.createElement(MemoryPage, { t: t })
             : active === 'compat' ? React.createElement(CompatPage, { t: t })
-            : React.createElement(SessionsPage)
+            : React.createElement(SessionsPage, { t: t })
           // 页签（[key, 显示名]，顺序即渲染顺序；选项只有一份，键位处理与渲染不会走岔）。
           var TABS = [['scenes', t('tabs.scenes')], ['mcp', 'MCP'], ['skills', t('tabs.skills')], ['subagents', t('tabs.subagents')], ['prompts', t('tabs.prompts')], ['memory', t('tabs.memory')], ['sessions', t('tabs.sessions')], ['compat', t('tabs.compat')]]
           // 方向键在页签间移动焦点。这不是锦上添花：非活动页签 tabIndex=-1（roving），
@@ -109,9 +109,11 @@
                   : e.key === 'End' ? TABS.length - 1
                     : -1
             if (next < 0) return
+            var nextTab = TABS[next]
+            if (!nextTab) return
             e.preventDefault()
-            setActive(TABS[next][0])
-            var el = document.getElementById('dsm-tab-' + TABS[next][0])
+            setActive(nextTab[0])
+            var el = document.getElementById('dsm-tab-' + nextTab[0])
             if (el && el.focus) el.focus()
           }
           // 键盘导航第一步：`/` 聚焦当前页的搜索框、Esc 清空它 —— 只做这两个键。
@@ -189,7 +191,7 @@
             // 与"当前是哪一页、那一页怎么渲染错误"无关 —— 谁拿到这句话谁渲染，就必然有地方漏
             // （用户实测：十来个弹窗里有的没提示、有提示的没有跳转按钮）。
             // 有弹窗打开时它让位（那一份由 Modal 渲染），这里就不再出现。
-            React.createElement(TokenGateNotice, { key: 'gate', pageLevel: true }),
+            React.createElement(TokenGateNotice, { t: t, key: 'gate', pageLevel: true }),
             // 页容器：`aria-controls` 得指向一个真实存在的元素（只有当前页在树上，但 id 恒在）。
             // 这层 div 是纯承载，不设样式也不设 container-type —— 布局仍由 .dsm-section 决定。
             React.createElement('div', { key: 'page', role: 'tabpanel', id: 'dsm-tabpanel', 'aria-labelledby': 'dsm-tab-' + active },

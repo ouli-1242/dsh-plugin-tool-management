@@ -112,7 +112,7 @@
         setEntries(function (prev) { return prev.filter(function (_, j) { return j !== index }) })
       }
       // 拖拽导入属「单表单」档：默认 M=560（REDESIGN §6.1「技能 / 子智能体 / 会话 导入 | M」）。
-      return h(Modal, { title: props.title, closeLabel: t("btn.close"), onClose: props.onClose },
+      return h(Modal, { t: t, title: props.title, closeLabel: t("btn.close"), onClose: props.onClose },
         h("div", { className: "dsm-form" },
           props.extra || null,
           // 拖拽区用**真按钮**而不是带 onClick 的 div：键盘用户 Tab 得到它、Enter/Space 打开文件
@@ -176,7 +176,7 @@
       })
       var allKeys = items.map(function (i) { return i.key })
       var allPicked = allKeys.length > 0 && picked.length === allKeys.length
-      return h(Modal, { className: 'dsm-modal-list dsm-export-modal', list: true, title: props.title, closeLabel: t('btn.close'), onClose: props.onClose },
+      return h(Modal, { t: t, className: 'dsm-modal-list dsm-export-modal', list: true, title: props.title, closeLabel: t('btn.close'), onClose: props.onClose },
         h('div', { className: 'dsm-form dsm-export-form' },
           h('p', { className: 'dsm-help' }, t('export.hint')),
           h('div', { className: 'dsm-field' },
@@ -203,7 +203,7 @@
         h('div', { className: 'dsm-modal-actions' },
           h('button', { type: 'button', className: 'dsm-btn dsm-btn-secondary dsm-btn-bulk', disabled: props.busy || !items.length, onClick: function () { setPicked(allPicked ? [] : allKeys.slice()) } }, bulkPair(allPicked ? t('export.pickNone') : t('export.pickAll'), allPicked ? t('export.pickAll') : t('export.pickNone'))),
           h('button', { type: 'button', className: 'dsm-btn', disabled: props.busy || !picked.length || !outDir.trim(), onClick: function () { props.onSubmit(picked, outDir.trim()) } }, props.busy ? t('export.busy') : t('export.submit'))),
-        picking ? h(DirPickerModal, { key: 'dir', title: t('export.pickDir'), initial: outDir, closeLabel: t('btn.close'), onClose: function () { setPicking(false) }, onPick: function (p) { setOutDir(p); setPicking(false) } }) : null)
+        picking ? h(DirPickerModal, { t: t, key: 'dir', title: t('export.pickDir'), initial: outDir, closeLabel: t('btn.close'), onClose: function () { setPicking(false) }, onPick: function (p) { setOutDir(p); setPicking(false) } }) : null)
     }
 
     /**
@@ -223,6 +223,7 @@
     // 标准浏览器不暴露所选文件夹的绝对路径（File.path 仅 Electron 可用），故不走
     // webkitdirectory，改由宿主端列目录 + 前端目录树完成「选择文件夹」。
     function DirPickerModal(props) {
+      var t = props.t
       var stState = react.useState({ loading: true, error: null, current: '', parent: null, entries: [] })
       var st = stState[0], setSt = stState[1]
       var txState = react.useState(props.initial || '')
@@ -241,7 +242,7 @@
       function goUp() { if (!st.parent) return; setText(st.parent); load(st.parent) }
       function enter(path) { setText(path); load(path) }
       function pick() { var target = String(st.current || '').trim() || String(text || '').trim(); if (target && props.onPick) props.onPick(target) }
-      return h(Modal, { title: props.title || t('dir.title'), closeLabel: props.closeLabel || t('btn.close'), onClose: props.onClose },
+      return h(Modal, { t: t, title: props.title || t('dir.title'), closeLabel: props.closeLabel || t('btn.close'), onClose: props.onClose },
         h("div", { className: "dsm-form" },
           h("label", { className: "dsm-field" },
             h("span", { className: "dsm-label" }, t('dir.currentPath')),

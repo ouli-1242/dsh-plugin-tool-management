@@ -465,7 +465,7 @@
        *   整页会多出一串"盒子里的盒子"，看着更乱（用户裁定 2026-09-19：
        *   「小标题不用在框里」「背景和大背景一样就行」，照「注入」那一块的样子来）。
        */
-      const section = function (title, hint, body, boxed) {
+      const section = function (title, hint, body, boxed = false) {
         return React.createElement('section', { className: 'dsm-compat-section' },
           React.createElement('div', { className: 'dsm-compat-section-head' },
             React.createElement('h3', { className: 'dsm-compat-section-title' }, title),
@@ -481,14 +481,13 @@
       let snapshotContent = null
       let liveContent = null
       /**
-       * 兼容页自己的弹窗外壳。**必须手写 DOM** —— CompatPage 在 `apply` 之外，引用 apply 内的
-       * `Modal` 就是渲染期 ReferenceError、整块面板白屏（2026-09-19 真踩过一次）。
-       * 与「清理旧备份」「访问令牌」两处同一套行为：点遮罩空白关、Esc 关、Tab 圈在框内。
+       * 兼容页自己的弹窗外壳（手写 DOM，保持与「清理旧备份」「访问令牌」两处一致的自定义布局）。
+       * 行为与共享 `Modal` 一致：点遮罩空白关、Esc 关、Tab 圈在框内。
        *
        * @param fixed 固定高度。只给「最近改动」这种**内容长短会变、但希望框不跳**的列表；
        *   表单类（整机迁移）与条数固定的（注入实况）用自适应高度，否则内容少时框里一片空。
        */
-      const compatDialog = function (id, title, content, fixed) {
+      const compatDialog = function (id, title, content, fixed = false) {
         const close = function () { setCompatDialog(''); setBrowse(null) }
         return React.createElement('div', {
           key: id + '-mask', className: 'dsm-mask',

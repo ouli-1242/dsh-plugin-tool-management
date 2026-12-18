@@ -158,11 +158,8 @@
       // 常常挤在几分钟内（本机实测 4 分钟），对回滚几乎没价值、对密钥扩散全是成本。
       // 删除不可逆，所以先拉清单、把"将删几份"摆在按钮上，再让人确认。
       //
-      // ⚠⚠ **CompatPage 在 `apply` 之外**（见本文件顶部与下方弹窗处的说明），所以它
-      // **引用不到 `apply` 内的任何东西** —— 包括 `Modal` 与 `fmtBytes`。引用了就是渲染期
-      // ReferenceError，React 卸载整棵组件树、整个设置面板变空白（2026-09-19 真踩了一次：
-      // 点「清理旧备份」直接白屏）。所以这里的弹窗与体积文案都按本页既有写法手工拼，
-      // 不用 `Modal`。动这段之前先确认那个符号是不是也在 `apply` 里面。
+      // 弹窗与体积文案按本页既有写法手工拼（与共享 Modal 同一套键盘行为），不依赖 `apply`
+      // 作用域的声明；改这里时保持与共享组件的交互一致。
       // 「删除几份」的档位：**每个层级各自选一份数**（用户裁定 2026-09-19）。此前是一组共用的
       // "各删 N 份"，那条口径有个说不圆的地方：两个层级的份数常常不等（本机实测 4 / 5），
       // 两边都够时总数是偶数，份数少的那层先删光、步长就断了 —— 选「各 5 份」得到 9（奇数），
@@ -237,7 +234,7 @@
        *
        * @param patch 与当前状态合并的额外字段。
        */
-      const doBackupClean = function (patch) {
+      const doBackupClean = function (patch = null) {
         if (!backupClean) return
         const delByLevel = backupClean.delByLevel || {}
         setBackupClean(function (cur) {
@@ -358,11 +355,10 @@
               }, t('compat.backups.confirm'))))
           }
         }
-        // 手工拼弹窗（不能用 `Modal`：它在 apply 内，详见上方注释）。结构与 `Modal` 一致 ——
+        // 手工拼弹窗（按本页既有写法）。结构与 `Modal` 一致 ——
         // 遮罩点击关闭 + 头部标题/关闭键 + body + 底部动作行 —— 键盘行为（Esc 关闭 / Tab 焦点
-        // 陷阱）复用模块作用域的那三个函数（20-helpers.js 的「弹窗键盘行为」一节），打开时把焦点交给弹窗自己。
-        // 这里**不**挂令牌提示（`TokenGateNotice` 在 apply 内，引它=白屏）：删除被令牌挡下时
-        // 弹窗自己的错误行会如实显示那句话。
+        // 陷阱）复用共享的弹窗键盘助手，打开时把焦点交给弹窗自己。
+        // 这里**不**挂令牌提示：删除被令牌挡下时弹窗自己的错误行会如实显示那句话。
         backupModal = React.createElement('div', {
           key: 'backup-modal',
           className: 'dsm-mask',

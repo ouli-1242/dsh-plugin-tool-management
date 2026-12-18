@@ -6,8 +6,8 @@
 // 取词三件套（design-plan D25）——改文案前先确认当前处落在哪一支：
 //   * `t`   —— apply 开头「取词服务」段绑定的那份取词（导航标题等**注册期**取值也走它）；
 //              页面组件则经 props 拿到同一份（`pages.t`）。
-//   * `mt`  —— MCP 页专用包装（定义在 apply 内）：模块作用域的 `t` 会被宿主 locale 覆盖，
-//              它每次取值都取最新的那个，所以 MCP 页一律用 `mt`。
+//   * `mt`  —— MCP / 提示词页内部按 `props.t` 构造的取词包装：每次取值都走当前 `t`，
+//              避免在模块加载期固定旧 locale。
 //   * `translateOrFallback(t, key, fallback)` —— 动态键（宿主回传的错误码等）缺失时的兜底文案。
 // 三者共用同一份 DICT：键必须在 zh / en 两侧都存在（`npm run check:i18n` 会拦）。
 window.__ModuleLoader__.load({

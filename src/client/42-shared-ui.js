@@ -203,7 +203,7 @@ function runUndo(entry) {
      * 而是"还差一步"—— 令牌没验过这件事用户自己能解决，而且顶部那条横幅本来就是琥珀色，
      * 两处同一件事不该一个红一个黄。错误色留给真正的失败（`.dsm-error`）。
      */
-    function tokenGateRow(text) {
+    function tokenGateRow(text, t) {
       return h('div', { className: 'dsm-feedback dsm-warning dsm-feedback-row', role: 'alert' },
         h('span', { className: 'dsm-feedback-text' }, text),
         h('button', { type: 'button', className: 'dsm-btn dsm-btn-secondary', onClick: openTokenPanel }, t('token.jump')))
@@ -217,6 +217,7 @@ function runUndo(entry) {
      * 提示的可见性与"哪个页面怎么渲染错误"彻底无关。
      *
      * @param {object} props 组件 props
+     * @param {Function} props.t 取词函数。
      * @param props.pageLevel 页面级那份：**有弹窗打开时让位**给弹窗里那份（否则同一条话
      *   会在弹窗里外各出现一次，弹窗背后那份还被遮罩压暗）。
      */
@@ -224,7 +225,7 @@ function runUndo(entry) {
       var gate = useGateSnapshot()
       if (!gate.text) return null
       if (props && props.pageLevel && gate.modalDepth > 0) return null
-      return tokenGateRow(gate.text)
+      return tokenGateRow(gate.text, props.t)
     }
     /**
      * 「填写令牌」弹窗（用户 2026-10-12 提案：横幅那颗键点开一个弹窗，填对自动关）。
@@ -276,7 +277,7 @@ function runUndo(entry) {
           setErr(t('compat.token.mismatch'))
         }).catch(function (e) { setBusy(false); setErr(errMsg(e)) })
       }
-      return h(Modal, {
+      return h(Modal, { t: t,
         className: 'dsm-modal-sm',
         title: t('token.dialog.title'),
         closeLabel: t('btn.close'),
@@ -583,7 +584,7 @@ function runUndo(entry) {
     function DupNameDialog(props) {
       var t = props.t
       var restore = props.action === 'restore'
-      return h(Modal, {
+      return h(Modal, { t: t,
         key: 'dup-name', className: 'dsm-modal-sm',
         title: t('dup.title', { kind: props.kind }),
         closeLabel: t('btn.close'), onClose: props.onCancel,
@@ -641,7 +642,7 @@ function runUndo(entry) {
         h("div", { className: "dsm-modal-head" },
           h("h3", { className: "dsm-modal-title" }, props.title),
           h(ModalCloseButton, { label: props.closeLabel, onClick: props.onClose })),
-        props.hideGateNotice === true ? null : h(TokenGateNotice, null))
+        props.hideGateNotice === true ? null : h(TokenGateNotice, { t: props.t }))
       return h("div", { className: "dsm-mask", onMouseDown: function (e) { if (e.target === e.currentTarget) props.onClose(); } }, h("div", { ref: ref, tabIndex: -1, className: "dsm-modal" + (props.wide ? " dsm-modal-wide" : "") + (props.className ? " " + props.className : ""), role: "dialog", "aria-modal": "true", onKeyDown: function (e) { if (!handleModalEscape(e, props.onClose)) trapModalFocus(e.currentTarget, e); } }, head, body));
     }
     /**
@@ -791,6 +792,7 @@ function runUndo(entry) {
       return new Promise(function (resolve) {
         // `results` 与 `items` **逐位对齐**（失败位是 null）：回收站恢复要用成功那一条回传的
         // 最终名字来回执（退号恢复时它与回收站里的原名不同），只数成功个数是不够的。
+        /** @type {{ done: number, failed: number, firstErr: any, firstFail: any, results: any[] }} */
         var out = { done: 0, failed: 0, firstErr: null, firstFail: null, results: [] }
         var step = function (i) {
           if (i >= items.length) { resolve(out); return }
