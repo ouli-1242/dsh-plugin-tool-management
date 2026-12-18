@@ -25,7 +25,7 @@
 // **场景段的动作句仍然不加回来**：「上下文注入只给现在是什么」是同一天定下的原则，
 // 不因为多了一条工具就破例（工具描述本来就是写"什么时候该用它"的地方）。
 
-import { candidateNote, effectiveScope, globalUnchangedNote, isolationOffNote, requireGlobalScope, scopeGlobalOnlyDesc, scopeOnlyNote, scopeSessionDesc, sessionLayerOn, sessionScopeOf, text, toolAccessSentence, toolNameList, type ToolDomainDeps } from './deps.js'
+import { candidateNote, effectiveScope, globalUnchangedNote, isolationOffNote, opOf, requireGlobalScope, scopeGlobalOnlyDesc, scopeOnlyNote, scopeSessionDesc, sessionLayerOn, sessionScopeOf, text, toolAccessSentence, toolNameList, type ToolDomainDeps } from './deps.js'
 import { FACTORY_TOOL_TABLE_PRESET } from './table.js'
 
 /** 场景工具域要的宿主能力：场景记录、联动与档案。 */
@@ -202,7 +202,7 @@ function agentsMdNote(sync: any, action?: string): string {
  */
 async function sceneCandidates(deps: SceneToolDeps): Promise<string> {
   const note = await candidateNote(async () => {
-    const r: any = await deps.rulesOps['rules-list']({})
+    const r: any = await opOf(deps.rulesOps, 'rules-list')({})
     return r && r.ok !== false ? (r.scenes || []).map((s: any) => String(s.name)) : []
   }, 'scenes')
   return note !== '' ? note : ' — the names are in the "Current scene" reminder.'
@@ -229,7 +229,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
       const scoped = sessionScopeOf(deps, exec && exec.agent)
       const pinned = scoped?.scope?.scene
       const detachedHere = scoped?.scope?.detached === true
-      const r: any = await deps.rulesOps['rules-list']({})
+      const r: any = await opOf(deps.rulesOps, 'rules-list')({})
       if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to read scenes')
       // 档案与「已进入哪个场景」要额外读一次（纯读盘，`scene-mode-get`）。
       // 读不到**不阻断**清单：场景行退化成只有名字与启用状态，而不是让整条工具失败 ——
@@ -239,7 +239,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
       let archives: Record<string, any> | null = {}
       let entered: string | null = null
       try {
-        const a: any = await deps.archiveOps['scene-mode-get']({})
+        const a: any = await opOf(deps.archiveOps, 'scene-mode-get')({})
         if (a && a.ok !== false) {
           archives = a.archives && typeof a.archives === 'object' ? a.archives : {}
           entered = a.mode && a.mode.scene ? String(a.mode.scene) : null
@@ -344,14 +344,14 @@ export function buildSceneTools(deps: SceneToolDeps): void {
       // 读不到不算失败 —— 下面 `scene-mode-set` 自己会校验场景是否存在。
       let before: string | null = null
       try {
-        const g: any = await deps.archiveOps['scene-mode-get']({})
+        const g: any = await opOf(deps.archiveOps, 'scene-mode-get')({})
         if (g && g.ok !== false) before = g.mode && g.mode.scene ? String(g.mode.scene) : null
       } catch { /* 见上 */ }
 
       // 两轴齐动，与界面「进入场景」/「退出模式」逐字同一条路径（45-scenes.js 的 enterMode /
       // exitMode）：`scene-mode-set` 只动运行时快照与 mode 位，**启用集合**由
       // `rules-set-active` 写。少调后者，记忆与提示词仍按旧场景注入 —— 而运行时看起来已经切了。
-      const mode: any = await deps.archiveOps['scene-mode-set']({ scene: action === 'enter' ? scene : null })
+      const mode: any = await opOf(deps.archiveOps, 'scene-mode-set')({ scene: action === 'enter' ? scene : null })
       if (!mode || mode.ok === false) throw new Error((mode && mode.error) || (action === 'enter' ? 'failed to enter the scene: ' + scene : 'failed to exit the scene'))
       const act: any = await deps.sceneActivate({ scenes: action === 'enter' ? [scene] : [] })
       if (!act || act.ok === false) {
@@ -495,7 +495,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
       if (args.label !== undefined) { payload.label = String(args.label); touchedRecord.push('label') }
       if (args.description !== undefined) { payload.description = String(args.description); touchedRecord.push('description') }
       if (args.prompt !== undefined) { payload.prompt = String(args.prompt); touchedRecord.push('prompt') }
-      const created: any = await deps.rulesOps['rules-create-scene'](payload)
+      const created: any = await opOf(deps.rulesOps, 'rules-create-scene')(payload)
       if (!created || created.ok === false) throw new Error((created && created.error) || 'failed to save the scene')
 
       // ② `prompt` 的解绑只能走 `rules-update-scene`：`rules-create-scene` 的 upsert 分支把
@@ -503,7 +503,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
       const clearPrompt = args.prompt !== undefined && String(args.prompt).trim() === ''
       let clearWarn = ''
       if (clearPrompt) {
-        const u: any = await deps.rulesOps['rules-update-scene']({ name: scene, prompt: '' })
+        const u: any = await opOf(deps.rulesOps, 'rules-update-scene')({ name: scene, prompt: '' })
         if (!u || u.ok === false) {
           // 主路径已成功、解绑没写上：如实报，别让回执假装绑定已经没了。
           clearWarn = '\nWARN: the unbind was not written (' + ((u && u.error) || 'unknown error') + '); the old binding still applies'
@@ -595,7 +595,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
 
       // 场景得先在（档案挂在场景上）。用 upsert 建出来：模型为了写档案先建一次场景是
       // 一次白跑，而档案那条路自己建不出场景记录。
-      const ensured: any = await deps.rulesOps['rules-create-scene']({ name: scene })
+      const ensured: any = await opOf(deps.rulesOps, 'rules-create-scene')({ name: scene })
       if (!ensured || ensured.ok === false) throw new Error((ensured && ensured.error) || 'failed to save the scene')
 
       // 三种「设置」方向 + 一种「解绑」：
@@ -619,7 +619,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
       let before: any = {}
       let beforeKnown = false
       if (mustWriteArchive || unbindToolTable) {
-        const cur: any = await deps.archiveOps['scene-mode-get']({})
+        const cur: any = await opOf(deps.archiveOps, 'scene-mode-get')({})
         if (!cur || cur.ok === false) {
           if (mustWriteArchive) throw new Error((cur && cur.error) || 'failed to read the scene archive')
         } else {
@@ -629,7 +629,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
       }
       let clearWarn = ''
       if (unbindToolTable) {
-        const u: any = await deps.rulesOps['rules-update-scene']({ name: scene, toolTablePreset: '' })
+        const u: any = await opOf(deps.rulesOps, 'rules-update-scene')({ name: scene, toolTablePreset: '' })
         if (!u || u.ok === false) {
           clearWarn = '\nWARN: the unbind was not written (' + ((u && u.error) || 'unknown error') + '); the old binding still applies'
         }
@@ -653,7 +653,7 @@ export function buildSceneTools(deps: SceneToolDeps): void {
         if (unbindToolTable) delete archive.toolTablePreset
         if (setToolTable) archive.toolTablePreset = String(args.toolTablePreset).trim()
         if (setQuickPrompts) archive.quickPrompts = quickPromptIds(args.quickPrompts)
-        const r: any = await deps.archiveOps['scene-archive-save']({ scene, archive })
+        const r: any = await opOf(deps.archiveOps, 'scene-archive-save')({ scene, archive })
         if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to save the scene archive')
         // 回执必须回显**这一次替换挤掉了什么**。整段替换本身是对的（省略的段不填回就会被
         // 静默清掉，所以"模型给什么就是什么"），但"给出去的段盖掉了原来的勾选"是**静默**的

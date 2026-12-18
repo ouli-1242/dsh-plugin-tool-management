@@ -350,7 +350,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
   function disabledToolNames(map: Record<string, string[]>): string[] {
     const out: string[] = []
     for (const serverName of Object.keys(map)) {
-      for (const tool of map[serverName]) out.push(MCP_TOOL_PREFIX + serverName + '__' + tool)
+      for (const tool of map[serverName] ?? []) out.push(MCP_TOOL_PREFIX + serverName + '__' + tool)
     }
     return out
   }
@@ -431,7 +431,7 @@ export function createToolVisibility(deps: ToolVisibilityDeps): ToolVisibility {
         return description ? { name: tool.name, description } : { name: tool.name }
       }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       const same = next.length === prev.length
-        && next.every((t, i) => t.name === prev[i].name && (t.description || '') === (prev[i].description || ''))
+        && next.every((t, i) => { const p = prev[i]; return p !== undefined && t.name === p.name && (t.description || '') === (p.description || '') })
       if (!same) changed = true
       known[server] = next
     }

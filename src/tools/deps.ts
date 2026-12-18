@@ -15,6 +15,18 @@ export function text(value: string): TextPart {
 }
 
 /**
+ * 从 op 表里按名字取一条 op。
+ *
+ * op 表是 `Record<string, fn>`，严格索引下每次取值都可能是 undefined；实际表由装配层
+ * 一次构造完整。这里收口成显式查找：真缺 op 时报出名字，而不是抛 `is not a function`。
+ */
+export function opOf(table: Record<string, (args: any) => Promise<any>>, name: string): (args: any) => Promise<any> {
+  const op = table[name]
+  if (typeof op !== 'function') throw new Error('missing op: ' + name + ' (the plugin is only partly assembled)')
+  return op
+}
+
+/**
  * 名单渲染：超过 `TOOL_NAME_LIST_CAP` 项就截断，并把总数写在后面（"…(N total)"）。
  *
  * 为什么两个地方都要它：`scene_manager_list` 用它列档案，`scene_manager_save` 用它
@@ -220,7 +232,7 @@ export async function locateSkillRoot(
   if (wanted === '') return empty
   let state: any
   try {
-    state = await skillsOps['skill-state']({})
+    state = await opOf(skillsOps, 'skill-state')({})
   } catch {
     return { ok: false, root: null, canonical: null, roots: [], matches: [], names: [] }
   }

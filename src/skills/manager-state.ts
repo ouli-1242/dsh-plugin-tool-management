@@ -356,6 +356,7 @@ export async function scanDeduplicatedRoots(
         left.root.rank - right.root.rank,
     );
     const winner = group[0];
+    if (winner === undefined) continue;
     winner.entry.providerRank = Math.min(
       ...group.map((item) => item.root.rank),
     );
@@ -517,12 +518,10 @@ export function normalizeManagerState(value: ManagerStateDocument): ManagerState
   for (const root of roots) {
     // 默认来源不接收 sources 标志：旧版本写过的 `sources.hub = false` 在这里被丢弃，
     // 于是「曾经把 hub 停用掉」的用户升级后自动回到必须读取的状态（技能不丢，只是策略位作废）。
-    if (
-      !isDefaultSkillSource(root.key) &&
-      value.sources &&
-      typeof value.sources[root.key] === "boolean"
-    )
-      normalized.sources[root.key] = value.sources[root.key];
+    if (!isDefaultSkillSource(root.key) && value.sources) {
+      const enabled = value.sources[root.key];
+      if (typeof enabled === "boolean") normalized.sources[root.key] = enabled;
+    }
     const list = value.disabledSkills && value.disabledSkills[root.key];
     if (Array.isArray(list))
       normalized.disabledSkills[root.key] = [
@@ -660,7 +659,7 @@ function cloneManagerState(state: ManagerState): ManagerState {
     const out: Record<string, string[]> = {};
     for (const key of Object.keys(map || {})) {
       const list = map[key];
-      out[key] = Array.isArray(list) ? [...list] : list;
+      out[key] = Array.isArray(list) ? [...list] : [];
     }
     return out;
   };
@@ -860,6 +859,7 @@ export function markWinners(
     canonicalName,
     [winner, ...shadowed],
   ] of groupLoadableSkillsByName(items, preferred)) {
+    if (winner === undefined) continue;
     winners.set(canonicalName, winner);
     // `preferred` = 「这份显式选择**记录在案**且它确实赢了同名之争」，**不等于它正在生效**：
     // 首选来源自己停用时它照样赢（停用不参与选赢家），此时 `view.enabled === false`，
@@ -1017,12 +1017,14 @@ export async function state(
         diagnostics: e.diagnostics,
         path: e.docPath,
       });
+      const view = skills[skills.length - 1];
+      if (view === undefined) continue;
       all.push({
         root,
         entry: e,
         managerEnabled,
         policy,
-        view: skills[skills.length - 1],
+        view,
       });
     }
     result.roots.push({

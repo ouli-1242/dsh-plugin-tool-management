@@ -21,7 +21,7 @@
 
 import type { ScopeFlagDomain } from '../scope/scope-overrides.js'
 import {
-  candidateNote, globalActionNote, locateSkillRoot, requireGlobalScope, scopeGlobalOnlyDesc, sessionLayerOn, text,
+  candidateNote, globalActionNote, locateSkillRoot, opOf, requireGlobalScope, scopeGlobalOnlyDesc, sessionLayerOn, text,
   toolOrNeutral, type ToolDomainDeps,
 } from './deps.js'
 
@@ -230,7 +230,7 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
    */
   const isMemoryId: MemoryIdProbe = async (id) => {
     try {
-      const r: any = await mem['rules-list']({})
+      const r: any = await opOf(mem, 'rules-list')({})
       if (!r || r.ok === false) return false
       return (r.rules || []).some((x: any) => String(x.id) === id)
     } catch { return false }
@@ -238,10 +238,10 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
 
   const memoryCfg: RemoveCfg = {
     noun: 'memory', label: 'memory', domain: 'memory',
-    trash: (a) => mem['rules-remove']({ id: String(a.id || '') }),
-    restore: (a) => mem['rules-restore']({ trashId: String(a.id || '') }),
+    trash: (a) => opOf(mem, 'rules-remove')({ id: String(a.id || '') }),
+    restore: (a) => opOf(mem, 'rules-restore')({ trashId: String(a.id || '') }),
     list: async () => {
-      const r: any = await mem['rules-trash-list']({})
+      const r: any = await opOf(mem, 'rules-trash-list')({})
       if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to read the trash')
       return (r.entries || []).map((e: any) => ({ id: String(e.trashId), name: String(e.name), deletedAt: e.deletedAt }))
     },
@@ -250,7 +250,7 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
       neutral: ' — the ids are the lines in the "Current memories" reminder.',
       label: 'memory ids',
       list: async () => {
-        const r: any = await mem['rules-list']({})
+        const r: any = await opOf(mem, 'rules-list')({})
         return r && r.ok !== false ? (r.rules || []).map((x: any) => String(x.id)) : []
       },
     },
@@ -264,12 +264,12 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
       const name = String((a && a.id) || '')
       const explicit = String((a && a.root) || '').trim()
       const root = explicit !== '' ? explicit : ((await locateSkillRoot(sk, name)).root || 'dsh')
-      return sk['skill-delete']({ root, name })
+      return opOf(sk, 'skill-delete')({ root, name })
     },
-    restore: (a) => sk['skill-trash-restore']({ id: String(a.id || '') }),
+    restore: (a) => opOf(sk, 'skill-trash-restore')({ id: String(a.id || '') }),
     // 技能没有独立的回收站列表 op：它挂在 `skill-state` 的 `data.trash` 上（界面同一条来源）。
     list: async () => {
-      const r: any = await sk['skill-state']({})
+      const r: any = await opOf(sk, 'skill-state')({})
       if (!r || r.ok === false) throw new Error((r && r.error) || 'skill-state failed')
       return (((r.data && r.data.trash) || []) as any[]).map((e: any) => ({ id: String(e.id), name: String(e.name), deletedAt: e.deletedAt }))
     },
@@ -278,7 +278,7 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
       neutral: ' — the names are in the "Current skills" reminder.',
       label: 'skills',
       list: async () => {
-        const r: any = await sk['skill-state']({})
+        const r: any = await opOf(sk, 'skill-state')({})
         const names: string[] = []
         for (const root of (r && r.ok !== false && r.data && r.data.roots) || []) {
           for (const skill of root.skills || []) {
@@ -292,10 +292,10 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
   }
   const subagentCfg: RemoveCfg = {
     noun: 'persona', label: 'persona', domain: 'subagents',
-    trash: (a) => sub['subagent-delete']({ name: String(a.id || '') }),
-    restore: (a) => sub['subagent-trash-restore']({ id: String(a.id || '') }),
+    trash: (a) => opOf(sub, 'subagent-delete')({ name: String(a.id || '') }),
+    restore: (a) => opOf(sub, 'subagent-trash-restore')({ id: String(a.id || '') }),
     list: async () => {
-      const r: any = await sub['subagent-trash-list']({})
+      const r: any = await opOf(sub, 'subagent-trash-list')({})
       if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to read the trash')
       return (r.trash || []).map((e: any) => ({ id: String(e.id), name: String(e.name), deletedAt: e.deletedAt }))
     },
@@ -304,17 +304,17 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
       neutral: ' — the names are in the "Current subagents" reminder.',
       label: 'personas',
       list: async () => {
-        const r: any = await sub['subagent-list']({})
+        const r: any = await opOf(sub, 'subagent-list')({})
         return r && r.ok !== false ? (r.subagents || []).map((p: any) => String(p.name)) : []
       },
     },
   }
   const promptCfg: RemoveCfg = {
     noun: 'preset', label: 'preset',
-    trash: (a) => pr['agentsmd-remove']({ id: String(a.id || '') }),
-    restore: (a) => pr['agentsmd-trash-restore']({ id: String(a.id || '') }),
+    trash: (a) => opOf(pr, 'agentsmd-remove')({ id: String(a.id || '') }),
+    restore: (a) => opOf(pr, 'agentsmd-trash-restore')({ id: String(a.id || '') }),
     list: async () => {
-      const r: any = await pr['agentsmd-trash-list']({})
+      const r: any = await opOf(pr, 'agentsmd-trash-list')({})
       if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to read the trash')
       const arr = Array.isArray(r) ? r : (r.presets || r.trash || r.entries || [])
       return arr.map((e: any) => ({ id: String(e.id), name: String(e.name || e.id), deletedAt: e.deletedAt }))
@@ -324,7 +324,7 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
       neutral: ' — the one in effect is named in the "Current prompt" reminder.',
       label: 'presets',
       list: async () => {
-        const r: any = await pr['agentsmd-list']({})
+        const r: any = await opOf(pr, 'agentsmd-list')({})
         return r && r.ok !== false ? (r.presets || []).map((p: any) => String(p.id)) : []
       },
     },
@@ -334,9 +334,9 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
     // 删场景走 handlers 里那份（`withAgentsMdSync` 包过）：直调 `memoriesService.ops` 会漏掉
     // 「场景绑的预设曾写进 AGENTS.md，删了要跟着处理」那一步。
     trash: (a) => deps.sceneRemove({ name: String(a.id || '') }),
-    restore: (a) => sc['scene-trash-restore']({ id: String(a.id || '') }),
+    restore: (a) => opOf(sc, 'scene-trash-restore')({ id: String(a.id || '') }),
     list: async () => {
-      const r: any = await sc['scene-trash-list']({})
+      const r: any = await opOf(sc, 'scene-trash-list')({})
       if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to read the trash')
       return (r.trash || []).map((e: any) => ({ id: String(e.id), name: String(e.name), deletedAt: e.deletedAt }))
     },
@@ -345,7 +345,7 @@ export function buildRemoveTools(deps: RemoveToolDeps): void {
       neutral: ' — the names are in the "Current scene" reminder.',
       label: 'scenes',
       list: async () => {
-        const r: any = await sc['rules-list']({})
+        const r: any = await opOf(sc, 'rules-list')({})
         return r && r.ok !== false ? (r.scenes || []).map((s: any) => String(s.name)) : []
       },
     },

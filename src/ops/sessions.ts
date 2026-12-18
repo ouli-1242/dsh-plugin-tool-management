@@ -102,7 +102,7 @@ async function xdgDesktopDir(): Promise<string | undefined> {
     const text = await readFile(join(base, 'user-dirs.dirs'), 'utf8')
     const m = /^\s*XDG_DESKTOP_DIR\s*=\s*"([^"]*)"/m.exec(text)
     if (!m) return undefined
-    const raw = m[1].replace(/^\$HOME(?=[\\/]|$)/, homedir()).replace(/^~(?=[\\/]|$)/, homedir())
+    const raw = (m[1] ?? '').replace(/^\$HOME(?=[\\/]|$)/, homedir()).replace(/^~(?=[\\/]|$)/, homedir())
     return raw && (raw.startsWith('/') || /^[A-Za-z]:[\\/]/.test(raw)) ? raw : undefined
   } catch { return undefined }
 }

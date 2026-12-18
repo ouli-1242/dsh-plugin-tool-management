@@ -67,7 +67,9 @@ async function computeProviderCandidates(
   // 与管理页 markWinners 同一个 preferred 表、同一个分组函数 —— 界面与模型必须挑同一个赢家。
   const preferredSkills = policyResult.state.preferredSkills || null;
   for (const group of groupLoadableSkillsByName(items, preferredSkills).values()) {
-    const { root, entry } = group[0];
+    const winner = group[0];
+    if (winner === undefined) continue;
+    const { root, entry } = winner;
     const project = root.scope === "project";
     const policyOnly = root.mutable;
     const policy = effectiveSkillPolicy(policyResult, root, entry);

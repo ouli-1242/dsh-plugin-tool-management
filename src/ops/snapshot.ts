@@ -230,7 +230,7 @@ export function createSnapshotOps(deps: SnapshotOpsDeps): Record<string, (args: 
       [D_QUICK]: deps.quickPromptsDir(),
     }
     for (const kind of FILE_DOMAINS) {
-      const files = await walk(roots[kind])
+      const files = await walk(roots[kind] ?? '')
       if (files.length) {
         const bundle: Record<string, Uint8Array> = {}
         for (const f of files) {
@@ -325,12 +325,13 @@ export function createSnapshotOps(deps: SnapshotOpsDeps): Record<string, (args: 
     if (files[F_MCP]) {
       let rows: any[] = []
       try { rows = (JSON.parse(await readFile(files[F_MCP], 'utf8')).rows) || [] } catch (e) { notes.push('mcp.json 读不动：' + deps.message(e)) }
-      domains.push({ domain: 'mcp', count: rows.length, clashes: rows.filter((r) => current.mcp.indexOf(String(r.serverName || '')) >= 0).length })
+      domains.push({ domain: 'mcp', count: rows.length, clashes: rows.filter((r) => (current.mcp ?? []).indexOf(String(r.serverName || '')) >= 0).length })
     }
     for (const kind of FILE_DOMAINS) {
-      if (files[zipKey(kind)]) {
+      const zipFile = files[zipKey(kind)]
+      if (zipFile) {
         try {
-          const zipBytes = new Uint8Array(await readFile(files[zipKey(kind)]))
+          const zipBytes = new Uint8Array(await readFile(zipFile))
           const limited = unzipLimited(zipBytes, {
             maxEntries: MAX_IMPORT_ENTRIES,
             maxEntryBytes: MAX_IMPORT_ENTRY_BYTES,
@@ -343,11 +344,11 @@ export function createSnapshotOps(deps: SnapshotOpsDeps): Record<string, (args: 
           const entries = Object.keys(limited.entries)
           // 重名按"顶层条目名"比：人设是扁平文件（`<名>.md`），扩展名不算名字的一部分。
           const stripExt = kind === D_SUBAGENTS ? (n: string) => n.replace(/\.[^.]+$/, '') : (n: string) => n
-          const top = [...new Set(entries.map((p) => stripExt(p.split('/')[0])))]
+          const top = [...new Set(entries.map((p) => stripExt(p.split('/')[0] ?? p)))]
           domains.push({
             domain: kind,
             count: entries.length,
-            clashes: top.filter((n) => current[kind].indexOf(n) >= 0).length,
+            clashes: top.filter((n) => (current[kind] ?? []).indexOf(n) >= 0).length,
           })
         } catch (e) { notes.push(kind + ' 的 zip 读不动：' + deps.message(e)) }
       } else domains.push({ domain: kind, count: 0, clashes: 0 })
@@ -356,7 +357,7 @@ export function createSnapshotOps(deps: SnapshotOpsDeps): Record<string, (args: 
       try {
         const parsed = JSON.parse(await readFile(files[F_SCENES], 'utf8'))
         const names = Object.keys(parsed.archives || {})
-        domains.push({ domain: 'scenes', count: names.length, clashes: names.filter((n) => current.scenes.indexOf(n) >= 0).length })
+        domains.push({ domain: 'scenes', count: names.length, clashes: names.filter((n) => (current.scenes ?? []).indexOf(n) >= 0).length })
       } catch (e) { notes.push('scenes.json 读不动：' + deps.message(e)) }
     }
     if (files[F_SETTINGS]) domains.push({ domain: 'settings', count: 1, clashes: 1 })
@@ -472,9 +473,11 @@ export function createSnapshotOps(deps: SnapshotOpsDeps): Record<string, (args: 
       for (const [rel, bytes] of Object.entries(entries)) {
         const parts = rel.split('/')
         if (parts.length !== 2) { skipped += 1; continue }
+        const [dirName, fileName] = parts
+        if (dirName === undefined || fileName === undefined) { skipped += 1; continue }
         const text = Buffer.from(bytes).toString('utf8')
-        if (parts[1] === docName) bodies[parts[0]] = text
-        else if (parts[1] === 'meta.json') { try { metas[parts[0]] = JSON.parse(text) } catch { /* 描述丢了不影响正文导入 */ } }
+        if (fileName === docName) bodies[dirName] = text
+        else if (fileName === 'meta.json') { try { metas[dirName] = JSON.parse(text) } catch { /* 描述丢了不影响正文导入 */ } }
       }
       let imported = 0
       for (const id of Object.keys(bodies)) {
@@ -518,8 +521,9 @@ export function createSnapshotOps(deps: SnapshotOpsDeps): Record<string, (args: 
       let imported = 0
       const reasons: string[] = limited.problems.map((p) => `${p.name}：${p.reason}`)
       for (const scene of Object.keys(byScene)) {
-        const res = await deps.invokeOp('rules-import', { scene, files: byScene[scene] })
-        if (!res || res.ok === false) { skipped += byScene[scene].length; continue }
+        const sceneFiles = byScene[scene] ?? []
+        const res = await deps.invokeOp('rules-import', { scene, files: sceneFiles })
+        if (!res || res.ok === false) { skipped += sceneFiles.length; continue }
         const data = res.data || res
         imported += (data.imported || []).length
         const skippedRows = Array.isArray(data.skipped) ? data.skipped : []

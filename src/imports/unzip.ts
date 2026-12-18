@@ -160,7 +160,7 @@ export function unzipLimited(
 
 /** 把若干块拼成一段（只有一块时直接返回，省一次拷贝）。 */
 function concatChunks(chunks: Uint8Array[], size: number): Uint8Array {
-  if (chunks.length === 1) return chunks[0]
+  if (chunks.length === 1) return chunks[0] ?? new Uint8Array(0)
   const out = new Uint8Array(size)
   let at = 0
   for (const chunk of chunks) {

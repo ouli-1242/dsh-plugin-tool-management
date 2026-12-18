@@ -169,6 +169,7 @@ import { buildSceneTools } from './tools/scene.js'
 import { buildSubagentTools } from './tools/subagent.js'
 import { buildControlTools } from './tools/control.js'
 import { buildLinkageTools } from './tools/linkage.js'
+import { opOf } from './tools/deps.js'
 import { ARG_CONDITIONAL_CONFIRM_TOOLS, argConditionalConfirmReason, isMustAskConfirm } from './confirm-gate.js'
 import { createScenePromptSync } from './scene-prompt-sync.js'
 import { extractExportTurns, serializeTranscript } from './exports/transcript.js'
@@ -324,7 +325,7 @@ export default {
       async run() {
         await reconcileMcpRestart({
           isRowDisabled: (id, level) => mcp.isRowDisabledPublic(id, level),
-          setRowEnabled: (id, level, enabled) => mcp.ops['mcpm-set-enabled']({ id, level, enabled }),
+          setRowEnabled: (id, level, enabled) => opOf(mcp.ops, 'mcpm-set-enabled')({ id, level, enabled }),
           backupDir: () => hubBackupDir(),
           readBackup: (abs) => readPatch(abs),
           effectiveDisabledIn: (content, id) => mcp.effectiveDisabledIn(content, id),
@@ -571,7 +572,7 @@ export default {
      * 场景引擎、技能目录）只读 `enabled` / `roots`，走包装版等于每读一次清单多做一次租约扫描
      * —— 斜杠菜单一次下钻能叠出好几份，正是「切到某个域要等很久」的一截。
      */
-    const rawSkillState = skillsService.ops['skill-state']
+    const rawSkillState = opOf(skillsService.ops, 'skill-state')
     // 技能清单的每个来源带上意图三态 + 租约计数（面板与模型工具读同一份）。
     // 包在 service 的 op 上而不是 HTTP 层：`skill_manager_list` 也直调这条 op ——
     // 只包一层的话，模型看到的"来源开着"会是租约拉起后的运行态，而用户看的是意图。
@@ -580,16 +581,16 @@ export default {
     // 与 MCP / 来源同一条：全局开关写的是**意图**，运行态由对账器维持 `意图 ∪ 租约`。
     // 原始 op 留出来给对账器与场景引擎直接落运行态 —— 包过一层的那条会再写一次意图、
     // 再排一次对账，自己跟自己打转。
-    const rawSkillEnable = skillsService.ops['skill-enable']
-    const rawSkillDisable = skillsService.ops['skill-disable']
-    const rawSkillSetAll = skillsService.ops['skill-set-all']
+    const rawSkillEnable = opOf(skillsService.ops, 'skill-enable')
+    const rawSkillDisable = opOf(skillsService.ops, 'skill-disable')
+    const rawSkillSetAll = opOf(skillsService.ops, 'skill-set-all')
     /**
      * 来源启停的**原始** op：包装层会在每次写后刷一遍技能目录，场景批量应用时
      * 一域要拨好几条 —— 逐条各刷一遍等于把每个会话的目录扫好几轮。这里绕过包装，
      * 由调用方在整批落地后统一刷一次（见 `applySkillSourceSwitches` 的末尾）。
      */
-    const rawSkillSourceEnable = skillsService.ops['skill-source-enable']
-    const rawSkillSourceDisable = skillsService.ops['skill-source-disable']
+    const rawSkillSourceEnable = opOf(skillsService.ops, 'skill-source-enable')
+    const rawSkillSourceDisable = opOf(skillsService.ops, 'skill-source-disable')
     /**
      * 把启停入参（`root` + 目录名或声明名）换成意图 / 覆盖那套键 `<root>/<声明名>`。
      *
@@ -1674,7 +1675,7 @@ export default {
           // 不真停：连接是进程级的，停了那个会话当轮就没有工具。意图已经写成 off，
           // 运行态留给对账维持开（并只对认领者可见）。
           if (!s.enabled && name !== undefined && (mcpLeasesSync.has(name) || !mcpClaims.readable || mcpClaims.claimed.has(name))) continue
-          const r: any = await mcp.ops['mcpm-set-enabled']({ id: s.id, level: s.level, enabled: s.enabled })
+          const r: any = await opOf(mcp.ops, 'mcpm-set-enabled')({ id: s.id, level: s.level, enabled: s.enabled })
           if (r && r.ok === false) throw new Error(`MCP 服务器 ${s.id} ${s.enabled ? '启用' : '停用'}失败：${r.error}`)
         }
         // 排一轮对账：把被跳过的租约补回来（若开关期间认领变了），并采纳外部改动。
@@ -1779,7 +1780,7 @@ export default {
         }
       },
       sceneExists: async (name) => {
-        const r: any = await memoriesService.ops['rules-list']({})
+        const r: any = await opOf(memoriesService.ops, 'rules-list')({})
         return !!(r && r.ok !== false && (r.scenes || []).some((s: any) => s.name === name))
       },
       // 人设名全集（保存 subagents 段时校验并报 stale，与 mcp/skills 两段同口径）。
@@ -1814,7 +1815,7 @@ export default {
       },
       // 记忆 id 全集。引擎已不消费（memories 段 P5 起废弃），实现保留以维持接口形状。
       knownMemoryIds: async () => {
-        const r: any = await memoriesService.ops['rules-list']({})
+        const r: any = await opOf(memoriesService.ops, 'rules-list')({})
         return new Set<string>(((r && r.rules) || []).filter((x: any) => !x.shadowed).map((x: any) => String(x.id)))
       },
     })
@@ -1843,7 +1844,7 @@ export default {
         return bound === undefined ? [] : [bound]
       }
       const slice = await memoriesService.readArchiveSlice()
-      const r: any = await memoriesService.ops['rules-list']({})
+      const r: any = await opOf(memoriesService.ops, 'rules-list')({})
       if (!r || r.ok === false) return []
       return (r.scenes || [])
         .filter((s: any) => s.active)
@@ -2514,7 +2515,7 @@ export default {
       async run() {
         let known: Set<string>
         try {
-          const r: any = await memoriesService.ops['rules-list']({})
+          const r: any = await opOf(memoriesService.ops, 'rules-list')({})
           if (!r || r.ok === false) return
           known = new Set((r.scenes || []).map((s: any) => String((s && s.name) || '')).filter((name: string) => name !== ''))
         } catch { return }
@@ -2544,7 +2545,7 @@ export default {
       config,
       memories: {
         list: async () => {
-          const res: any = await memoriesService.ops['rules-trash-list']({})
+          const res: any = await opOf(memoriesService.ops, 'rules-trash-list')({})
           const entries: any[] = res && Array.isArray(res.entries) ? res.entries : []
           return entries
             .map((e) => ({
@@ -2556,7 +2557,7 @@ export default {
             // 「永久删除」那一步才失败。
             .filter((e) => e.id !== '')
         },
-        purge: (id) => memoriesService.ops['rules-trash-remove']({ trashId: id }),
+        purge: (id) => opOf(memoriesService.ops, 'rules-trash-remove')({ trashId: id }),
       },
     })
 
@@ -2596,7 +2597,7 @@ export default {
       if (driver) {
         const target = String(id ?? '').trim()
         if (driver.presetId !== target) {
-          const rebound: any = await memoriesService.ops['rules-update-scene']({ name: driver.scene, prompt: target })
+          const rebound: any = await opOf(memoriesService.ops, 'rules-update-scene')({ name: driver.scene, prompt: target })
           if (!rebound || rebound.ok === false) {
             return {
               ok: false,
@@ -2763,8 +2764,8 @@ export default {
       // 显式转发而不是整表传入：这两个 op 名字写死在这里，rules 域哪天改名会立刻红，
       // 不会静默变成 undefined 调用。
       rulesOps: {
-        'rules-list': (args: any) => memoriesService.ops['rules-list'](args),
-        'rules-rebind-prompt': (args: any) => memoriesService.ops['rules-rebind-prompt'](args),
+        'rules-list': (args: any) => opOf(memoriesService.ops, 'rules-list')(args),
+        'rules-rebind-prompt': (args: any) => opOf(memoriesService.ops, 'rules-rebind-prompt')(args),
       },
       applyPresetGuarded,
       withAgentsMdSync,
@@ -2780,7 +2781,7 @@ export default {
     // 读失败只让**那一域**空着：空着 = "全局没有开着的项"，覆盖因此**不会被判成同值而清掉**
     // —— 宁可多留一条覆盖，也不能因为一次读盘失败把用户的设置静默删掉。
     async function scopeGlobalSnapshot(): Promise<ScopeGlobalSnapshot> {
-      const flags: Record<string, Record<string, boolean>> = { skills: {}, subagents: {}, memory: {}, quickPrompts: {}, mcp: {}, mcpTools: {}, skillSources: {} }
+      const flags: Record<ScopeFlagDomain, Record<string, boolean>> = { skills: {}, subagents: {}, memory: {}, quickPrompts: {}, mcp: {}, mcpTools: {}, skillSources: {} }
       const unavailable: string[] = []
       let scene: string | null = null
       // 意图：MCP 与技能来源两格的"全局值"现在是**意图**，不是补丁 / 来源状态。
@@ -2795,7 +2796,7 @@ export default {
       const sceneAndMemory = settle('scene', async () => {
         // 两域共用这一次读：**读失败/抛异常时两域都要标 unavailable**，否则场景写被拒、
         // 记忆写却按"全局全关"去判同值 —— 一次显式开启会被当场清掉。
-        const r: any = await memoriesService.ops['rules-list']({}).catch((e: unknown) => {
+        const r: any = await opOf(memoriesService.ops, 'rules-list')({}).catch((e: unknown) => {
           unavailable.push('memory')
           throw e
         })
@@ -2848,7 +2849,7 @@ export default {
           }
         }),
         settle('subagents', async () => {
-          const r: any = await subagentService.ops['subagent-list']({})
+          const r: any = await opOf(subagentService.ops, 'subagent-list')({})
           if (!r || r.ok === false) throw new Error('subagent-list failed')
           for (const p of ((r && r.subagents) || [])) {
             if (p && p.name) flags.subagents[String(p.name)] = p.enabled === true
@@ -2944,7 +2945,9 @@ export default {
           const rowById = new Map(rows.map((row) => [row.id, row] as const))
           for (const id of sceneIds) {
             if (archived.has(id)) continue
-            const name = String(overrides.sessions[id].scene)
+            const scopedSession = overrides.sessions[id]
+            if (scopedSession === undefined) continue
+            const name = String(scopedSession.scene)
             sceneLeaseCounts[name] = (sceneLeaseCounts[name] || 0) + 1
             sceneLeases += 1
             // 谁在这个场景里（徽章浮窗逐行列出）：会话键取清单里的标题与工作区；工作区键
@@ -3248,7 +3251,7 @@ export default {
         let okAll = true
         for (const row of byServer.get(decision.key) || []) {
           try {
-            const r: any = await mcp.ops['mcpm-set-enabled']({ id: row.id, level: row.level, enabled: decision.runningNext })
+            const r: any = await opOf(mcp.ops, 'mcpm-set-enabled')({ id: row.id, level: row.level, enabled: decision.runningNext })
             if (!r || r.ok === false) {
               okAll = false
               report.failed.push({ domain: 'mcp', key: decision.key, error: String((r && r.error) || '写补丁失败') })
@@ -3276,7 +3279,7 @@ export default {
         const root = sourceRows.find((row) => row.key === decision.key)
         if (root === undefined || root.defaultSource) continue
         try {
-          const r: any = await skillsService.ops[decision.runningNext ? 'skill-source-enable' : 'skill-source-disable']({ root: decision.key })
+          const r: any = await opOf(skillsService.ops, decision.runningNext ? 'skill-source-enable' : 'skill-source-disable')({ root: decision.key })
           if (r && r.ok === false) {
             report.failed.push({ domain: 'skillSources', key: decision.key, error: String(r.error || '启用 / 停用来源失败') })
             continue
@@ -4170,7 +4173,7 @@ export default {
           skillScan().catch(() => null),
           subagentService.list().catch(() => []),
           quickPromptsService.list().catch(() => null),
-          memoriesService.ops['rules-list']({}).catch(() => null),
+          opOf(memoriesService.ops, 'rules-list')({}).catch(() => null),
           promptsService.list().catch(() => null),
         ])
         const mcpItems: LinkageCatalogItem[] = []
@@ -4355,8 +4358,8 @@ export default {
         // 两步都走 **handlers** 那一份：`scene-archive-save` 在 handlers 上装着冻结闸
         // （`frozenScope: 'self-scene'`），直调 archiveService.ops 会绕过它 ——
         // 那样「把当前状态存成场景」就能覆盖掉一个**锁着的**同名场景的档案。
-        createScene: (args) => handlers['rules-create-scene'](args),
-        saveArchive: (args) => handlers['scene-archive-save'](args),
+        createScene: (args) => opOf(handlers, 'rules-create-scene')(args),
+        saveArchive: (args) => opOf(handlers, 'scene-archive-save')(args),
         captureState: async () => {
           const [disabledTools, serverStates, knownTools, skillStates, personaNames, quickPrompts] = await Promise.all([
             mcp.readDisabledTools(),
@@ -4445,8 +4448,8 @@ export default {
         host: <T>(name: string): T | undefined => ctx.get(name) as T | undefined,
         promptsDir,
         quickPromptsDir,
-        rulesList: (args: any) => memoriesService.ops['rules-list'](args),
-        skillDetail: (args: any) => skillsService.ops['skill-detail'](args),
+        rulesList: (args: any) => opOf(memoriesService.ops, 'rules-list')(args),
+        skillDetail: (args: any) => opOf(skillsService.ops, 'skill-detail')(args),
         extractTurnsFromEvents: extractExportTurns,
         serializeTurns: serializeTranscript,
       }),
@@ -4469,7 +4472,7 @@ export default {
           const slice = await memoriesService.readArchiveSlice()
           return slice.mode && slice.mode.scene ? slice.mode.scene : null
         },
-        sceneModeSet: (args: any) => archiveService.ops['scene-mode-set'](args),
+        sceneModeSet: (args: any) => opOf(archiveService.ops, 'scene-mode-set')(args),
         // 保存前比一次旧绑定：面板每次都带 toolTablePreset，没变就不要重发。
         currentToolTablePreset: async (scene: string) => {
           try { return String(memoriesService.sceneArchiveOf(scene)?.toolTablePreset || '') } catch { return '' }
@@ -4501,13 +4504,13 @@ export default {
           const slice = await memoriesService.readArchiveSlice()
           if (!slice.mode || slice.mode.scene !== scene || value === null) return
           const cur = slice.archives[scene] || {}
-          await archiveService.ops['scene-archive-save']({ scene, archive: { ...cur, quickPrompts: value } })
+          await opOf(archiveService.ops, 'scene-archive-save')({ scene, archive: { ...cur, quickPrompts: value } })
         },
         rulesOps: {
-          'rules-set-active': (args: any) => memoriesService.ops['rules-set-active'](args),
-          'rules-update-scene': (args: any) => memoriesService.ops['rules-update-scene'](args),
-          'rules-create-scene': (args: any) => memoriesService.ops['rules-create-scene'](args),
-          'rules-remove-scene': (args: any) => memoriesService.ops['rules-remove-scene'](args),
+          'rules-set-active': (args: any) => opOf(memoriesService.ops, 'rules-set-active')(args),
+          'rules-update-scene': (args: any) => opOf(memoriesService.ops, 'rules-update-scene')(args),
+          'rules-create-scene': (args: any) => opOf(memoriesService.ops, 'rules-create-scene')(args),
+          'rules-remove-scene': (args: any) => opOf(memoriesService.ops, 'rules-remove-scene')(args),
         },
       }),
       // 场景档案与候选源（ops/scene.ts 提供）：preset-tools / model-candidates / scene-inventory。
@@ -4563,7 +4566,7 @@ export default {
         toolTablePresetHidden,
         toolTableAvailable: () => toolTableSizes,
         sceneExists: async (name) => {
-          const r: any = await memoriesService.ops['rules-list']({})
+          const r: any = await opOf(memoriesService.ops, 'rules-list')({})
           return !!(r && r.ok !== false && (r.scenes || []).some((s: any) => String(s.name) === name))
         },
         // 写会话覆盖 / 意图之后的意图对账：运行态 := 意图 ∪ 租约（见 reconcileScopeResourcesOnce）。
@@ -4581,7 +4584,7 @@ export default {
         // 会话提示词：应用前读一次正文（校验存在性 + 拒绝空预设）
         // scope-get 的预填走同一条解析链（含场景预设 / AGENTS.md 退化）。
         presetContent: async (id) => {
-          const r: any = await promptOps['agentsmd-read']({ id })
+          const r: any = await opOf(promptOps, 'agentsmd-read')({ id })
           return r && r.ok !== false && typeof r.content === 'string' ? String(r.content) : null
         },
         promptTextOf: (sessionId) => sessionPromptTextOf(sessionId),
@@ -4615,9 +4618,9 @@ export default {
         const safe = async <T>(read: () => Promise<T>): Promise<T | null> => {
           try { return await read() } catch { return null }
         }
-        const compat = await safe(async () => handlers['compat-status']({}))
-        const doctor = await safe(async () => handlers['state-doctor']({}))
-        const rules = await safe(async () => memoriesService.ops['rules-list']({}))
+        const compat = await safe(async () => opOf(handlers, 'compat-status')({}))
+        const doctor = await safe(async () => opOf(handlers, 'state-doctor')({}))
+        const rules = await safe(async () => opOf(memoriesService.ops, 'rules-list')({}))
         const presets = await safe(async () => promptsService.list())
         const personas = await safe(async () => subagentService.list())
         const skills = await safe(skillStates)
@@ -4740,7 +4743,7 @@ export default {
     let sceneFacts: { at: number; value: Promise<any> } | null = null
     function readSceneFacts(): Promise<any> {
       if (sceneFacts && Date.now() - sceneFacts.at < SCENE_FACTS_TTL_MS) return sceneFacts.value
-      const value = memoriesService.ops['rules-list']({})
+      const value = opOf(memoriesService.ops, 'rules-list')({})
       // 失败也进缓存（短 TTL）：连续 5 个列表 op 撞同一次故障时，不该把磁盘读放大 5 倍。
       value.catch(() => undefined)
       sceneFacts = { at: Date.now(), value }
@@ -4855,7 +4858,7 @@ export default {
         const loadMemory = (): Promise<{ scene: string | null; flags: Record<string, boolean> }> => {
           if (memoryState === undefined) {
             memoryState = (async () => {
-              const r: any = await memoriesService.ops['rules-list']({})
+              const r: any = await opOf(memoriesService.ops, 'rules-list')({})
               if (!r || r.ok === false) throw new Error('rules-list failed')
               const flags: Record<string, boolean> = {}
               for (const rule of (r.rules || []) as any[]) {
@@ -4870,7 +4873,7 @@ export default {
         const loadSubagents = (): Promise<Record<string, boolean>> => {
           if (subagentFlags === undefined) {
             subagentFlags = (async () => {
-              const r: any = await subagentService.ops['subagent-list']({})
+              const r: any = await opOf(subagentService.ops, 'subagent-list')({})
               if (!r || r.ok === false) throw new Error('subagent-list failed')
               const flags: Record<string, boolean> = {}
               for (const p of (r.subagents || []) as any[]) {
@@ -4973,7 +4976,7 @@ export default {
       }
       let res: any
       try {
-        res = await handlers['scope-get']({ sessionId: layer.sessionId })
+        res = await opOf(handlers, 'scope-get')({ sessionId: layer.sessionId })
       } catch {
         return { isOn: async () => undefined }
       }
@@ -5050,7 +5053,7 @@ export default {
       const name = String((args && args.name) || '')
       if (root === '' || name === '') return []
       const mapped = await skillIntentKeys([{ root, name }])
-      const key = mapped.keys.length === 1 ? mapped.keys[0] : ''
+      const key = mapped.keys.length === 1 ? (mapped.keys[0] ?? '') : ''
       if (key === '') return []
       return await fireLinkageEvent({ domain: 'skills', key, on }, { kind: 'global' })
     }
@@ -5346,12 +5349,12 @@ export default {
         // `scene` 走 `value`（场景名 / null），其余各域走 `key` + `value` —— 与 `scope-set` op
         // 的入参形状逐字对齐，不在这里再造一套（再造一套就是两份会分叉的协议）。
         const args = domain === 'scene' ? { sessionId, domain, value } : { sessionId, domain, key, value }
-        return handlers['scope-set'](args) as Promise<{ ok: boolean; cleared?: boolean; warnings?: string[]; error?: string }>
+        return opOf(handlers, 'scope-set')(args) as Promise<{ ok: boolean; cleared?: boolean; warnings?: string[]; error?: string }>
       },
       // 全局意图：模型工具的 `scope: "global"` 走这里，不再直接改补丁 / 来源状态。
       // 场景档案的同步由工具自己调 `syncSwitchToScene('scope-intent-set', …)`（与面板同一条）。
       scopeIntentSet: (domain: 'mcp' | 'skillSources', keys: string[], value: 'on' | 'off' | 'blocked') =>
-        handlers['scope-intent-set']({ domain, keys, value }) as Promise<{ ok: boolean; warnings?: string[]; error?: string; sceneSyncError?: string }>,
+        opOf(handlers, 'scope-intent-set')({ domain, keys, value }) as Promise<{ ok: boolean; warnings?: string[]; error?: string; sceneSyncError?: string }>,
       // 读侧那一半：列表工具按会话取数据（项目技能根按会话 cwd）+ 标出本会话的
       // 逐条开关。与写侧同一个 store，读到的永远是刚写进去的那一份（TTL 300ms 只对外部改文件生效）。
       sessionScope: (agent: unknown) => {
@@ -5374,13 +5377,13 @@ export default {
       // 模型侧也读意图（`globalOn` / `intent` / `leaseCount`）：它看到的"全局开着"必须与用户
       // 面板一致，而不是租约拉起后的运行态。
       mcpmListView: async () => annotateMcpRows(await mcp.mcpmListView()),
-      mcpmTools: mcp.ops['mcpm-tools'],
-      mcpmSetEnabled: mcpToolOps['mcpm-set-enabled'],
-      mcpmRestart: mcpToolOps['mcpm-restart'],
-      mcpmToolEnabled: mcpToolOps['mcpm-tool-enabled'],
-      mcpmAdd: mcpToolOps['mcpm-add'],
-      mcpmEdit: mcpToolOps['mcpm-edit'],
-      mcpmNote: mcpToolOps['mcpm-note'],
+      mcpmTools: opOf(mcp.ops, 'mcpm-tools'),
+      mcpmSetEnabled: opOf(mcpToolOps, 'mcpm-set-enabled'),
+      mcpmRestart: opOf(mcpToolOps, 'mcpm-restart'),
+      mcpmToolEnabled: opOf(mcpToolOps, 'mcpm-tool-enabled'),
+      mcpmAdd: opOf(mcpToolOps, 'mcpm-add'),
+      mcpmEdit: opOf(mcpToolOps, 'mcpm-edit'),
+      mcpmNote: opOf(mcpToolOps, 'mcpm-note'),
       // **故意不接 `mcpm-reveal`**：`mcp_manager_save` 的改分支用 `mcpmListView()` 的
       // 打码视图填回省略字段，由 `mcpm-edit` 的 `resolveMaskedKv` / `resolveMaskedUrl`
       // 还原真值 —— 那条路本来就是给"表单里出现打码值"设计的（界面编辑框预填的就是它）。
@@ -5460,8 +5463,8 @@ export default {
         // 模型改场景记录也要走 handlers 里那份包装（buildSceneSyncOps）：`scene_manager_save`
         // 会经 `rules-create-scene` 改写 / 解绑**当前启用场景**的提示词，直调原 op 会静默漏掉
         // AGENTS.md 同步与工具表 / 快捷词即时生效（与下面 `sceneActivate` 同一条纪律）。
-        'rules-create-scene': auditFn('rules-create-scene', (args: any) => handlers['rules-create-scene'](args)),
-        'rules-update-scene': auditFn('rules-update-scene', (args: any) => handlers['rules-update-scene'](args)),
+        'rules-create-scene': auditFn('rules-create-scene', (args: any) => opOf(handlers, 'rules-create-scene')(args)),
+        'rules-update-scene': auditFn('rules-update-scene', (args: any) => opOf(handlers, 'rules-update-scene')(args)),
       },
       archiveOps: {
         ...auditOps(archiveService.ops),
@@ -5478,17 +5481,17 @@ export default {
           if (hasPreset && scene !== '') {
             try { prevPreset = String(memoriesService.sceneArchiveOf(scene)?.toolTablePreset || '') } catch { prevPreset = '' }
           }
-          const res: any = await archiveService.ops['scene-archive-save'](args)
+          const res: any = await opOf(archiveService.ops, 'scene-archive-save')(args)
           if (hasPreset && scene !== '' && nextPreset !== '' && nextPreset !== prevPreset && res && res.ok !== false) {
             await syncSessionsForSceneToolTable(scene, nextPreset).catch(() => { /* 下次进 / 退场景会对齐 */ })
           }
           return res
         }),
       },
-      sceneActivate: auditFn('rules-set-active', (args: any) => handlers['rules-set-active'](args)),
+      sceneActivate: auditFn('rules-set-active', (args: any) => opOf(handlers, 'rules-set-active')(args)),
       // 「照现在的样子存成场景」：模型那条路走 op（建场景 + 存档案同一件事），
       // 流水与冻结闸照旧（`scene-capture` 不冻结 —— 新建场景不碰既有场景的数据）。
-      sceneCapture: auditFn('scene-capture', (args: any) => handlers['scene-capture'](args)),
+      sceneCapture: auditFn('scene-capture', (args: any) => opOf(handlers, 'scene-capture')(args)),
     })
     buildSubagentTools({
       ...toolDeps,
@@ -5519,7 +5522,7 @@ export default {
       // 场景回收站（`scene-trash-list` / `scene-trash-restore`）在 **memoriesService** 的 op 表里
       // （`archiveService` 只有 scene-mode-get / -set / scene-archive-save 三条）。
       sceneOps: auditOps(memoriesService.ops),
-      sceneRemove: auditFn('rules-remove-scene', (args: any) => handlers['rules-remove-scene'](args)),
+      sceneRemove: auditFn('rules-remove-scene', (args: any) => opOf(handlers, 'rules-remove-scene')(args)),
     })
     // 控制面工具（tools/control.ts）：模型自己看得到哪些工具、能不能自己打开。
     //
@@ -5547,7 +5550,7 @@ export default {
           return { ok: false, error: 'cannot resolve the scope of this conversation: the tool table was not changed' }
         }
         const args = globalLayer ? { toggle: changes } : { sessionId, toggle: changes }
-        const r: any = await handlers['tool-table'](args)
+        const r: any = await opOf(handlers, 'tool-table')(args)
         // 模型侧直调 handler 不经过 HTTP 路由，那条路由才会记流水 —— 这里自己记一条，
         // 否则「谁改了工具表」在「最近改动」里查不到。
         modelAudit('tool-table', args, r)
@@ -5562,10 +5565,10 @@ export default {
       // 修复类动作：侧车坏了以后，模型手里的写操作全被拒，而它一个出口都没有
       // （这三个 op 在登记表里刻意不冻结，却没有模型能调的按钮）。
       repair: async (kind) => {
-        if (kind === 'memory-index') return await auditFn('memories-index-repair', (a: any) => memoriesService.ops['memories-index-repair'](a))({})
-        if (kind === 'scope') return await auditFn('scope-repair', (a: any) => handlers['scope-repair'](a))({})
-        if (kind === 'tool-table') return await auditFn('tool-table-repair', (a: any) => handlers['tool-table-repair'](a))({})
-        return await auditFn('mcpm-disabled-reset', (a: any) => mcp.ops['mcpm-disabled-reset'](a))({})
+        if (kind === 'memory-index') return await auditFn('memories-index-repair', (a: any) => opOf(memoriesService.ops, 'memories-index-repair')(a))({})
+        if (kind === 'scope') return await auditFn('scope-repair', (a: any) => opOf(handlers, 'scope-repair')(a))({})
+        if (kind === 'tool-table') return await auditFn('tool-table-repair', (a: any) => opOf(handlers, 'tool-table-repair')(a))({})
+        return await auditFn('mcpm-disabled-reset', (a: any) => opOf(mcp.ops, 'mcpm-disabled-reset')(a))({})
       },
     })
     buildLinkageTools({ ...toolDeps, linkageOps: auditOps(linkageOps) })

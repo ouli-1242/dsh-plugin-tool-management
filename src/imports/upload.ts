@@ -264,7 +264,7 @@ export function planMemoryImport(entries: RawEntry[], defaultScene: string): { t
   // pass 3：先规划 bundle 目标（含正文同层 .md 的明确跳过），再走 flat。
   for (const [dir, doc] of bundleDocs) {
     const segs = dir.split('/')
-    const name = segs[segs.length - 1]
+    const name = segs[segs.length - 1] ?? ''
     const group = segs.slice(0, -1).join('/')
     if (!isValidImportName(name)) { problems.push({ name: doc.path, reason: 'bundle 名不合法（非空、≤64 字符、不含路径分隔符与 < > : " | ? *、不以 . 开头），已跳过' }); continue }
     if (!isValidImportGroup(group)) { problems.push({ name: doc.path, reason: '场景名不合法，已跳过' }); continue }

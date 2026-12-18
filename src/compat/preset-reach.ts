@@ -231,7 +231,7 @@ const RUNTIME_CONTEXT_LINE = /^\s*includeRuntimeContext:\s*(true|false)\s*(?:#.*
 /** 行首空白宽度，当嵌套层级用。 */
 function indentOf(line: string): number {
   const match = /^(\s*)/.exec(line)
-  return match === null ? 0 : match[1].length
+  return match === null ? 0 : (match[1] ?? '').length
 }
 
 /**
@@ -245,23 +245,23 @@ function indentOf(line: string): number {
  * 被算到这一行头上（载体被误判成缺席）。
  */
 function rowBlockAround(lines: readonly string[], nameIndex: number): readonly string[] {
-  const nameIndent = indentOf(lines[nameIndex])
+  const nameIndent = indentOf(lines[nameIndex] ?? '')
   let start = nameIndex
   // `name:` 行自己就是条目 bullet（`- name: y` 写法）→ 块从这一行开始。
-  if (ENTRY_LINE.exec(lines[nameIndex]) === null) {
+  if (ENTRY_LINE.exec(lines[nameIndex] ?? '') === null) {
     for (let i = nameIndex - 1; i >= 0; i -= 1) {
-      const entry = ENTRY_LINE.exec(lines[i])
-      if (entry !== null && entry[1].length < nameIndent) {
+      const entry = ENTRY_LINE.exec(lines[i] ?? '')
+      if (entry !== null && (entry[1] ?? '').length < nameIndent) {
         start = i
         break
       }
     }
   }
-  const entryIndent = indentOf(lines[start])
+  const entryIndent = indentOf(lines[start] ?? '')
   let end = lines.length
   for (let i = start + 1; i < lines.length; i += 1) {
-    const entry = ENTRY_LINE.exec(lines[i])
-    if (entry !== null && entry[1].length <= entryIndent) {
+    const entry = ENTRY_LINE.exec(lines[i] ?? '')
+    if (entry !== null && (entry[1] ?? '').length <= entryIndent) {
       end = i
       break
     }
@@ -279,7 +279,7 @@ function presenceForRow(lines: readonly string[], nameIndex: number): ModulePres
   for (const line of rowBlockAround(lines, nameIndex)) {
     const disabled = DISABLED_LINE.exec(line)
     if (disabled === null) continue
-    const value = disabled[1].trim()
+    const value = (disabled[1] ?? '').trim()
     if (value === 'true') return 'absent'
     if (value.startsWith('!!js')) return 'conditional'
     return 'mounted'
@@ -291,7 +291,7 @@ function presenceForRow(lines: readonly string[], nameIndex: number): ModulePres
 function presenceOf(lines: readonly string[], specifier: string): ModulePresence {
   let best: ModulePresence = 'absent'
   for (let i = 0; i < lines.length; i += 1) {
-    const named = NAME_LINE.exec(lines[i])
+    const named = NAME_LINE.exec(lines[i] ?? '')
     if (named === null || named[3] !== specifier) continue
     const presence = presenceForRow(lines, i)
     if (presence === 'mounted') return 'mounted'
@@ -329,7 +329,7 @@ export function readCompositionFacts(text: string): CompositionFacts {
     let includeRuntimeContext: boolean | 'unknown' = true
     let personaMounted = false
     for (let i = 0; i < lines.length; i += 1) {
-      const named = NAME_LINE.exec(lines[i])
+      const named = NAME_LINE.exec(lines[i] ?? '')
       if (named === null || named[3] !== PERSONA_MODULE) continue
       // 停用的人设行不会遮蔽部署的人设。
       if (presenceForRow(lines, i) === 'absent') continue

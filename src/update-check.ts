@@ -284,7 +284,7 @@ export function pickBestCompatible(versions: RegistryVersion[] | Record<string, 
     if (ok) compatible.push(version)
   }
   if (!compatible.length) return null
-  return semver.rsort(compatible)[0]
+  return semver.rsort(compatible)[0] ?? null
 }
 
 /** 由"当前 / 宿主 / 最高兼容版本"三个事实得出状态（纯函数，便于测试）。 */

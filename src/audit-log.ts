@@ -157,7 +157,7 @@ export async function readAudit(args: { limit?: unknown; domain?: unknown }): Pr
   const out: AuditEntry[] = []
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     let e: any
-    try { e = JSON.parse(lines[i]) } catch { continue }
+    try { e = JSON.parse(lines[i] ?? '') } catch { continue }
     if (!e || typeof e.op !== 'string' || typeof e.ts !== 'number') continue
     if (domain && e.op.indexOf(domain + '-') !== 0 && e.op !== domain) continue
     out.push({

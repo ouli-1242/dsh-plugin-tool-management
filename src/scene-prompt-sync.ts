@@ -179,7 +179,7 @@ export function createScenePromptSync(deps: ScenePromptSyncDeps): ScenePromptSyn
 
   async function state(): Promise<ScenePromptState | null> {
     try {
-      const r: any = await deps.rules.ops['rules-list']({})
+      const r: any = await deps.rules.ops['rules-list']?.({})
       const sp = r && r.ok ? r.scenePrompt : null
       if (!sp) return null
       const scene = sp.scene ? String(sp.scene) : null
@@ -223,7 +223,7 @@ export function createScenePromptSync(deps: ScenePromptSyncDeps): ScenePromptSyn
     // 与原有「探测失败不拦删除、最坏少一份副本」的口径一致。
     let complete = true
     try {
-      const r: any = await deps.rules.ops['rules-list']({})
+      const r: any = await deps.rules.ops['rules-list']?.({})
       if (!r || r.ok !== true) { complete = false } else {
         for (const s of (Array.isArray(r.scenes) ? r.scenes : [])) {
           const id = s && typeof s.prompt === 'string' ? s.prompt : ''

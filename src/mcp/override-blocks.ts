@@ -48,13 +48,17 @@ export function scanBlockRanges(lines: string[]): PatchBlockRange[] {
   const flush = (): void => {
     if (!current) return
     let end = current.start + current.lines.length
-    while (end > current.start + 1 && (lines[end - 1].trim() === '' || /^\s*#/.test(lines[end - 1]))) end--
+    while (end > current.start + 1) {
+      const tail = lines[end - 1] ?? ''
+      if (tail.trim() !== '' && !/^\s*#/.test(tail)) break
+      end--
+    }
     out.push({ start: current.start, end, text: current.lines.slice(0, end - current.start).join('\n') })
     current = null
   }
   for (let i = 0; i < lines.length; i++) {
-    if (/^- /.test(lines[i])) { flush(); current = { start: i, lines: [lines[i]] } }
-    else if (current) current.lines.push(lines[i])
+    if (/^- /.test(lines[i] ?? '')) { flush(); current = { start: i, lines: [lines[i] ?? ''] } }
+    else if (current) current.lines.push(lines[i] ?? '')
   }
   flush()
   return out
@@ -90,7 +94,7 @@ export function readToggleEntry(lines: string[]): { id?: string; disabled?: bool
 /** 覆盖块自己的标记注释（紧邻上方的 `# …:disable|enable:<id>`），删块时一起删。 */
 export function markerLinesAbove(lines: string[], start: number): number {
   let i = start
-  while (i > 0 && /^# (?:dsh-plugin-tool-management|dsh-mcp-manager):(?:disable|enable):/.test(lines[i - 1])) i--
+  while (i > 0 && /^# (?:dsh-plugin-tool-management|dsh-mcp-manager):(?:disable|enable):/.test(lines[i - 1] ?? '')) i--
   return i
 }
 
@@ -99,7 +103,7 @@ export function scanOverrideBlocks(content: string): OverrideBlock[] {
   const lines = content.split(/\r?\n/)
   const out: OverrideBlock[] = []
   for (const block of scanBlockRanges(lines)) {
-    if (/^- insert:/.test(lines[block.start])) continue
+    if (/^- insert:/.test(lines[block.start] ?? '')) continue
     const entry = readToggleEntry(lines.slice(block.start, block.end))
     if (!entry.id) continue
     out.push({ ...block, id: entry.id, disabled: entry.disabled, pure: entry.pure })
@@ -126,7 +130,7 @@ export function insertBaseRows(content: string): OverrideBaseRow[] {
   const lines = content.split(/\r?\n/)
   const out: OverrideBaseRow[] = []
   for (const block of scanBlockRanges(lines)) {
-    if (!/^- insert:/.test(lines[block.start])) continue
+    if (!/^- insert:/.test(lines[block.start] ?? '')) continue
     let id: string | undefined
     let disabled: boolean | undefined
     const flush = (): void => { if (id) out.push({ id, disabled }) }
@@ -193,11 +197,12 @@ export function planOverrideCompaction(
     const baseKnown = baseOf.has(id)
     const base = baseOf.get(id) === true
     let decider = -1
-    for (let i = 0; i < list.length; i++) if (list[i].disabled !== undefined) decider = i
+    for (let i = 0; i < list.length; i++) if (list[i]?.disabled !== undefined) decider = i
     const doomed: OverrideBlock[] = []
     if (decider >= 0) {
-      for (let i = 0; i < decider; i++) if (list[i].pure) doomed.push(list[i])
-      if (baseKnown && list[decider].pure && list[decider].disabled === base) doomed.push(list[decider])
+      for (let i = 0; i < decider; i++) { const block = list[i]; if (block !== undefined && block.pure) doomed.push(block) }
+      const deciding = list[decider]
+      if (deciding !== undefined && baseKnown && deciding.pure && deciding.disabled === base) doomed.push(deciding)
     }
     ids[id] = { total: list.length, dropped: doomed.length }
     for (const block of doomed) ranges.push([markerLinesAbove(lines, block.start), block.end])

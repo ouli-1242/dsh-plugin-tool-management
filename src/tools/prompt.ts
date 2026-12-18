@@ -13,7 +13,7 @@
 import { join } from 'node:path'
 import { normalizePresetDescription } from '../prompts/service.js'
 import { hasPromptOverride, type SessionScope } from '../scope/scope-overrides.js'
-import { candidateNote, sessionScopeOf, text, toolAccessSentence, type ToolDomainDeps } from './deps.js'
+import { candidateNote, opOf, sessionScopeOf, text, toolAccessSentence, type ToolDomainDeps } from './deps.js'
 
 /** 提示词工具域要的宿主能力：预设 op 表与场景接管判定。 */
 export interface PromptToolDeps extends ToolDomainDeps {
@@ -51,7 +51,7 @@ export function buildPromptTools(deps: PromptToolDeps): void {
     output: { schema: { type: 'string' }, render: (_a, v) => text(v) },
     async execute(args: any, exec: any) {
       const showAll = Boolean(args && args.all === true)
-      const r: any = await deps.promptOps['agentsmd-list']({})
+      const r: any = await opOf(deps.promptOps, 'agentsmd-list')({})
       if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to read the AGENTS.md presets')
       const all: any[] = r.presets || []
       // 默认只列「这份 AGENTS.md 来自哪个预设」。
@@ -140,7 +140,7 @@ export function buildPromptTools(deps: PromptToolDeps): void {
         // 用户口语里很少同时说出预设 id（「换成简洁那版」）—— 缺 id 时就给现成的几个，
         // 只在错误路径上读一次盘。
         throw new Error('missing argument: id (only optional when apply=false cancels)' + await candidateNote(async () => {
-          const l: any = await deps.promptOps['agentsmd-list']({})
+          const l: any = await opOf(deps.promptOps, 'agentsmd-list')({})
           return l && l.ok !== false ? (l.presets || []).map((p: any) => String(p.id)) : []
         }, 'presets'))
       }

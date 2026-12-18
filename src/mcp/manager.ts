@@ -1899,7 +1899,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       for (const level of levels) {
         const content = contents[level]
         if (!content) continue
-        const others = levels.filter((other) => other !== level).map((other) => contents[other]).filter(Boolean)
+        const others = levels.filter((other) => other !== level).map((other) => contents[other]).filter((v): v is string => typeof v === 'string')
         const plan = planOverrideCompaction(content, others)
         if (!plan.ranges.length) continue
         await writePatch(absOf(level), spliceRanges(splitLines(content), plan.ranges))

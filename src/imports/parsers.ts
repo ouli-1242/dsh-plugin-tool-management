@@ -156,13 +156,13 @@ export function parseMarkdownTranscript(text: unknown): TranscriptTurn[] {
     const heading = line.match(HEADING_RE)
     if (heading) {
       flushTurn(current, turns)
-      current = { role: isAssistantLabel(heading[1]) ? 'assistant' : 'user', text: '' }
+      current = { role: isAssistantLabel(heading[1] ?? '') ? 'assistant' : 'user', text: '' }
       continue
     }
     const bold = line.match(BOLD_PREFIX_RE)
     if (bold) {
       flushTurn(current, turns)
-      current = { role: isAssistantLabel(bold[1]) ? 'assistant' : 'user', text: String(bold[2] || '').trim() }
+      current = { role: isAssistantLabel(bold[1] ?? '') ? 'assistant' : 'user', text: String(bold[2] || '').trim() }
       continue
     }
     if (current) current.text += (current.text ? '\n' : '') + line
@@ -190,7 +190,7 @@ export function parseGenericText(text: unknown): TranscriptTurn[] {
     const m = line.match(GENERIC_PREFIX_RE)
     if (m) {
       flushTurn(current, turns)
-      current = { role: isAssistantLabel(m[1]) ? 'assistant' : 'user', text: String(m[2] || '').trim() }
+      current = { role: isAssistantLabel(m[1] ?? '') ? 'assistant' : 'user', text: String(m[2] || '').trim() }
     } else if (current) {
       current.text += (current.text ? '\n' : '') + line
     }

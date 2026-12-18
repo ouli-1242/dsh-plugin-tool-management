@@ -579,7 +579,10 @@ export function createSkillsService(ctx: any, deps: { sessionViewOf?: SkillProvi
         if (!hits.length) {
           return { ok: false, code: 'error.update.notFound', params: { name: wanted }, error: `技能不存在：${wanted}` }
         }
-        const winner = hits.find((h) => !h.shadowedBy) || hits[0]
+        const winner = hits.find((h) => !h.shadowedBy) ?? hits[0]
+        if (winner === undefined) {
+          return { ok: false, code: 'error.update.notFound', params: { name: wanted }, error: `技能不存在：${wanted}` }
+        }
         if (!PLUGIN_WRITABLE_ROOTS.has(winner.rootKey)) {
           return {
             ok: false,

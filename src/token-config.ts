@@ -106,7 +106,9 @@ export function createTokenConfig(deps: TokenConfigDeps): TokenConfig {
     try {
       const { files, infoOf } = await loaderTokenFiles()
       if (files.length !== 1) return { found: false, configHasToken: false, configDisabled: false, envToken, pendingRestart: false }
-      const info = infoOf.get(files[0]) || { token: '', disabled: false }
+      const first = files[0]
+      if (first === undefined) return { found: false, configHasToken: false, configDisabled: false, envToken, pendingRestart: false }
+      const info = infoOf.get(first) || { token: '', disabled: false }
       const configHasToken = info.token !== ''
       // 「文件里配的」与「当前进程在用的」是否一致 —— 比的是**生效**状态（有位子但关了 = 没生效）。
       // 环境变量供令牌时"生效"只由文件侧开关决定；配置文件供令牌时还要比令牌值本身，
@@ -218,6 +220,7 @@ export function createTokenConfig(deps: TokenConfigDeps): TokenConfig {
       })
     }
     const abs = files[0]
+    if (abs === undefined) return { ok: false, error: '没找到本插件的 loader 行，无法确定写点。' }
     return deps.withWriteLock(async () => {
       let content = ''
       try { content = await deps.readPatch(abs) } catch (e) { return { ok: false, error: '读取补丁失败: ' + deps.message(e) } }

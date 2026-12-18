@@ -61,7 +61,7 @@ function parseFlag(raw: string): boolean | null {
   if (text === 'false') return false
   // 只有注释前的那段是明确的 true/false 才认；引号里的 `#` 不参与切分。
   if (!/["']/.test(text)) {
-    const head = text.split('#')[0].trim()
+    const head = (text.split('#')[0] ?? '').trim()
     if (head === 'true') return true
     if (head === 'false') return false
   }
@@ -168,9 +168,9 @@ export function scanLoaderRows(content: string, pluginId: string = PLUGIN_LOADER
   const override: number[] = []
   const lines = String(content == null ? '' : content).split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
-    const m = ROW_ID_RE.exec(lines[i])
+    const m = ROW_ID_RE.exec(lines[i] ?? '')
     if (!m || m[2] !== pluginId) continue
-    if (m[1].length === 0) override.push(i)
+    if ((m[1] ?? '').length === 0) override.push(i)
     else insert.push(i)
   }
   return { insert, override }
@@ -186,11 +186,11 @@ export function readLoaderToken(content: string, pluginId: string = PLUGIN_LOADE
   let token = ''
   let disabled = false
   for (let i = configAt + 1; i < configEnd; i++) {
-    const t = tokenRe.exec(lines[i])
-    if (t) { token = unquote(t[1]); continue }
-    const d = disabledRe.exec(lines[i])
+    const t = tokenRe.exec(lines[i] ?? '')
+    if (t) { token = unquote(t[1] ?? ''); continue }
+    const d = disabledRe.exec(lines[i] ?? '')
     // `null` = 值既不是 true 也不是 false（宿主同样不当成"已关闭"），按未关闭处理。
-    if (d) disabled = parseFlag(d[1]) === true
+    if (d) disabled = parseFlag(d[1] ?? '') === true
   }
   return { found: true, token, disabled }
 }
@@ -237,7 +237,7 @@ function rewriteConfigKey(content: string, key: string, value: string | null, pl
   const re = keyRe(indent + 4, key)
   const keyAt = (() => {
     if (configAt < 0) return -1
-    for (let i = configAt + 1; i < configEnd; i++) if (re.test(lines[i])) return i
+    for (let i = configAt + 1; i < configEnd; i++) if (re.test(lines[i] ?? '')) return i
     return -1
   })()
   // 要写的整行（含缩进）；`value === null` = 删除该键。缩进按条目自己的原点算。

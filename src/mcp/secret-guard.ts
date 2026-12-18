@@ -139,7 +139,7 @@ export function isMaskedUrl(value: unknown): boolean {
     // 非绝对 URL（`new URL` 抛错）走字符串判据，与下面 `maskUrlQuery` 的兜底分支配对 ——
     // 少了这一半，兜底打码出来的相对 URL 在回写时认不出是打码值，会被当成用户新填的地址写回补丁。
     const userinfo = /^(?:[a-zA-Z][\w+.-]*:)?\/\/([^/?#]*)@/.exec(text)
-    if (userinfo && isRedactedPart(userinfo[1])) return true
+    if (userinfo && isRedactedPart(userinfo[1] ?? '')) return true
     const at = text.indexOf('?')
     if (at >= 0) {
       const hashAt = text.indexOf('#', at)

@@ -236,7 +236,7 @@ export function createCandidates(deps: CandidateDeps): Candidates {
   async function skillRows(): Promise<SceneSkillRow[]> {
     const rows: SceneSkillRow[] = []
     try {
-      const r: any = await skillsService.ops['skill-state']({})
+      const r: any = await skillsService.ops['skill-state']?.({})
       const roots = (r && r.data && r.data.roots) || []
       for (let rootIndex = 0; rootIndex < roots.length; rootIndex++) {
         const root = roots[rootIndex]
@@ -313,7 +313,7 @@ export function createCandidates(deps: CandidateDeps): Candidates {
    */
   async function memoryCandidates(): Promise<Array<{ id: string; scene: string; name: string; excerpt: string; description: string; attach?: { count: number; bytes: number; names: string[] } }>> {
     try {
-      const r: any = await memoriesService.ops['rules-list']({})
+      const r: any = await memoriesService.ops['rules-list']?.({})
       if (!r || r.ok === false) return []
       return (r.rules || [])
         .filter((x: any) => !x.shadowed)
@@ -333,7 +333,7 @@ export function createCandidates(deps: CandidateDeps): Candidates {
   /** 场景候选（档案编辑器第 4 段的分组维度）：`[{ name, label, description, count, global }]`。 */
   async function memorySceneCandidates(): Promise<Array<{ name: string; label: string; description: string; count: number; global: boolean }>> {
     try {
-      const r: any = await memoriesService.ops['rules-list']({})
+      const r: any = await memoriesService.ops['rules-list']?.({})
       if (!r || r.ok === false) return []
       return (r.scenes || []).map((s: any) => ({
         name: String(s.name),

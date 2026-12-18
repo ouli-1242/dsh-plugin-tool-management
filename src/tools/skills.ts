@@ -7,7 +7,7 @@
 
 import { toKebab } from '../skills/core.js'
 import { OFFICIAL_SOURCE_KEY, officeKitApplies, officialOfficeRuntimeSection } from '../skills/official.js'
-import { effectiveScope, existingNote, globalActionNote, globalUnchangedNote, isolationOffNote, listLimit, locateSkillRoot, moreNotShown, requireGlobalScope, scopeGlobalOnlyDesc, scopeOnlyNote, scopeSessionDesc, sessionLayerOn, sessionScopeOf, text, toolAccessSentence, type ToolDomainDeps } from './deps.js'
+import { effectiveScope, existingNote, globalActionNote, globalUnchangedNote, isolationOffNote, listLimit, locateSkillRoot, moreNotShown, opOf, requireGlobalScope, scopeGlobalOnlyDesc, scopeOnlyNote, scopeSessionDesc, sessionLayerOn, sessionScopeOf, text, toolAccessSentence, type ToolDomainDeps } from './deps.js'
 
 /** 技能工具域要的宿主能力：技能 op 表与来源解析。 */
 export interface SkillToolDeps extends ToolDomainDeps {
@@ -39,7 +39,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
       //     两个对话看到同一份清单）；
       //   · `overrides` 是本会话的逐条开关，标出"全局开着、本会话关掉"的那几条。
       const scoped = sessionScopeOf(deps, exec && exec.agent)
-      const r = await deps.skillsOps['skill-state'](scoped === null ? {} : { sessionId: scoped.sessionId })
+      const r = await opOf(deps.skillsOps, 'skill-state')(scoped === null ? {} : { sessionId: scoped.sessionId })
       if (!r || r.ok === false) throw new Error((r && r.error) || 'skill-state failed')
       const data: any = r.data || {}
       const overrides = scoped?.scope?.skills
@@ -155,7 +155,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
       // 否则「列表里有、读不到」（两个对话的 cwd 不同时项目技能各有一份）。
       const scoped = sessionScopeOf(deps, exec && exec.agent)
       const overrides = scoped?.scope?.skills
-      const state = await deps.skillsOps['skill-state'](scoped === null ? {} : { sessionId: scoped.sessionId })
+      const state = await opOf(deps.skillsOps, 'skill-state')(scoped === null ? {} : { sessionId: scoped.sessionId })
       if (!state || state.ok === false) throw new Error((state && state.error) || 'skill-state failed')
       const data: any = state.data || {}
       type Hit = { rootKey: string; entryName: string; path: string; shadowedBy: string; preferred: boolean; enabled: boolean }
@@ -202,9 +202,10 @@ export function buildSkillTools(deps: SkillToolDeps): void {
       }
       // 胜出者优先：同名的影子副本读得到，但那不是生效的一份，所以默认不选它。
       const picked = hits.find((hit) => !hit.shadowedBy && hit.enabled)
-        || hits.find((hit) => !hit.shadowedBy)
-        || hits[0]
-      const res = await deps.skillsOps['skill-detail']({ root: picked.rootKey, name: picked.entryName })
+        ?? hits.find((hit) => !hit.shadowedBy)
+        ?? hits[0]
+      if (picked === undefined) throw new Error('no skill named "' + wanted + '"')
+      const res = await opOf(deps.skillsOps, 'skill-detail')({ root: picked.rootKey, name: picked.entryName })
       if (!res || res.ok === false) throw new Error((res && res.error) || 'skill-detail failed')
       const detail: any = res.data || res
       const marks: string[] = []
@@ -349,7 +350,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
         // `{ serviceWrite, frozen, syncsArchive }`，所以守卫已过、档案也要同步
         // —— 同步的入参是 `{ root }`（来源级没有独立字段，档案靠"来源下有没有被勾的技能"反推）。
         const op = args.enabled ? 'skill-source-enable' : 'skill-source-disable'
-        const r = await deps.skillsOps[op]({ root: source })
+        const r = await opOf(deps.skillsOps, op)({ root: source })
         if (!r || r.ok === false) throw new Error((r && r.error) || 'skill source toggle failed')
         const syncErr = await deps.syncSwitchToScene(op, { root: source, enabled: args.enabled === true })
         return 'OK: source ' + source + ' now ' + (args.enabled ? 'enabled' : 'disabled') +
@@ -393,7 +394,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
       // 回执里那句"它被 X 盖住了"当场就成了过期的假话。
       if (preferGiven) {
         const op = prefer ? 'skill-prefer' : 'skill-unprefer'
-        const p: any = await deps.skillsOps[op]({ name: args.name, root })
+        const p: any = await opOf(deps.skillsOps, op)({ name: args.name, root })
         if (!p || p.ok === false) throw new Error((p && p.error) || 'failed to set the collision winner')
         // `skill-prefer` 会在"记下了但不会生效"时回 ok:true + warning（首选指向**停用**的来源，
         // 而同名首选会挡住其他副本 → 两份都不生效）。原样转出去，否则模型以为已经生效。
@@ -425,7 +426,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
           return out.join('\n')
         }
         const op = args.enabled ? 'skill-enable' : 'skill-disable'
-        const r = await deps.skillsOps[op]({ name: args.name, root })
+        const r = await opOf(deps.skillsOps, op)({ name: args.name, root })
         if (!r || r.ok === false) throw new Error((r && r.error) || 'skill toggle failed')
         // 场景未锁定时同步进当前场景档案（与 handlers 层同一套同步）。
         const syncErr = await deps.syncSwitchToScene(op, { name: args.name, root, enabled: args.enabled === true })
@@ -433,7 +434,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
         // 与启用状态无关。对影子副本操作会返回 OK，但技能依然不可用。如实说一句。
         let shadowedBy = ''
         try {
-          const state: any = await deps.skillsOps['skill-state']({})
+          const state: any = await opOf(deps.skillsOps, 'skill-state')({})
           for (const rt of (state && state.data && state.data.roots) || []) {
             for (const skill of rt.skills || []) {
               if (String(skill.declaredName || skill.name || '') !== String(args.name)) continue
@@ -491,7 +492,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
       // 建还是改：先看这个（规范化后的）名字在不在。`skill-create` 对同名是**拒绝**的，
       // 所以这条判定只能在这里做 —— 不能指望 op 层兜，也不能让模型自己先查一次
       // （它手里的清单可能已经过期）。
-      const state: any = await deps.skillsOps['skill-state']({})
+      const state: any = await opOf(deps.skillsOps, 'skill-state')({})
       if (!state || state.ok === false) throw new Error((state && state.error) || 'skill-state failed')
       let exists = false
       for (const root of ((state.data && state.data.roots) || [])) {
@@ -510,7 +511,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
           body === '' ? 'body' : '',
         ].filter((x) => x !== '')
         if (missing.length) throw new Error('creating a skill needs ' + missing.join(' and ') + ' (' + kebab + ' does not exist yet)')
-        const r: any = await deps.skillsOps['skill-create']({ name: wanted, description: args.description, body: args.body })
+        const r: any = await opOf(deps.skillsOps, 'skill-create')({ name: wanted, description: args.description, body: args.body })
         if (!r || r.ok === false) throw new Error((r && r.error) || 'skill create failed')
         const data: any = r.data || {}
         // 新建的技能默认停用（与 MCP / 人设同口径）。这句必须留 —— 不说的话模型会直接去用，
@@ -530,7 +531,7 @@ export function buildSkillTools(deps: SkillToolDeps): void {
       if (args.description !== undefined) touched.push('description')
       if (args.body !== undefined) touched.push('body')
       if (!touched.length) throw new Error('nothing to change: pass description and/or body')
-      const r: any = await deps.skillsOps['skill-update']({ name: wanted, description: args.description, body: args.body })
+      const r: any = await opOf(deps.skillsOps, 'skill-update')({ name: wanted, description: args.description, body: args.body })
       if (!r || r.ok === false) throw new Error((r && r.error) || 'skill update failed')
       const data: any = r.data || {}
       return 'Updated DSH skill ' + (data.name || kebab) + ' at ' + (data.path || '(unknown)') + ' (changed ' + touched.join(', ') + ')' +

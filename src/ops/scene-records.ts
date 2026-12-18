@@ -291,7 +291,9 @@ export function buildSceneRecordOps(rc: MemoriesOpsCtx) {
         // 只换前缀、原值不动；`nextRaw` 的场景名已被上面的占用检查保证为空，不会覆盖。
         const sceneRules = index.rules || {}
         for (const id of Object.keys(sceneRules).filter((k) => k.startsWith(name + '/'))) {
-          sceneRules[nextRaw + id.slice(name.length)] = sceneRules[id]
+          const entry = sceneRules[id]
+          if (entry === undefined) continue
+          sceneRules[nextRaw + id.slice(name.length)] = entry
           delete sceneRules[id]
         }
         const act = normalizeActive(index.active)

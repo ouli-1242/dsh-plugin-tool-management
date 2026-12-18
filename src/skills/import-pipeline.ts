@@ -181,6 +181,7 @@ export async function preflightCandidates(
   for (const group of [pending, conflicts]) {
     for (let i = group.length - 1; i >= 0; i--) {
       const candidate = group[i];
+      if (candidate === undefined) continue;
       try {
         await assertNoSymbolicLinks(candidate.source);
       } catch (error: any) {

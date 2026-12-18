@@ -7,7 +7,7 @@
 // 「是哪一个没注册上」——只打一行日志时，模型侧只会「查无此工具」、界面毫无痕迹。
 
 import { defineSubagentManagerListTool, defineSubagentManagerRunTool } from '../subagents/tools.js'
-import { effectiveScope, globalActionNote, globalUnchangedNote, isolationOffNote, requireGlobalScope, scopeGlobalOnlyDesc, scopeOnlyNote, scopeSessionDesc, sessionLayerOn, text, toolAccessSentence, type ToolDomainDeps } from './deps.js'
+import { effectiveScope, globalActionNote, globalUnchangedNote, isolationOffNote, opOf, requireGlobalScope, scopeGlobalOnlyDesc, scopeOnlyNote, scopeSessionDesc, sessionLayerOn, text, toolAccessSentence, type ToolDomainDeps } from './deps.js'
 
 /**
  * 高频高级字段：`subagent_manager_save` 与 op 之间原样透传的那几个（省略 = 不出现 = op 侧保持）。
@@ -148,7 +148,7 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
             (sc.cleared === true ? ' (that matches what this scope would see anyway, so the override was removed)' : '') +
             '. ' + globalUnchangedNote(deps) + ' Pass scope="global" to change it for every conversation.'
         }
-        const r: any = await ops()['subagent-toggle']({ name, enabled: args.enabled === true })
+        const r: any = await opOf(ops(), 'subagent-toggle')({ name, enabled: args.enabled === true })
         if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to toggle the persona')
         // 场景内改开关要同步进当前场景档案（与 HTTP 层 syncsArchive 同一口径 —— 模型工具
         // 直接调 service op，绕过了那一层包装，所以这里自己叫一声）。
@@ -204,7 +204,7 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
             throw new Error(k + ' must be an array of strings ([] = clear)')
           }
         }
-        const current: any = await ops()['subagent-get']({ name })
+        const current: any = await opOf(ops(), 'subagent-get')({ name })
         if (!current || current.ok === false) {
           // 建的分支：description 与 body 都必填。`subagent-create` 自己会拒（人设名不合法 /
           // 已存在），但那两条是给用户看的 op 错；模型需要的是"这条工具要什么"。
@@ -215,7 +215,7 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
             body === '' ? 'body' : '',
           ].filter((x) => x !== '')
           if (missing.length) throw new Error('creating a persona needs ' + missing.join(' and ') + ' (' + name + ' does not exist yet)')
-          const r: any = await ops()['subagent-create']({ name, description: args.description, body: args.body, output: args.output, ...advancedArgs(args) })
+          const r: any = await opOf(ops(), 'subagent-create')({ name, description: args.description, body: args.body, output: args.output, ...advancedArgs(args) })
           if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to create the persona')
           // 新建的人设默认停用（与 MCP / 技能同口径）。这句必须留：不说的话模型会直接去委派，
           // 然后收到"人设不可用"，而它并不知道自己少拨了一个开关。点名按 toolAccessSentence
@@ -255,7 +255,7 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
           toolsByPreset: keep.toolsByPreset ?? {},
           catalogDepth: keep.catalogDepth,
         }
-        const r: any = await ops()['subagent-update'](merged)
+        const r: any = await opOf(ops(), 'subagent-update')(merged)
         if (!r || r.ok === false) throw new Error((r && r.error) || 'failed to update the persona')
         return 'OK: persona ' + String(r.name || name) + ' updated (changed ' + touched.join(', ') + ')' +
           (r.renamedFrom ? ' — was named "' + r.renamedFrom + '"; the scene-archive binding was renamed too' : '') +

@@ -422,9 +422,11 @@ export function buildMemoryOps(rc: MemoriesOpsCtx) {  const { buildProjected, co
     // 落点必须在根内（realpath 口径）：场景目录可能是指向根外的链接。逐条判定、失败的进 skipped
     // —— 导入是批量操作，不该因为一条越界就把其余条目一起丢掉。
     for (let i = accepted.length - 1; i >= 0; i--) {
-      const denied = await refuseOutsideRoot(join(memoriesRoot, accepted[i].group, accepted[i].name))
+      const item = accepted[i]
+      if (item === undefined) continue
+      const denied = await refuseOutsideRoot(join(memoriesRoot, item.group, item.name))
       if (!denied) continue
-      skipped.push({ name: `${accepted[i].group}/${accepted[i].name}`, reason: denied.error })
+      skipped.push({ name: `${item.group}/${item.name}`, reason: denied.error })
       accepted.splice(i, 1)
     }
     if (!accepted.length) return { ok: true, imported, skipped, scenes: [] }

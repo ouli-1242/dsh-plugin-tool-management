@@ -91,9 +91,9 @@ async function ensurePaths() {
       // 目录以 `profiles\<name>` 结尾 ⇒ 它自己就是 profileDir，主目录上溯两级。
       const profileShaped = /^(.+)[\\/]profiles[\\/]([^\\/]+)$/.exec(docDir)
       if (profileShaped) {
-        home = profileShaped[1]
+        home = profileShaped[1] ?? null
         derivedProfileDir = docDir
-        derivedProfileName = profileShaped[2]
+        derivedProfileName = profileShaped[2] ?? null
       } else {
         home = docDir
       }
@@ -246,7 +246,7 @@ async function backupPatchFile(abs: string, previous: string): Promise<void> {
   if (i <= 0) return
   const base = abs.slice(i + 1)
   const profile = /(?:^|[\\/])profiles[\\/]([^\\/]+)$/.exec(abs.slice(0, i))
-  const tag = profile ? 'profile-' + profile[1].replace(/[^A-Za-z0-9._-]/g, '_') : 'global'
+  const tag = profile ? 'profile-' + (profile[1] ?? '').replace(/[^A-Za-z0-9._-]/g, '_') : 'global'
   const stem = base + '.' + tag
   const dir = hubBackupDir()
   await mkdir(dir, { recursive: true })

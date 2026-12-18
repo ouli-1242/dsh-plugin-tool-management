@@ -123,7 +123,7 @@ async function enabledToolNames(server: string): Promise<string[]> {
   }
   const live = await (async () => {
     try {
-      const r: any = await mcp.ops['mcpm-tools']({ serverName: server })
+      const r: any = await mcp.ops['mcpm-tools']?.({ serverName: server })
       return ((r && r.tools) || []).filter((t: any) => t.enabled !== false).map((t: any) => String(t.name))
     } catch { return [] }
   })()

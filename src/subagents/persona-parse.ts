@@ -96,7 +96,7 @@ export function parsePresetToolRules(frontmatter: string): Record<string, Preset
     const names = translateToolNameList(listOf(m[3]))
     // 空名单 = 不限制 = 不落盘，读到时也直接忽略，免得把"没开"读成"开了但空"。
     if (!names) continue
-    rules[m[1]] = { mode: m[2].toLowerCase() === 'deny' ? 'deny' : 'allow', names }
+    rules[m[1] ?? ''] = { mode: (m[2] ?? '').toLowerCase() === 'deny' ? 'deny' : 'allow', names }
   }
   return Object.keys(rules).length ? rules : undefined
 }
@@ -128,7 +128,7 @@ export function parsePersona(raw: string, fallbackName: string): PersonaDoc {
   if (m) {
     // 新写入用 `output:` + YAML 序列；旧文件是重复的 `output: 一行`。两种都读。
     let inOutputSequence = false
-    for (const line of m[1].split(/\r?\n/)) {
+    for (const line of (m[1] ?? '').split(/\r?\n/)) {
       if (inOutputSequence) {
         const item = /^\s*-\s?(.*)$/.exec(line)
         if (item) {
@@ -141,9 +141,9 @@ export function parsePersona(raw: string, fallbackName: string): PersonaDoc {
       }
       const kv = /^([A-Za-z_-]+)\s*:\s*(.*)$/.exec(line.trim())
       if (!kv) continue
-      const key = kv[1].toLowerCase()
+      const key = (kv[1] ?? '').toLowerCase()
       if (key === 'output') {
-        const value = decodeYamlScalar(kv[2]).trim()
+        const value = decodeYamlScalar(kv[2] ?? '').trim()
         if (value === '') inOutputSequence = true
         else outputLines.push(value)
         continue
@@ -151,12 +151,12 @@ export function parsePersona(raw: string, fallbackName: string): PersonaDoc {
       // 名单字段的引号是**逐条**的（含逗号的名字整体加引）：整值解码会把唯一加引的
       // 条目提前解开、再被 listOf 按逗号切坏 —— 这两个键存原值，解码交给 listOf。
       if (key === 'tools' || key === 'toolsdeny') {
-        data[key] = kv[2].trim()
+        data[key] = (kv[2] ?? '').trim()
         continue
       }
-      data[key] = decodeYamlScalar(kv[2]).trim()
+      data[key] = decodeYamlScalar(kv[2] ?? '').trim()
     }
-    toolsByPreset = parsePresetToolRules(m[1])
+    toolsByPreset = parsePresetToolRules(m[1] ?? '')
     body = src.slice(m[0].length)
   }
   const tools = translateToolNameList(listOf(data.tools))
