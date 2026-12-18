@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { hubPath } from '../hub.js'
 import { renameWithRetry } from '../skills/core-util.js'
+import { parseVersionedJson, type VersionedSchema } from '../storage-schema.js'
 import { normalizeScopeIntent, type ScopeIntent } from './intent.js'
 
 /** 侧车文件名（hub 根，与 `scope-overrides.json` 并排）。 */
@@ -19,6 +20,13 @@ export const SCOPE_INTENT_FILE = 'scope-intent.json'
 
 /** 读缓存 TTL：与覆盖表同一量级（界面点一下就回）。 */
 const TTL_MS = 300
+
+/** `scope-intent.json` 的版本规格：当前第 1 版；缺 `version` 的旧文件按第 1 版读。 */
+const SCOPE_INTENT_SCHEMA: VersionedSchema<ScopeIntent> = {
+  currentVersion: 1,
+  missingVersion: 1,
+  normalize: (doc) => normalizeScopeIntent(doc),
+}
 
 /** 意图存储的依赖：侧车文件路径与写锁。 */
 export interface IntentStoreDeps {
@@ -65,7 +73,8 @@ export function createIntentStore(deps: IntentStoreDeps): IntentStore {
 
   async function load(): Promise<ScopeIntent> {
     try {
-      return normalizeScopeIntent(JSON.parse(await readFile(file(), 'utf8')))
+      const parsed = parseVersionedJson(await readFile(file(), 'utf8'), SCOPE_INTENT_SCHEMA)
+      return parsed.ok ? parsed.value : empty()
     } catch {
       return empty()
     }
@@ -80,7 +89,9 @@ export function createIntentStore(deps: IntentStoreDeps): IntentStore {
       if ((e as { code?: string } | null)?.code === 'ENOENT') return empty()
       throw e
     }
-    return normalizeScopeIntent(JSON.parse(raw))
+    const parsed = parseVersionedJson(raw, SCOPE_INTENT_SCHEMA)
+    if (!parsed.ok) throw new Error(parsed.error)
+    return parsed.value
   }
 
   async function read(force = false): Promise<ScopeIntent> {
@@ -142,20 +153,19 @@ export function createIntentStore(deps: IntentStoreDeps): IntentStore {
         if ((e as { code?: string } | null)?.code === 'ENOENT') return { ok: true, quarantined: null }
         return { ok: false, error: deps.message(e) }
       }
+      const parsed = parseVersionedJson(raw, SCOPE_INTENT_SCHEMA)
+      if (parsed.ok) return { ok: true, quarantined: null }
+      // 与覆盖表同一条：未来版本原样留着，不隔离也不覆盖。
+      if (parsed.code === 'future-version') return { ok: false, error: parsed.error }
+      const target = file() + '.corrupt-' + Date.now()
       try {
-        normalizeScopeIntent(JSON.parse(raw))
-        return { ok: true, quarantined: null }
-      } catch {
-        const target = file() + '.corrupt-' + Date.now()
-        try {
-          await renameWithRetry(file(), target)
-        } catch (e) {
-          return { ok: false, error: deps.message(e) }
-        }
-        cache = null
-        rev += 1
-        return { ok: true, quarantined: target }
+        await renameWithRetry(file(), target)
+      } catch (e) {
+        return { ok: false, error: deps.message(e) }
       }
+      cache = null
+      rev += 1
+      return { ok: true, quarantined: target }
     })
   }
 

@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { hubPath } from '../hub.js'
 import { renameWithRetry } from '../skills/core-util.js'
+import { parseVersionedJson, type VersionedSchema } from '../storage-schema.js'
 import { TOOL_TABLE_DEFAULTS_VERSION } from '../tool-defaults.js'
 import {
   migrateScopeToolTableDefaults,
@@ -36,6 +37,21 @@ export const SCOPE_OVERRIDES_FILE = 'scope-overrides.json'
 
 /** 读缓存 TTL：够密（界面点一下就回）又不至于每个注入 step 都读盘。 */
 const TTL_MS = 300
+
+/**
+ * `scope-overrides.json` 的版本规格：当前第 1 版；缺 `version` 的旧文件按第 1 版读。
+ * `toolTableDefaultsVersion` 是嵌在同一份文档里的独立迁移标记，由 normalize 顺手处理。
+ */
+const SCOPE_OVERRIDES_SCHEMA: VersionedSchema<ScopeOverrides> = {
+  currentVersion: 1,
+  missingVersion: 1,
+  normalize(doc) {
+    const overrides = normalizeScopeOverrides(doc)
+    const marker = doc.toolTableDefaultsVersion
+    if (typeof marker === 'number' && marker >= TOOL_TABLE_DEFAULTS_VERSION) return overrides
+    return migrateScopeToolTableDefaults(overrides)
+  },
+}
 
 /** 会话覆盖存储的依赖：侧车路径与写锁。 */
 export interface ScopeStoreDeps {
@@ -124,13 +140,9 @@ export function createScopeStore(deps: ScopeStoreDeps): ScopeStore {
   }
 
   function parseOverrides(raw: string): ScopeOverrides {
-    const parsed = JSON.parse(raw)
-    const overrides = normalizeScopeOverrides(parsed)
-    const marker = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>).toolTableDefaultsVersion
-      : undefined
-    if (typeof marker === 'number' && marker >= TOOL_TABLE_DEFAULTS_VERSION) return overrides
-    return migrateScopeToolTableDefaults(overrides)
+    const parsed = parseVersionedJson(raw, SCOPE_OVERRIDES_SCHEMA)
+    if (!parsed.ok) throw new Error(parsed.error)
+    return parsed.value
   }
 
   async function load(): Promise<ScopeOverrides> {
@@ -333,19 +345,18 @@ export function createScopeStore(deps: ScopeStoreDeps): ScopeStore {
         if ((e as { code?: string } | null)?.code === 'ENOENT') return { ok: true, quarantined: null }
         return { ok: false, error: deps.message(e) }
       }
+      const parsed = parseVersionedJson(raw, SCOPE_OVERRIDES_SCHEMA)
+      if (parsed.ok) return { ok: true, quarantined: null }
+      // 比当前版本新的文档隔离了也读不懂：原样留着，让用户升级插件，不覆盖也不改名。
+      if (parsed.code === 'future-version') return { ok: false, error: parsed.error }
+      const target = file() + '.corrupt-' + Date.now()
       try {
-        normalizeScopeOverrides(JSON.parse(raw))
-        return { ok: true, quarantined: null }
-      } catch {
-        const target = file() + '.corrupt-' + Date.now()
-        try {
-          await renameWithRetry(file(), target)
-        } catch (e) {
-          return { ok: false, error: deps.message(e) }
-        }
-        cache = null
-        return { ok: true, quarantined: target }
+        await renameWithRetry(file(), target)
+      } catch (e) {
+        return { ok: false, error: deps.message(e) }
       }
+      cache = null
+      return { ok: true, quarantined: target }
     })
   }
 

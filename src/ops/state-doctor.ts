@@ -18,6 +18,8 @@
 // 判据与界面共用：这里的"存在"与场景页 / 档案编辑器同一套口径（`configuredServers` /
 // `knownSkillKeys` / `knownPersonas` / `promptsService.list`），不另起一套。
 
+import type { StorageIssue } from '../runtime/storage-health.js'
+
 /** 一条悬空引用。 */
 export interface DanglingRef {
   /** 住在哪儿（人可读的位置串，直接显示给用户）。 */
@@ -34,6 +36,8 @@ export interface DoctorReport {
   findings: DanglingRef[]
   /** 按类计数（界面标题用，省得自己再数一遍）。 */
   counts: Record<string, number>
+  /** 存储层问题（权限 / 写锁 / 侧车读坏）；空数组 = 没发现问题。 */
+  storage: StorageIssue[]
   /** 某一域的权威集合没读到（读失败 ≠ 集合为空）：报告必须说"这一类没查"，不能报"没有悬空"。 */
   skipped: string[]
 }
@@ -54,6 +58,8 @@ export interface StateDoctorDeps {
   indexQuarantined?(): Promise<{ at: number; corruptFile: string; reason: string; pluginVersion: string } | null>
   /** MCP 重启标记；`alive` = 记录的 pid 仍活着（那次重启可能还在跑，不算问题）。 */
   mcpRestartPending?(): Promise<{ server: string; level: 'global' | 'project'; phase: number; pid: number; alive: boolean } | null>
+  /** 存储层自检（权限 / 写锁 / 侧车）；返回 null = 这一轮没查（记进 skipped）。**可省**。 */
+  storage?(): Promise<StorageIssue[] | null>
 }
 
 const toSet = (list: string[] | null): Set<string> | null => (list === null ? null : new Set(list))
@@ -71,11 +77,14 @@ export async function runStateDoctor(deps: StateDoctorDeps): Promise<DoctorRepor
   // 冷启 1.8s，其中绝大部分是这四段串行等待 —— 并行后总耗时≈最慢那一域，而不是四者之和。
   // 单个读失败仍然只跳过自己那一类（Promise.all 不会因一个 reject 整体失败：
   // 各 deps 的失败都已被 `safe()` 转成 null，见 index.ts 的 state-doctor handler）。
-  const [presetsRaw, serversRaw, skills, personas] = await Promise.all([
+  const [presetsRaw, serversRaw, skills, personas, storageRaw] = await Promise.all([
     deps.presetIds(),
     deps.serverNames(),
     deps.skillKeys(),
     deps.personaNames(),
+    deps.storage === undefined
+      ? Promise.resolve([] as StorageIssue[])
+      : Promise.resolve().then(() => deps.storage!()).catch(() => null),
   ])
   const presets = toSet(presetsRaw)
   if (presets === null) skipped.push('prompts')
@@ -83,6 +92,7 @@ export async function runStateDoctor(deps: StateDoctorDeps): Promise<DoctorRepor
   if (servers === null) skipped.push('mcp')
   if (skills === null) skipped.push('skills')
   if (personas === null) skipped.push('subagents')
+  if (storageRaw === null) skipped.push('storage')
 
   // ① 场景记录 → 提示词预设。界面上那条 `scenes.prompt.missing` 标签今天**永远不亮**
   //    （宿主把"绑的预设读不到正文"当成"没绑"，见 memories/service.ts 的 resolveScenePreset），
@@ -180,5 +190,5 @@ export async function runStateDoctor(deps: StateDoctorDeps): Promise<DoctorRepor
 
   const counts: Record<string, number> = {}
   for (const row of findings) counts[row.kind] = (counts[row.kind] || 0) + 1
-  return { findings, counts, skipped }
+  return { findings, counts, storage: storageRaw ?? [], skipped }
 }

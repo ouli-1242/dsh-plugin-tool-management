@@ -5,6 +5,7 @@
 // 沿用上游机制：全局层接管 + 每个活动 agent scope 内二次注册。
 import { appendFile, rename, rm, stat } from 'node:fs/promises'
 import { isInsideRootResolved } from '../paths.js'
+import { formatStructuredLog, type LogLevel } from '../observability.js'
 import { workspaceCwdOfScopeKey } from '../scope/workspace-key.js'
 import {
   state,
@@ -40,10 +41,10 @@ const MAX_LOG_BYTES = 1 << 20
 const message = (e: unknown): string => String((e && (e as Error).message) || e)
 
 /** 串行写日志，超过上限滚动为 .1；日志失败不阻塞主流程（移植自上游）。 */
-function makeLog(): (event: string, detail?: unknown) => Promise<void> {
+function makeLog(): (event: string, detail?: unknown, level?: LogLevel) => Promise<void> {
   const file = logPath()
   let queue: Promise<void> = Promise.resolve()
-  return async (event: string, detail?: unknown) => {
+  return async (event: string, detail?: unknown, level: LogLevel = 'info') => {
     queue = queue.then(async () => {
       try {
         const current: any = await stat(file).catch(() => null)
@@ -51,7 +52,7 @@ function makeLog(): (event: string, detail?: unknown) => Promise<void> {
           await rm(`${file}.1`, { force: true })
           await rename(file, `${file}.1`)
         }
-        await appendFile(file, `${JSON.stringify({ ts: new Date().toISOString(), event, detail })}\n`, 'utf8')
+        await appendFile(file, `${formatStructuredLog(event, detail, level)}\n`, 'utf8')
       } catch {
         /* 日志失败不阻塞主流程 */
       }
@@ -194,9 +195,9 @@ export interface SkillsService {
 }
 
 /** 全插件共用的审计日志：单一串行写队列，避免多处写同一文件交叉。 */
-let sharedLog: ((event: string, detail?: unknown) => Promise<void>) | null = null
+let sharedLog: ((event: string, detail?: unknown, level?: LogLevel) => Promise<void>) | null = null
 /** 全插件共用的写日志函数（首次调用时创建，之后复用）。 */
-export function pluginLog(): (event: string, detail?: unknown) => Promise<void> {
+export function pluginLog(): (event: string, detail?: unknown, level?: LogLevel) => Promise<void> {
   if (!sharedLog) sharedLog = makeLog()
   return sharedLog
 }

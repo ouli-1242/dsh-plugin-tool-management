@@ -185,6 +185,9 @@ import { installMcpToolGuard } from './runtime/mcp-tool-guard.js'
 import { createAutoMemoryScope } from './runtime/auto-memory-scope.js'
 import { createToolRegistration } from './runtime/tool-registration.js'
 import { createOpsHelpers } from './ops/helpers.js'
+import { inspectStorageHealth, STORAGE_JSON_SIDECARS } from './runtime/storage-health.js'
+
+const DIAGNOSTICS_SIDECAR_NAMES = [...STORAGE_JSON_SIDECARS, 'audit.jsonl']
 
 // ---------------------------------------------------------------------------
 // 本插件碰到的服务面，只声明最小结构类型。完整契约在对应的 @deepseek-ai 包里；
@@ -4314,6 +4317,10 @@ export default {
               }
             } catch { return null }
           },
+          storage: async () => await inspectStorageHealth({
+            hubDir: hubRoot(),
+            sidecars: STORAGE_JSON_SIDECARS,
+          }),
         })
         return { ok: true, ...report }
       })().then((value) => {
@@ -4628,13 +4635,7 @@ export default {
         const quarantine = await safe(async () => readQuarantineMarker(hubRoot()))
         const toolTable = await safe(async () => { await readToolTableSettings(); return toolTableState() })
 
-        const sidecarNames = [
-          'memories-index.json', 'mcp-disabled-tools.json', 'tool-table.json',
-          'scope-overrides.json', 'scope-intent.json',
-          'inject-settings.json', 'scene-settings.json', 'slash-settings.json', 'sidebar-settings.json',
-          'mcp-notes.json', 'mcp-settings.json', 'mcp-known-tools.json',
-          'subagents-index.json', 'skills-state.json', 'mount.json', 'audit.jsonl',
-        ]
+        const sidecarNames = DIAGNOSTICS_SIDECAR_NAMES
         const sidecars: DiagnosticsSidecar[] = []
         for (const name of sidecarNames) {
           const abs = hubPath(name)
@@ -4701,7 +4702,11 @@ export default {
           counts,
           log: { path: hubPath('audit.jsonl'), bytes: auditBytes },
           doctor: doctor && doctor.ok !== false
-            ? { findings: Array.isArray(doctor.findings) ? doctor.findings : [], skipped: Array.isArray(doctor.skipped) ? doctor.skipped : [] }
+            ? {
+              findings: Array.isArray(doctor.findings) ? doctor.findings : [],
+              storage: Array.isArray(doctor.storage) ? doctor.storage : [],
+              skipped: Array.isArray(doctor.skipped) ? doctor.skipped : [],
+            }
             : null,
         })
         return { ok: true, text }
@@ -5629,7 +5634,7 @@ export default {
       const bypassedByFullAccess = (exec: any): boolean => {
         if (!isApprovalNever(ctx, exec)) return false
         // 留痕：完全权限下跳过确认属于「用户已授权」，但要可审计（日志失败不阻塞主流程）。
-        pluginLog()('confirm-bypass', `完全权限（approval=never）：跳过${CONFIRM_LABELS[String(exec && exec.name)]}的确认，直接放行`).catch(() => {})
+        pluginLog()('confirm-bypass', `完全权限（approval=never）：跳过${CONFIRM_LABELS[String(exec && exec.name)]}的确认，直接放行`, 'warn').catch(() => {})
         return true
       }
       // 确认门是「问用户要不要做」，如果这个请求本来就做不成，弹卡 / 写 bypass 日志只会产生

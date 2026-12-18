@@ -40,7 +40,11 @@ export interface DiagnosticsInput {
   sidecars: DiagnosticsSidecar[]
   counts: Record<string, number>
   log: { path: string; bytes: number | null } | null
-  doctor: { findings: Array<{ where: string; kind: string; name: string }>; skipped: string[] } | null
+  doctor: {
+    findings: Array<{ where: string; kind: string; name: string }>
+    storage?: Array<{ code: string; path: string; detail: string }>
+    skipped: string[]
+  } | null
   /** 生成时间（测试注入用）。 */
   now?: Date
 }
@@ -100,6 +104,9 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
     lines.push('悬空引用体检: ' + (d.findings.length ? d.findings.length + ' 项' : '未发现') +
       (d.skipped.length ? '（未查: ' + d.skipped.join('、') + '）' : ''))
     for (const f of d.findings) lines.push('- [' + f.kind + '] ' + f.where + ' → ' + f.name)
+    const storage = Array.isArray(d.storage) ? d.storage : []
+    lines.push('存储体检: ' + (storage.length ? storage.length + ' 项' : (d.skipped.includes('storage') ? '未查' : '未发现')))
+    for (const issue of storage) lines.push('- [' + issue.code + '] ' + issue.path + ': ' + issue.detail)
   } else {
     lines.push('悬空引用体检: 未运行')
   }

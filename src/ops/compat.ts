@@ -186,7 +186,7 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
             degraded: degraded.map((item: CapabilityFinding) => ({ id: item.id, state: item.state, detail: item.detail })),
             blockers: assessment.identity.blockers,
             sameAsHost: assessment.identity.sameAsHost,
-          }).catch(() => {})
+          }, degraded.length > 0 || assessment.identity.blockers.length > 0 ? 'warn' : 'info').catch(() => {})
         }
         return {
           ok: true,
