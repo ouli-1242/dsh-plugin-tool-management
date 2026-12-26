@@ -98,8 +98,6 @@ export const CAPABILITY_SPECS: readonly CapabilitySpec[] = [
     fallback: 'refuse-operation',
     fields: [
       { name: 'headers', instanceOf: 'Map' },
-      { name: 'sessionPaths', instanceOf: 'Map' },
-      { name: 'invalidSessionPaths', instanceOf: 'Map' },
       { name: 'entities', instanceOf: 'Map' },
     ],
   },
@@ -134,7 +132,13 @@ export const CAPABILITY_SPECS: readonly CapabilitySpec[] = [
     kind: 'write',
     owner: 'workspace',
     fallback: 'disable-destructive',
-    methods: ['indexHeader'],
+    // 旧宿主公开 indexHeader 方法；新宿主移除了它，冷会话补索引直接写 headers Map。
+    probe: (t) => {
+      const target = t as { indexHeader?: unknown; headers?: unknown }
+      return typeof target?.indexHeader === 'function' || target?.headers instanceof Map
+        ? undefined
+        : '宿主工作区索引缺少 indexHeader 方法与 headers Map：冷会话无法补索引'
+    },
   },
   {
     id: 'workspace.archive-native',
@@ -164,9 +168,9 @@ export const CAPABILITY_SPECS: readonly CapabilitySpec[] = [
     kind: 'write',
     owner: 'workspace',
     fallback: 'native-entry',
-    methods: ['archiveWorkspaceSessions'],
+    methods: ['archiveAllSessions'],
     optional: true,
-    probe: (t) => callableWithSentinel(t, 'archiveWorkspaceSessions', [PROBE_SENTINEL]),
+    probe: (t) => callableWithSentinel(t, 'archiveAllSessions', PROBE_SENTINEL),
   },
   {
     id: 'workspace.delete-native',

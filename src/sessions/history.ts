@@ -62,7 +62,9 @@ export interface SessionsRegistry {
   archivedSessionDetails?: () => Promise<{ items: Array<{ sessionId: string; createdAt?: number; cwd?: string; title?: string; archivedAt?: number }> }>
   archivedAt?(sessionId: string): number | undefined
   /** 可选：工作区记账表（ArchiveWorkspaceRegistry 提供），history-list 用它反查会话归属与组标题。 */
-  requireTable?(): { get(id: string): { title?: string; path?: string; sessionIds: string[] } | undefined; entries(): Array<[string, { title?: string; path?: string; sessionIds: string[] }]> }
+  requireTable?(): { get(id: string): { title?: string; path?: string; defaultEnvironmentId?: unknown; sessionIds: string[] } | undefined; entries(): Array<[string, { title?: string; path?: string; defaultEnvironmentId?: unknown; sessionIds: string[] }]> }
+  /** 可选：按工作区记录解析主目录（新宿主经默认环境读取目录，旧宿主退回记录上的 `path`）。 */
+  workspaceMainDirectory?(workspace: { defaultEnvironmentId?: unknown; path?: unknown } | undefined): string | undefined
   /**
    * 可选：注册表状态；`workspaceIds` 为权威显示顺序，`archivedSessionIds` 为**权威归档集合**
    *（`archivedSessionMetadata().items` 只是它的有损投影 —— 判「能不能删」必须用这里）。
@@ -309,8 +311,8 @@ export function createHistoryDomain(deps: HistoryDomainDeps): HistoryDomain {
    *   3. 没有任何活登记                      → 按会话目录重建分组（`path:<归一化路径>`），
    *      目录仍在则可一键重新登记（写回宿主），目录已不在则退到 header 里的原始 cwd。
    * 宿主删除工作区是硬删、不留墓碑，登记一没，`workspaceId` 就再也查不到；但会话目录
-   * （`registry.sessionPaths` / header.cwd）还在，所以归属可以按目录重建、并在目录回来时
-   * 自动并回同一组。除插件自己 `data/` 下的「见过的登记」快照外，本函数不写任何宿主状态。
+   * （旧宿主的 `registry.sessionPaths` 或 header.cwd）还在，所以归属可以按目录重建、
+   * 并在目录回来时自动并回同一组。除插件自己 `data/` 下的「见过的登记」快照外，本函数不写任何宿主状态。
    * 任何一步失败都降级为「不分组」，绝不阻断列表。
    */
   async function buildHistoryGroups(
@@ -345,7 +347,10 @@ export function createHistoryDomain(deps: HistoryDomainDeps): HistoryDomain {
         for (const wid of ids) {
           const rec = table.get(wid)
           if (!rec || !Array.isArray(rec.sessionIds)) continue
-          const path = typeof rec.path === 'string' && rec.path ? rec.path : undefined
+          const resolvedPath = typeof registry.workspaceMainDirectory === 'function'
+            ? registry.workspaceMainDirectory(rec)
+            : undefined
+          const path = resolvedPath ?? (typeof rec.path === 'string' && rec.path ? rec.path : undefined)
           const title = (rec.title && String(rec.title)) || (path ? workspaceBaseName(path) : String(wid))
           for (const sid of rec.sessionIds) if (!owned.has(sid)) owned.set(sid, wid)
           if (path) {
@@ -398,15 +403,15 @@ export function createHistoryDomain(deps: HistoryDomainDeps): HistoryDomain {
         const existing = groupsById.get(key)
         if (existing) {
           // 同目录的多个会话：只要磁盘目录真实存在，即可重新登记。
-          // 注意：不能只看宿主 sessionPaths 命中——索引里可能残留已被删除目录的 sessionId。
+          // 注意：不能只看宿主目录索引命中——索引里可能残留已被删除目录的 sessionId。
           if (await directoryExists(path)) {
             existing.canRegister = true
             existing.dirMissing = false
           }
           continue
         }
-        // canRegister 必须落到「目录真实存在」：仅靠 canonical/sessionPaths 命中会把
-        // 已被删除的工作区目录误判为可登记，界面继续显示「重新登记」。
+        // canRegister 必须落到「目录真实存在」：仅靠目录索引命中会把已被删除的工作区
+        // 目录误判为可登记，界面继续显示「重新登记」。
         const canRegister = await directoryExists(path)
         const view: SessionsGroupView = {
           id: key,

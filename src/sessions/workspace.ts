@@ -88,9 +88,13 @@ interface WorkspaceSnapshotRecord {
 /** 宿主工作区登记实体在本文件里的使用面（官方 `Workspace` 接口的最小投影）。 */
 interface WorkspaceLike {
 	id?: unknown;
+	/** 旧宿主把主目录直接放在登记实体上；新宿主改由默认环境承载。 */
 	path?: string;
 	title?: string;
+	defaultEnvironmentId?: unknown;
 	sessionIds?: readonly string[];
+	/** 新宿主提供的持久记账判据（不受 header 索引过滤影响）。 */
+	accounts?(sessionId: string): boolean;
 	attachSession?(sessionId: string): Promise<void>;
 }
 
@@ -167,7 +171,7 @@ interface ArchiveWorkspaceConfig {
 }
 
 /**
- * 构造入参：宿主注入的工作区注册表实例。官方 `WorkspaceRegistry` 把四个索引 Map 与
+ * 构造入参：宿主注入的工作区注册表实例。官方 `WorkspaceRegistry` 把索引 Map 与
  * requireState / enqueueOperation 等标为 private（运行时存在），因此入参只声明本文件
  * 真正依赖的公开面，其余成员在构造期收窄。
  */
@@ -178,17 +182,25 @@ interface HostWorkspaceRegistryInput {
 	create?(path: string, title?: string): Promise<WorkspaceLike>;
 }
 
+/** 宿主环境存储的最小读面：从工作区的默认环境解析主目录。 */
+interface HostEnvironments {
+	mainDirectory?(environmentId: string): string;
+}
+
 /** 本文件实际使用的注册表面：索引 Map 与归档/索引入口在宿主运行时必定存在。 */
 interface HostWorkspaceRegistry extends RegistryLike {
 	archiveSession(sessionId: string): Promise<void>;
-	indexHeader(header: SessionHeader): Promise<unknown>;
+	/** 旧宿主公开的头部索引入口；新宿主移除该公开方法，冷会话直接写入 headers Map。 */
+	indexHeader?(header: SessionHeader): Promise<unknown>;
+	environments?: HostEnvironments;
 	archivedAt?(sessionId: string): number | undefined;
 	archivedSessionDetails?(): Promise<{ items: Array<{ sessionId: string; archivedAt?: number }> }>;
+	/** 新宿主原生批量归档：返回本次新增的归档 id，未知工作区返回 undefined。 */
+	archiveAllSessions?(workspaceId: string): Promise<readonly string[] | undefined>;
 	archiveWorkspaceSessions?(workspaceId: string): Promise<{ archivedSessionIds: string[]; archivedSessionIdsAdded: string[] }>;
 	/**
-	 * 官方契约是 `Promise<void>`（dsh-workspace lib/index.js:551-560、types/index.d.ts:224）：
-	 * `enqueueOperation` 的回调无论走早退还是写入分支都不返回值。这里按真实形状声明，
-	 * 免得有人以为能拿它回传的归档集合 ——原先正是这个误会让用户点「恢复」必报失败。
+	 * 官方契约是 `Promise<void>`：`enqueueOperation` 的回调无论走早退还是写入分支都不返回值。
+	 * 这里按真实形状声明，免得有人以为能拿它回传的归档集合 ——原先正是这个误会让用户点「恢复」必报失败。
 	 */
 	unarchiveSession?(sessionId: string): Promise<void>;
 	unarchiveSessions?(target: ArchivedBatchTarget): Promise<{ archivedSessionIds: string[]; unarchivedSessionIds: string[] }>;
@@ -209,30 +221,31 @@ interface SessionsBridge extends ReturnType<typeof createSessionsBridge> {
  * 独立归档门面：消费当前宿主服务，不注册或替换 workspaceRegistry。
  * 外部服务有原生接口时优先委托；官方缺口由受检查的兼容层补齐。
  *
- * 实测边界：现装宿主**没有任何**原生归档扩展接口
- * ——全量 grep `archivedSessionDetails` / `deleteArchivedSessions` / `unarchiveSessions`
- * 均不存在，`@michengai/dsh-archive-manager` 也未安装。因此下面所有
- * `typeof this.registry.X === "function"` 的委托分支在当前环境**都是死代码**，
- * 实际执行路径永远是 sessions/bridge.ts 的私有适配（依赖官方声明为 private 的方法，
- * 并直接改 registry.headers / sessionPaths / invalidSessionPaths）。
- * 所以「不再替换服务、不再与外部插件争注册」成立，但**不能由此推出耦合下降或零侵入**。
+ * 宿主把索引 Map（headers / entities）与 requireState / requireTable / setState /
+ * readSessionHeader / enqueueOperation 标为 private，运行时存在 —— 兼容层依赖这些形状，
+ * 并由 sessions/bridge.ts 的成员检查兜底。旧宿主还有 sessionPaths / invalidSessionPaths，
+ * 新宿主已移除它们；门面只在这两个 Map 仍存在时顺手清理。
+ * 「不再替换服务、不再与外部插件争注册」成立，但不代表零侵入。
  * 另：改为门面后新增的墓碑 indexHeader 守卫只覆盖本门面的调用；宿主自身的
- * WorkspaceRegistry.indexHeaders()（dsh-workspace index.js:706/735/466）不再经过它，
- * 「阻止 stale list 把已删会话编回索引」的保护范围是门面内部而非宿主全量。
+ * WorkspaceRegistry.indexHeaders() 不经过它，「阻止 stale list 把已删会话编回索引」
+ * 的保护范围是门面内部而非宿主全量。
  *
- * `deleteSession(sessionId)` 的顺序即语义：校验已知会话；实时会话先
+ * 删除仍走本门面的 `deleteSession(sessionId)` 自有序列：校验已知会话；实时会话先
  * flush 再 detach；等待投影缓存写入完成；移除归档标记和工作区记账；
  * 删除投影缓存，级联删除 SUBAGENT 子会话并清理 spill；最后才删除转录
  * 目录。fork 分支虽有 `parentSession`，但属于独立用户会话，不参与级联。
+ * 宿主现在也提供原生 deleteSession，但它的级联与记账语义不同（且不清理 spill、投影缓存），
+ * 因此保留自有序列，原生入口仅用于能力评估与路由报告。
  *
  * 转录工件删除成功后才提交父会话记账清理；任一步失败均保留归档标记、工作区
  * 记账和头部索引，以便再次调用同一入口完成删除。SUBAGENT 级联跨多个转录
  * 工件，无法组成事务：子会话可能已先删除，重试会跳过它们并继续处理仍保留的
  * 父会话。
- * 物理删除成功后清理宿主索引（headers / sessionPaths / invalidSessionPaths），
+ * 物理删除成功后清理宿主索引（headers，旧宿主含 sessionPaths / invalidSessionPaths），
  * 本门面的墓碑阻止重试时误认旧生命周期，并允许不同创建时间的同 id 新会话。
  * 方法只通过插件自己的 History HTTP ops 暴露，不注册同名宿主 RPC。
- * 兼容层不拦截官方的 indexHeader，因此不承诺修正外部后端返回陈旧列表的行为。
+ * 冷会话补索引时优先走宿主公开的 indexHeader，缺失时直接写入 headers Map，
+ * 不承诺修正外部后端返回陈旧列表的行为。
  */
 /**
  * 官方 JSONL 后端「会话自有目录」布局的兼容适配。
@@ -399,6 +412,20 @@ var ArchiveWorkspaceRegistry = class {
 	capabilities(force = false) { return this.bridge.capabilities(force); }
 	/** 指定能力 id 中不可用的那些；不抛错，供只读路径降级。 */
 	capabilityRefusals(ids: readonly string[]) { return this.bridge.refusalsFor("read", ids); }
+	/**
+	 * 工作区登记的主目录：相对旧宿主直接读记录上的 `path`，新宿主通过默认环境解析。
+	 * 环境记录缺失时返回 undefined，由调用方决定跳过还是退回原路径。
+	 */
+	workspaceMainDirectory(workspace: { defaultEnvironmentId?: unknown; path?: unknown } | undefined): string | undefined {
+		const environmentId = workspace?.defaultEnvironmentId;
+		if (typeof environmentId === "string" && environmentId && typeof this.registry.environments?.mainDirectory === "function") {
+			try {
+				const directory = this.registry.environments.mainDirectory(environmentId);
+				if (typeof directory === "string" && directory) return directory;
+			} catch { /* 环境记录缺失时退回记录里的 path */ }
+		}
+		return typeof workspace?.path === "string" && workspace.path ? workspace.path : undefined;
+	}
 	recordArchive(id: string, at: number | null) {
 		const task = this.ledgerTail.then(async () => {
 			await this.ensureArchivedAtLoaded();
@@ -602,7 +629,7 @@ var ArchiveWorkspaceRegistry = class {
 					if (created) entity = await host.create(cwd);
 					entry.entity = entity;
 					const record = {
-						path: String(entity?.path ?? cwd),
+						path: this.workspaceMainDirectory(entity) ?? cwd,
 						title: String(entity?.title ?? "") || workspaceBaseName(cwd) || cwd,
 						created,
 					};
@@ -622,7 +649,9 @@ var ArchiveWorkspaceRegistry = class {
 				continue;
 			}
 			try {
-				const already = Array.isArray(entry.entity.sessionIds) && entry.entity.sessionIds.includes(sessionId);
+				const already = typeof entry.entity.accounts === "function"
+					? entry.entity.accounts(sessionId)
+					: Array.isArray(entry.entity.sessionIds) && entry.entity.sessionIds.includes(sessionId);
 				await entry.entity.attachSession(sessionId);
 				// 只在**真的挂上**时上报：正常恢复（登记里本来就有这个会话）不该弹提示。
 				if (!already) result.attached.push(sessionId);
@@ -664,7 +693,7 @@ var ArchiveWorkspaceRegistry = class {
 		// 解析不到即走上面的 create 分支，此后 entity 必定已定义（类型层无法表达该不变式）。
 		const record = {
 			id: String(entity!.id),
-			path: String(entity!.path ?? target),
+			path: this.workspaceMainDirectory(entity!) ?? target,
 			title: String(entity!.title ?? "") || workspaceBaseName(target) || target,
 		};
 		await this.rememberWorkspaces([record]);
@@ -673,7 +702,8 @@ var ArchiveWorkspaceRegistry = class {
 	}
 	/**
 	 * 把宿主索引里**属于该目录**的已知会话挂回这条登记（幂等；已在册的不重复上报）。
-	 * 只信 `registry.sessionPaths`（宿主按真实目录建的规范路径索引），不猜路径。
+	 * 旧宿主按 `registry.sessionPaths`（规范路径索引）归目录；新宿主移除了该索引，
+	 * 改读持久化头部的 `cwd` —— 它才是会话归属目录的真源。不猜路径。
 	 * @param {{ sessionIds?: string[], attachSession?: (id: string) => Promise<void> }} entity - 宿主登记对象。
 	 * @param {string} path - 该登记的规范路径。
 	 * @returns {Promise<{ attached: string[], attachSkipped: Array<{ sessionId: string, reason: string }> }>} 挂回结果。
@@ -681,14 +711,27 @@ var ArchiveWorkspaceRegistry = class {
 	async attachKnownSessions(entity: WorkspaceLike, path: string) {
 		const attached: string[] = [];
 		const attachSkipped: Array<{ sessionId: string; reason: string }> = [];
-		const sessionPaths = this.registry?.sessionPaths;
-		if (!(sessionPaths instanceof Map) || typeof entity?.attachSession !== "function") return { attached, attachSkipped };
+		if (typeof entity?.attachSession !== "function") return { attached, attachSkipped };
+		const owns = (sessionId: string) => typeof entity.accounts === "function"
+			? entity.accounts(sessionId)
+			: Array.isArray(entity.sessionIds) && entity.sessionIds.includes(sessionId);
 		const key = workspacePathKey(path);
-		const candidates = [];
-		for (const [sessionId, sessionPath] of sessionPaths) {
-			if (typeof sessionPath !== "string" || workspacePathKey(sessionPath) !== key) continue;
-			if (Array.isArray(entity.sessionIds) && entity.sessionIds.includes(sessionId)) continue;
-			candidates.push(String(sessionId));
+		const candidates: string[] = [];
+		const sessionPaths = this.registry?.sessionPaths;
+		if (sessionPaths instanceof Map) {
+			for (const [sessionId, sessionPath] of sessionPaths) {
+				if (typeof sessionPath !== "string" || workspacePathKey(sessionPath) !== key) continue;
+				if (owns(String(sessionId))) continue;
+				candidates.push(String(sessionId));
+			}
+		} else {
+			let headers: SessionHeader[] = [];
+			try { headers = await this.listStoredHeaders(); } catch { headers = []; }
+			for (const header of headers) {
+				if (typeof header?.cwd !== "string" || workspacePathKey(header.cwd) !== key) continue;
+				if (owns(String(header.id))) continue;
+				candidates.push(String(header.id));
+			}
 		}
 		for (const sessionId of candidates) {
 			try {
@@ -813,6 +856,15 @@ var ArchiveWorkspaceRegistry = class {
 	 */
 	async archiveWorkspaceSessions(workspaceId: string) {
 		this.bridge.checkWorkspace("batch");
+		if (typeof this.registry.archiveAllSessions === "function") {
+			const added = await this.registry.archiveAllSessions(workspaceId);
+			if (added === undefined) throw new Error(`unknown workspace "${workspaceId}"`);
+			await this.reconcileArchiveLedger();
+			return {
+				archivedSessionIds: [...this.requireState().archivedSessionIds],
+				archivedSessionIdsAdded: [...added],
+			};
+		}
 		if (typeof this.registry.archiveWorkspaceSessions === "function") {
 			const result = await this.registry.archiveWorkspaceSessions(workspaceId);
 			await this.reconcileArchiveLedger();
@@ -1142,8 +1194,8 @@ var ArchiveWorkspaceRegistry = class {
 		))
 			this.deletedIdentities.delete(evicted);
 		this.headers.delete(sessionId);
-		this.sessionPaths.delete(sessionId);
-		this.invalidSessionPaths.delete(sessionId);
+		if (this.sessionPaths instanceof Map) this.sessionPaths.delete(sessionId);
+		if (this.invalidSessionPaths instanceof Map) this.invalidSessionPaths.delete(sessionId);
 	}
 	/**
 	 * 已删除会话对归档/删除入口都视为未知。实时复用同一 id 时撤墓碑，
@@ -1201,7 +1253,11 @@ var ArchiveWorkspaceRegistry = class {
 	 */
 	async indexHeader(header: SessionHeader) {
 		if (this.deletedSessionIds.has(header.id)) return;
-		return this.registry.indexHeader(header);
+		if (typeof this.registry.indexHeader === "function") return this.registry.indexHeader(header);
+		// 新宿主不再公开 indexHeader；冷会话补登记只能写入 registry.headers 这张私有索引 Map。
+		if (!(this.headers instanceof Map)) throw new Error("工作区索引 headers 不兼容，未修改数据");
+		this.headers.set(header.id, header);
+		return header;
 	}
 	/** 统一旧版头部数组与 0.1.3 的持久化快照，供父类索引和本插件枚举共用。 */
 	async listStoredHeaders(): Promise<SessionHeader[]> {

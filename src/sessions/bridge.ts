@@ -8,14 +8,15 @@ export { CapabilityRefusalError };
 
 /**
  * 工作区注册表在本文件中的使用面。requireState / requireTable / setState /
- * readSessionHeader / enqueueOperation 及四个索引 Map 在官方声明中均为
+ * readSessionHeader / enqueueOperation 及索引 Map 在官方声明中均为
  * private，宿主运行时存在 —— 这里按实际调用形状声明最小结构。
+ * sessionPaths / invalidSessionPaths 已从宿主移除，只在旧形态上继续按可选成员清理。
  */
 export interface RegistryLike {
   archivedSessionIds: readonly string[];
   headers: Map<string, unknown>;
-  sessionPaths: Map<string, unknown>;
-  invalidSessionPaths: Map<string, unknown>;
+  sessionPaths?: Map<string, unknown>;
+  invalidSessionPaths?: Map<string, unknown>;
   entities: Map<string, unknown>;
   enqueueOperation<T>(fn: () => Promise<T>): Promise<T>;
   [key: string]: unknown;
@@ -337,9 +338,9 @@ export function createSessionsBridge(
     requireCapabilities(operation, ["workspace.read-state", "workspace.enqueue"]);
     return { via: "adapter", refusals: [] };
   }
-  /** 工作区索引的形状检查。 */
+  /** 工作区索引的形状检查：只要求本门面实际读写的 headers / entities。 */
   function checkIndexShape() {
-    for (const name of ["headers", "sessionPaths", "invalidSessionPaths", "entities"]) {
+    for (const name of ["headers", "entities"]) {
       if (!(registry[name] instanceof Map)) throw new Error(`工作区索引 ${name} 不兼容，未修改数据`);
     }
   }

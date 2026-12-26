@@ -1173,24 +1173,47 @@ export default {
         const reg = await evolutionConfig.readWorkspaces()
         const host = ctx.get('workspaceRegistry') as {
           resolveByPath?(p: string): Promise<unknown>
+          list?(): Array<{ id?: unknown; title?: unknown; defaultEnvironmentId?: unknown; path?: unknown }>
+          environments?: { mainDirectory?(environmentId: string): string }
           requireState?(): { workspaceIds: readonly string[] }
-          entities?: Map<string, { path?: string; title?: string }>
+          entities?: Map<string, { path?: string; title?: string; defaultEnvironmentId?: unknown }>
         } | undefined
         const { existsSync } = await import('node:fs')
         const labelOf = (cwd: string, hash: string): string =>
           String(reg.workspaces[hash]?.label || '') || cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || hash.slice(0, 8)
+        // 新宿主把主目录挂在默认环境上，旧宿主直接放在登记实体上。
+        const mainDirectoryOf = (workspace: { defaultEnvironmentId?: unknown; path?: unknown } | undefined): string => {
+          const envId = workspace?.defaultEnvironmentId
+          if (typeof envId === 'string' && envId && typeof host?.environments?.mainDirectory === 'function') {
+            try {
+              const dir = host.environments.mainDirectory(envId)
+              if (typeof dir === 'string' && dir) return dir
+            } catch { /* 环境记录缺失时退回记录里的 path */ }
+          }
+          return typeof workspace?.path === 'string' ? workspace.path : ''
+        }
 
-        // 宿主侧的工作区：id → 实体（`path` / `title`）。取不到就返回 null，走下面的退化分支。
+        // 宿主侧的工作区：优先 list()（按持久显示顺序），否则走 entities + workspaceIds。
+        // 取不到就返回 null，走下面的退化分支。
         let hostList: Array<{ cwd: string; title: string }> | null = null
-        if (host !== undefined && host.entities instanceof Map && typeof host.requireState === 'function') {
+        if (host !== undefined) {
           try {
-            const ids = host.requireState().workspaceIds || []
             hostList = []
-            for (const id of ids) {
-              const entity = host.entities.get(id)
-              const cwd = String(entity?.path || '')
-              if (cwd === '') continue
-              hostList.push({ cwd, title: String(entity?.title || '') })
+            const workspaces = typeof host.list === 'function'
+              ? host.list()
+              : host.entities instanceof Map && typeof host.requireState === 'function'
+                ? (host.requireState().workspaceIds || [])
+                  .map((id) => host.entities?.get(id))
+                  .filter((entity): entity is { path?: string; title?: string; defaultEnvironmentId?: unknown } => entity !== undefined)
+                : undefined
+            if (workspaces === undefined) {
+              hostList = null
+            } else {
+              for (const entity of workspaces) {
+                const cwd = mainDirectoryOf(entity)
+                if (cwd === '') continue
+                hostList.push({ cwd, title: String(entity?.title || '') })
+              }
             }
           } catch { hostList = null }
         }
