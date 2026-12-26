@@ -324,6 +324,8 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
           blockers?: readonly string[]
           /** 待复核的包（`host-contracts` 行）：客户端按它出各语言的包名 / 功能名句子。 */
           contracts?: Array<{ package: string; feature: string }>
+          /** 宿主是否提供原生 deleteSession（`native-delete` 行，仅作说明）。 */
+          nativeDelete?: boolean
         }
         const rows: OverviewRow[] = []
         const push = (row: OverviewRow) => rows.push(row)
@@ -503,12 +505,15 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
           detail: slash.tools || slash.quickPrompts ? '开关已开（在对话输入框打 / 唤出已打开的那几段）' : '两段都已关闭（本页可重新打开）',
           slashTools: slash.tools, slashQuickPrompts: slash.quickPrompts,
         })
-        const nativeNote = notes.get('workspace.delete-native')
+        // 宿主原生 deleteSession 只作观测：本插件删除始终走自有完整序列，不是降级项。
+        const nativeDeleteAvailable = assessment?.findings.some((item) => item.id === 'workspace.delete-native' && item.state === 'ok') === true
         push({
           key: 'native-delete', label: '宿主原生删除入口', tab: 'compat',
-          state: nativeNote ? 'partial' : 'ok',
-          detail: nativeNote?.detail ?? '宿主未提供原生删除入口（本插件自有完整序列）',
-          ...noteFields(nativeNote),
+          state: 'ok',
+          detail: nativeDeleteAvailable
+            ? '宿主已提供原生 deleteSession；删除仍走本插件自有完整序列（只级联已归档子会话，并清理 spill、记账与缓存行）'
+            : '宿主未提供原生删除入口（本插件自有完整序列）',
+          ...(nativeDeleteAvailable ? { nativeDelete: true } : {}),
         })
         // 身份 / 版本：与 compat-status 同一份数据。
         const identity = assessment?.identity

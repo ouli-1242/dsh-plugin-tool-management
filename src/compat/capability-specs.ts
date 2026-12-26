@@ -177,14 +177,11 @@ export const CAPABILITY_SPECS: readonly CapabilitySpec[] = [
     label: '宿主原生删除入口',
     kind: 'delete',
     owner: 'workspace',
-    // 不能写 `disable-destructive`：这个槽位空着时插件自己把整个删除做完，没有任何东西被
-    // 停用。`native-entry` 说的是实际发生的事（适配器接管）。
-    fallback: 'native-entry',
+    // 仅作能力观测：宿主原生 deleteSession 的级联与清理语义与本插件不同，删除路由不走这里。
+    fallback: 'inform-only',
     methods: ['deleteSession'],
     optional: true,
-    // 删除路由的 native 判定此前只看方法存在：宿主升级把同名
-    // 方法换成别的签名，路由仍会走 native 裸调。哨兵真调把口径提到「可调用」，
-    // 文本比对收紧（见 inspectCapability 的 delete 类分支）负责「实现漂移」那一层。
+    // 哨兵真调确认方法可调用；抛出的异步受控拒绝在探针里被吞掉。
     probe: (t) => callableWithSentinel(t, 'deleteSession', PROBE_SENTINEL),
   },
   // ---- 会话运行时（私有成员，只在活宿主分支上用）------------------------

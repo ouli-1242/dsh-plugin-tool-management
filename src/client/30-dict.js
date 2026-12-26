@@ -499,7 +499,7 @@
         "compat.ov.toolTable": "模型工具表", "compat.ov.toolTable.all": "{total} 个工具全部下发",
         "compat.ov.toolTable.unknown": "工具表侧车损坏或不可读：暂时沿用上次成功值（没有则出厂默认），保存已禁用",
         "compat.ov.toolTable.factory": "出厂默认关掉 {hidden}/{total} 个", "compat.ov.toolTable.mixed": "关掉 {hidden}/{total} 个（含出厂默认 {defaults} 个）",
-        "compat.ov.nativeDelete": "宿主原生删除入口", "compat.ov.nativeDelete.ok": "宿主未提供原生删除入口（本插件自有完整序列）",
+        "compat.ov.nativeDelete": "宿主原生删除入口", "compat.ov.nativeDelete.ok": "宿主未提供原生删除入口（本插件自有完整序列）", "compat.ov.nativeDelete.available": "宿主已提供原生 deleteSession；删除仍走本插件自有完整序列（只级联已归档子会话，并清理 spill、记账与缓存行）",
         "compat.ov.hostIdentity": "宿主身份与模块", "compat.ov.hostIdentity.ok": "模块与宿主同源（宿主 DSH {version}）", "compat.ov.hostIdentity.asar": "官方包与宿主同版本（DSH {version}），但宿主跑在 {name} 里、插件在归档外", "compat.ov.hostIdentity.degraded": "存在阻塞项：{list}",
         "compat.ov.hostContracts": "宿主契约（事件 / 配置键 / 布局 / 界面）",
         "compat.ov.hostContracts.ok": "canary 齐全：事件名、配置键、磁盘布局与客户端界面标记仍与适配基准一致",
@@ -596,7 +596,6 @@
         "compat.note.mcpDisabledTools.unknown": "MCP 停用表状态不可读：所有 mcp__* 工具已被拒绝调用；请到 MCP 页查看并重置停用表。",
         "compat.note.httpFenceFallback.missing": "宿主 connection 服务未提供请求栅栏（{reason}）：已退回本地判定（只校验回环 Host 与 Origin，没有浏览器会话鉴权）。",
         "compat.note.httpFenceFallback.threw": "宿主请求栅栏抛错（{reason}）：本次请求已退回本地判定（只校验回环 Host 与 Origin，没有浏览器会话鉴权）。",
-        "compat.note.workspaceDeleteNative": "宿主已提供原生 {entry}：本插件仍走自有完整序列（级联子会话 + spill + 记账 + 缓存行），尚未切换到原生入口。",
         "compat.note.mcpServerNameAmbiguous.separator": "这些 MCP 服务器名里含 __（{names}）：工具全名 mcp__<server>__<tool> 因此切不唯一，界面上的勾选可能落不到停用表里那条键上（工具本身照常可用）。改名可消除；不改也能用。",
         "compat.note.mcpServerNameAmbiguous.prefix": "这些 MCP 服务器名互为 __ 前缀关系（{pairs}）：例如 mcp__a__b__c 既可以读成 a 的 b__c，也可以读成 a__b 的 c，界面上的勾选可能落不到停用表里那条键上（工具本身照常可用）。改名可消除；不改也能用。",
         // 路由缺失能力（refusal）的标签：id 对齐 src/compat/probe.ts 的 spec id 与 operation 兜底。
@@ -1614,7 +1613,7 @@
         "compat.ov.toolTable": "Model tool table", "compat.ov.toolTable.all": "All {total} tools are sent",
         "compat.ov.toolTable.unknown": "The tool-table sidecar is corrupt or unreadable: the last good value is in effect (factory default if none), and saving is blocked",
         "compat.ov.toolTable.factory": "Factory defaults turn off {hidden}/{total}", "compat.ov.toolTable.mixed": "{hidden}/{total} are off (including {defaults} factory defaults)",
-        "compat.ov.nativeDelete": "Host native delete entry", "compat.ov.nativeDelete.ok": "The host offers no native delete entry (this plugin ships its own full sequence)",
+        "compat.ov.nativeDelete": "Host native delete entry", "compat.ov.nativeDelete.ok": "The host offers no native delete entry (this plugin ships its own full sequence)", "compat.ov.nativeDelete.available": "The host offers native deleteSession; deletion still runs through this plugin's own full sequence (cascades archived sub-sessions only and cleans spill, bookkeeping and cache rows)",
         "compat.ov.hostIdentity": "Host identity & modules", "compat.ov.hostIdentity.ok": "Modules are shared with the host (host DSH {version})", "compat.ov.hostIdentity.asar": "Official packages match the host version (DSH {version}), but the host runs inside {name} while the plugin sits outside it", "compat.ov.hostIdentity.degraded": "Blockers present: {list}",
         "compat.ov.hostContracts": "Host contracts (events / config keys / layout / UI)",
         "compat.ov.hostContracts.ok": "All canaries present: event names, config keys, on-disk layout and client UI markers still match the verified baseline",
@@ -1709,7 +1708,6 @@
         "compat.note.mcpDisabledTools.unknown": "The MCP disabled-tools table state is unavailable: every mcp__* tool is refused. Open the MCP page and reset the table.",
         "compat.note.httpFenceFallback.missing": "The host connection service offers no request fence ({reason}): the local check was used instead (loopback Host and Origin only, with no browser session authentication).",
         "compat.note.httpFenceFallback.threw": "The host request fence threw ({reason}): this request fell back to the local check (loopback Host and Origin only, with no browser session authentication).",
-        "compat.note.workspaceDeleteNative": "The host now offers native {entry}: this plugin still uses its own full sequence (cascade sub-sessions + spill + bookkeeping + cache rows) and has not switched to the native entry.",
         "compat.note.mcpServerNameAmbiguous.separator": "These MCP server names contain __ ({names}): the tool full name mcp__<server>__<tool> is therefore not uniquely splittable, so a checkbox in the UI may not land on the key used in the disabled-tools table (the tool itself still works). Renaming removes the ambiguity; leaving it as is still works.",
         "compat.note.mcpServerNameAmbiguous.prefix": "These MCP server names are __-prefix related ({pairs}): for example mcp__a__b__c can be read as a's b__c or as a__b's c, so a checkbox in the UI may not land on the key used in the disabled-tools table (the tool itself still works). Renaming removes the ambiguity; leaving it as is still works.",
         // Labels for route refusals: ids mirror the spec ids in src/compat/probe.ts plus the operation fallback.

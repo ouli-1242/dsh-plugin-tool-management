@@ -57,7 +57,10 @@ export const OPERATION_ROUTES = {
   unarchive: { native: ['workspace.unarchive-native'], adapter: ['workspace.enqueue', 'workspace.set-state'] },
   batch: { native: ['workspace.batch-native'], adapter: ['workspace.enqueue', 'workspace.set-state'] },
   delete: {
-    native: ['workspace.delete-native'],
+    // 本插件删除始终走自有完整序列（只级联已归档子会话，清理 spill / 投影缓存 / 归档账本）。
+    // 宿主原生 `deleteSession` 会删除未归档的 subagent / side 后代且不清理这些插件状态，
+    // 因此 `workspace.delete-native` 只作能力观测，不参与删除路由。
+    native: [],
     // `projection.delete-native` **刻意不作为**路线要求：宿主缓存没有自己的删除屏障是
     // 常态，`sessions/bridge.ts` 会包一层顶上；连包都包不住时由它自己报拒绝。把它列为
     // 要求，会让本插件适配的那一版宿主反而删不了东西。

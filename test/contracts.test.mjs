@@ -5481,7 +5481,7 @@ test('操作路由 fail-closed：能力 id 缺失时不再当作满足', () => {
   // 探测结果为空（规格被删 / 评估载荷来自旧版本）：每条路由都必须拒绝，不能静默放行。
   const decision = routeFor({ findings: [] }, 'delete')
   assert.equal(decision.via, 'none')
-  assert.ok(decision.refusals.some((item) => item.id === 'workspace.delete-native'))
+  assert.ok(decision.refusals.some((item) => item.id === 'workspace.enqueue'))
 })
 
 test('共享资源工具参数探针：server / uri 不在 required 时报警', () => {

@@ -623,10 +623,8 @@ export function assessHost(ctx: {
   // 降级 = 确实用不了。可选槽位不算：它们缺席只是选中适配器路线，功能照常可用；
   // 列进降级会让用户以为好用的功能坏了（再配上"不可用"的措辞，还会以为按钮被禁掉）。
   const degraded = findings.filter((finding) => finding.state !== 'ok' && finding.optional !== true)
-  // 只要**有一条**路走得到，删除就是可行的。那几个可选的原生委派槽位
-  // （`workspace.delete-native` / `workspace.unarchive-native` /
-  // `workspace.batch-native`）在官方 API 没有对应入口的宿主上本就该缺席 ——
-  // 缺席只是选中适配器路线，不等于删除做不了。
+  // 只要**有一条**路走得到，删除就是可行的。删除的可选原生槽位不参与路由（本插件始终走
+  // 自有完整序列），路由只按适配器所需能力判定；缺这些能力才算删除做不了。
   const delta = routeFor({ findings }, 'delete').via !== 'none'
   return {
     identity: {

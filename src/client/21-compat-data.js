@@ -152,16 +152,17 @@
       routes.unarchive = ok('workspace.unarchive-native') ? 'native' : (ok('workspace.enqueue') && ok('workspace.set-state') ? 'adapter' : 'none')
       routes.batch = ok('workspace.batch-native') ? 'native' : (ok('workspace.enqueue') && ok('workspace.set-state') ? 'adapter' : 'none')
       // 与服务端 OPERATION_ROUTES 同源（src/compat/host-roots.ts）：
-      //   · delete 不要求 `projection.delete-native` —— 宿主自带删除屏障是可选槽位，
-      //     要求它会把 rc.2 上的删除显示成不可用（服务端有意不要求）；
+      //   · delete 不走 `workspace.delete-native` —— 官方原生 deleteSession 会删未归档后代，
+      //     且不清理 spill / 投影缓存 / 插件归档账本，本插件始终走自有完整序列（adapter）；
+      //   · 不要求 `projection.delete-native` —— 宿主自带删除屏障是可选槽位，
+      //     要求它会把旧宿主上的删除显示成不可用（服务端有意不要求）；
       //   · 但要求 `projection.table-delete` —— 那是运行时的硬前提（表不可删就没法安全删行）；
       //   · 还要求 `workspace.read-header` / `sessions.live-access` / `persistence.list` /
       //     `persistence.transcript-locate` —— 删除入口在破坏性步骤之前会硬检查它们，
       //     不算进路由就会「页面说可用、点下去在链路中段报错」。
-      routes.delete = ok('workspace.delete-native') ? 'native'
-        : (ok('workspace.enqueue') && ok('workspace.set-state') && ok('workspace.index-header')
-          && ok('workspace.read-header') && ok('sessions.detach-live') && ok('sessions.cold-announce')
-          && ok('sessions.live-access') && ok('persistence.list') && ok('persistence.transcript-locate')
-          && ok('projection.write') && ok('projection.table-delete') ? 'adapter' : 'none')
+      routes.delete = ok('workspace.enqueue') && ok('workspace.set-state') && ok('workspace.index-header')
+        && ok('workspace.read-header') && ok('sessions.detach-live') && ok('sessions.cold-announce')
+        && ok('sessions.live-access') && ok('persistence.list') && ok('persistence.transcript-locate')
+        && ok('projection.write') && ok('projection.table-delete') ? 'adapter' : 'none'
       return routes
     }

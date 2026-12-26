@@ -16,26 +16,6 @@ import type { SessionHeader } from "@deepseek-ai/dsh-session";
 import type { Context } from "@deepseek-ai/cordis";
 import { createProjectionTitleReader } from "./projection-cache.js";
 
-/**
- * A3-1：宿主补上了原生删除入口时上报一次（**不切换**，理由见 deleteSessionCore）。
- *
- * 上报本身就够用：它说明「本插件适配的那个缺口已经被官方补上了」，人工核对过原生语义
- * （级联 / spill / 记账 / 缓存行是否都覆盖）之后才谈切换。
- *
- * @param entry - 实际看到的是哪个原生入口（单删 / 批删），写进详情便于判断。
- */
-function reportNativeDeleteAvailable(entry: "deleteSession" | "deleteArchivedSessions"): void {
-	noteRuntime({
-		id: "workspace.delete-native",
-		label: "宿主原生删除入口",
-		kind: "delete",
-		fallback: "inform-only",
-		detail: `宿主已提供原生 ${entry}：本插件仍走自有完整序列（级联子会话 + spill + 记账 + 缓存行），尚未切换到原生入口。`,
-		detailKey: "workspace.delete-native",
-		params: { entry },
-	});
-}
-
 /** 会话头部里本文件按运行时守卫读取的字段。 */
 interface HeaderLike {
 	id?: unknown;
@@ -68,14 +48,6 @@ type ArchivedBatchTarget =
 	| { scope: "ungrouped" }
 	| { scope: "workspace"; workspaceId: string }
 	| { scope: "sessions"; sessionIds: string[] };
-
-/** 批量删除结果：成功、并发消失与失败分别上报给客户端。 */
-interface ArchivedDeleteBatchResult {
-	requestedSessionIds: string[];
-	deletedSessionIds: string[];
-	skippedSessionIds: string[];
-	failures: Array<{ sessionId: string; message: string }>;
-}
 
 /** 「见过的登记」快照记录（键为 `workspacePathKey` 归一化路径）。 */
 interface WorkspaceSnapshotRecord {
@@ -204,8 +176,6 @@ interface HostWorkspaceRegistry extends RegistryLike {
 	 */
 	unarchiveSession?(sessionId: string): Promise<void>;
 	unarchiveSessions?(target: ArchivedBatchTarget): Promise<{ archivedSessionIds: string[]; unarchivedSessionIds: string[] }>;
-	deleteArchivedSessions?(target: ArchivedBatchTarget): Promise<ArchivedDeleteBatchResult>;
-	deleteSession?(sessionId: string): Promise<{ deleted: true }>;
 	resolveByPath?(path: string): Promise<WorkspaceLike | undefined>;
 	create?(path: string, title?: string): Promise<WorkspaceLike>;
 }
@@ -234,8 +204,9 @@ interface SessionsBridge extends ReturnType<typeof createSessionsBridge> {
  * flush 再 detach；等待投影缓存写入完成；移除归档标记和工作区记账；
  * 删除投影缓存，级联删除 SUBAGENT 子会话并清理 spill；最后才删除转录
  * 目录。fork 分支虽有 `parentSession`，但属于独立用户会话，不参与级联。
- * 宿主现在也提供原生 deleteSession，但它的级联与记账语义不同（且不清理 spill、投影缓存），
- * 因此保留自有序列，原生入口仅用于能力评估与路由报告。
+ * 宿主现在也提供原生 deleteSession，但它的级联与清理语义不同（会删除未归档的 subagent / side
+ * 后代，不清理 spill 与投影缓存，也不处理插件归档账本），因此删除始终走自有完整序列；
+ * 原生入口只作为能力观测项，不参与删除路由。
  *
  * 转录工件删除成功后才提交父会话记账清理；任一步失败均保留归档标记、工作区
  * 记账和头部索引，以便再次调用同一入口完成删除。SUBAGENT 级联跨多个转录
@@ -948,9 +919,7 @@ var ArchiveWorkspaceRegistry = class {
 	 * 后续目标并把成功、并发消失和失败分别返回给客户端。
 	 */
 	async deleteArchivedSessions(target: ArchivedBatchTarget) {
-		// 与单删同一条纪律：宿主补上原生批量入口也**先不切换** —— 只上报。
-		if (typeof this.registry.deleteArchivedSessions === "function") reportNativeDeleteAvailable("deleteArchivedSessions");
-		// 适配路径（无宿主原生批量入口）：在任何会话被删除之前确认整条链路可用。
+		// 在任何会话被删除之前确认整条链路可用。
 		this.bridge.checkWorkspace("delete");
 		return this.enqueueOperation(async () => {
 			const requestedSessionIds = this.archivedSessionIdsForTarget(target);
@@ -1057,17 +1026,14 @@ var ArchiveWorkspaceRegistry = class {
 	 * @throws {@link ArchiveUnknownSessionError} 会话未知时抛出。
 	 */
 	async deleteSession(sessionId: string) {
-		if (typeof this.registry.deleteSession === "function") reportNativeDeleteAvailable("deleteSession");
 		return this.enqueueOperation(() => this.deleteSessionCore(sessionId));
 	}
 	/** 串行化后的删除主体（级联路径复用：它已持有操作链，绝不能再入队）。
 	 * @param storedIndex - 可选的批首 `id → header` 快照，见 {@link storedHeaderIndex}。 */
 	async deleteSessionCore(sessionId: string, storedIndex?: Map<string, SessionHeader>) {
-		// A3-1（第 3 版改向）：宿主补上原生 `deleteSession` 时**先不切换** —— 原生分支跳过本插件
-		// 的级联删子会话 / spill 清理 / 记账清理，等于行为静默缩水；而"切过去的代码"今天不可达，
-		// 写成即等于它会在官方补上入口的那次升级上首次运行，且无从事前验证。保持自有完整序列
-		//（＝今天的能力），只上报一次「宿主已提供原生入口」，切换留到人工核对过原生语义之后。
-		if (typeof this.registry.deleteSession === "function") reportNativeDeleteAvailable("deleteSession");
+		// 删除始终走自有完整序列：宿主原生 deleteSession 会连带删除未归档的 subagent / side
+		// 后代，且不清理 spill、投影缓存与插件归档账本，也不分离实时会话；这里保持
+		// 「只级联已归档子会话 + 全套清理」的既有语义。
 		if (this.deleting?.has(sessionId)) throw new Error(`cyclic subagent lineage at "${sessionId}"`);
 		this.deleting ??= new Set();
 		this.deleting.add(sessionId);

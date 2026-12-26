@@ -96,7 +96,7 @@
 | archive | 可用（原生） | 未适配 | 未适配 | 未适配 |
 | unarchive | 可用（原生） | 未适配 | 未适配 | 未适配 |
 | batch | 可用（原生） | 未适配 | 未适配 | 未适配 |
-| delete | 可用（原生） | 未适配 | 未适配 | 未适配 |
+| delete | 待确认 | 未适配 | 未适配 | 未适配 |
 | list | 待确认 | 未适配 | 未适配 | 未适配 |
 
 「待确认」的来由：delete 卡在 `workspace.index-header`、`persistence.list`、`persistence.transcript-locate`、`projection.table-delete`；list 卡在 `workspace.index-shape`、`persistence.list`。这几项读的是活实例上的字段与行为，静态视图看不到。

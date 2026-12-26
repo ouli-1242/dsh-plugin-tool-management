@@ -361,7 +361,6 @@
             case 'http-fence-fallback.threw': return t('compat.note.httpFenceFallback.threw', params)
             case 'tool-table-file.corrupt': return t('compat.note.toolTableFile.corrupt')
             case 'tool-table-file.unreadable': return t('compat.note.toolTableFile.unreadable')
-            case 'workspace.delete-native': return t('compat.note.workspaceDeleteNative', params)
             case 'mcp-server-name-ambiguous.separator': return t('compat.note.mcpServerNameAmbiguous.separator', params)
             case 'mcp-server-name-ambiguous.prefix': return t('compat.note.mcpServerNameAmbiguous.prefix', params)
           }
@@ -414,7 +413,9 @@
             ? t('compat.ov.toolTable.factory', { hidden: hidden, total: row.total })
             : t('compat.ov.toolTable.mixed', { hidden: hidden, total: row.total, defaults: row.defaults })
         }
-        if (row.key === 'native-delete' && row.state === 'ok') return t('compat.ov.nativeDelete.ok')
+        if (row.key === 'native-delete' && row.state === 'ok') {
+          return t(row.nativeDelete ? 'compat.ov.nativeDelete.available' : 'compat.ov.nativeDelete.ok')
+        }
         if (row.key === 'slash-commands') {
           // 两段各自一颗开关：只开一段时不能沿用"两段都在"那句（服务端把两个布尔一起带回来了）。
           if (row.state === 'disabled') return t('compat.ov.slashCommands.off')
