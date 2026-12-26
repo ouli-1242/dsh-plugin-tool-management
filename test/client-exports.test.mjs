@@ -63,7 +63,7 @@ test('导出契约：只求值 factory 就能拿到 dict / pages / apply（不�
 
   // 注入清单只钉"该有的在"，不钉"只有这些" —— 以后加注入不该让这条红。
   assert.ok(Array.isArray(exported.inject), 'inject 必须是数组')
-  assert.ok(exported.inject.includes('timer'), 'inject 必须含 timer')
+  assert.ok(exported.inject.includes('std:timer'), 'inject 必须含 std:timer')
   assert.ok(exported.inject.includes('locale'), 'inject 必须含 locale')
 
   // 这两条是白屏故障的直接护栏：它们必须在 apply **之外**就已经挂上。

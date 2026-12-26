@@ -232,7 +232,6 @@ interface SkillService {
 }
 
 interface DshContext extends Context {
-  timer: unknown
   fs: FsService
   settings: SettingsService
   sandboxPolicy: SandboxPolicyService
@@ -253,9 +252,12 @@ interface DshContext extends Context {
  * 那种情形下探测表 / 上报通道 / 兼容页**全都不存在**（失败域里一个信号都没有），本插件两次
  * "宿主起不来"的历史事故也属于这一类。心跳文件是事后唯一的线索：doctor 读它 + 这份名单，
  * 才能说清"插件这一轮没挂上，去核对这几个服务名"。
+ *
+ * 官方 timer 服务注册在 `std:timer` 命名空间下（不是 `timer`）；`ctx.timeout` / `ctx.interval`
+ * 等混入方法同样要求 inject 声明这个名字，写错旧名会让整个 Fiber 一直停在等待依赖。
  */
 export const INJECT_SERVICES = [
-  'timer', 'fs', 'settings', 'sandboxPolicy', 'webServer', 'tools', 'skills', 'sessions',
+  'std:timer', 'fs', 'settings', 'sandboxPolicy', 'webServer', 'tools', 'skills', 'sessions',
   'agents', 'workspaceRegistry', 'sessionProjectionCache', 'sessionPersistence',
 ] as const
 

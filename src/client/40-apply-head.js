@@ -1,14 +1,16 @@
 
     module.exports = {
       name: 'dsh-plugin-tool-management-client',
-      // 显式注入 locale / sessions：兄弟插件提供的服务不会可靠地通过未声明的 ctx.get()
-      // 暴露 —— 不声明 locale 时本页会退回中文兜底（宿主已切到 English 但「工具」与七个
-      // 页签仍是中文）；不声明 sessions 时拿不到当前会话 id，令牌未填时的输入框锁定会
-      // **静默失效**（用户 2026-09-19 报的就是这个）。宿主自己的插件 —— ui-reference /
-      // ui-commands / ui-workspace / ui-model-selection —— 也都把 sessions 写进 inject。
-      // 两者都是 web 客户端的常驻服务（api-session-controller / client-locale），
-      // 缺席就等于整个会话 UI 不成立，所以这里当硬依赖是安全的。
-      inject: ['timer', 'locale', 'sessions'],
+      // 显式注入 std:timer / locale / sessions：兄弟插件提供的服务不会可靠地通过未声明的 ctx.get()
+      // 暴露 —— 宿主 timer 服务键是带命名空间的 `std:timer`，写旧名 `timer` 会让整个
+      // 客户端 Fiber 停在等待依赖；不声明 locale 时本页会退回中文兜底（宿主已切到 English
+      // 但「工具」与七个页签仍是中文）；不声明 sessions 时拿不到当前会话 id，令牌未填时
+      // 的输入框锁定会**静默失效**（用户 2026-09-19 报的就是这个）。宿主自己的插件 ——
+      // ui-reference / ui-commands / ui-workspace / ui-model-selection —— 也都把 sessions
+      // 写进 inject。这些是 web 客户端的常驻服务（cordis-plugin-timer /
+      // api-session-controller / client-locale），缺席就等于整个会话 UI 不成立，
+      // 所以这里当硬依赖是安全的。
+      inject: ['std:timer', 'locale', 'sessions'],
       // 词典也导出：让 Node 契约测试能断言「bundle 里每个 t('键') 在两份词典里都存在」。
       // 浏览器 UI 的交互验收仍要真浏览器；这一条挡的是「界面直接显示原始键名」这类缺陷。
       dict: DICT,
@@ -211,7 +213,7 @@
         const serviceCensus = function () {
           if (censusDone) return ''
           censusDone = true
-          const names = ['conversation', 'sessions', 'slots', 'locale', 'timer']
+          const names = ['conversation', 'sessions', 'slots', 'locale', 'std:timer']
           const out = []
           for (const n of names) {
             let strict = 'err'
@@ -408,7 +410,7 @@
           // 服务晚就绪：20 × 500ms ≈ 10s 内重试，之后放弃**并留痕** —— 锁是锦上添花、不该
           // 拖累插件本身，但"订阅不上"必须能查（否则表现只是"锁没生效"，没有任何线索）。
           if (attempt >= 20) { diagLock('sessions 服务 10s 内没等到'); return }
-          const timer = serviceOf('timer')
+          const timer = serviceOf('std:timer')
           if (timer && typeof timer.timeout === 'function') timer.timeout(function () { subscribeSessions(attempt + 1) }, 500)
         }
         subscribeSessions(0)
@@ -434,7 +436,7 @@
         const probeTokenLock = function (attempt) {
           const again = function () {
             if (attempt >= 5) { diagLock('token-status 连续失败，无法判定是否该锁'); return }
-            const timer = serviceOf('timer')
+            const timer = serviceOf('std:timer')
             if (timer && typeof timer.timeout === 'function') timer.timeout(function () { probeTokenLock(attempt + 1) }, 1000)
           }
           apiCall('token-status', {}).then(function (r) {
