@@ -16,7 +16,7 @@
  *
  * 三处（本常量、`engines.dsh`、11 个 peer）必须同源，由 `test/contracts.test.mjs` 钉住。
  */
-export const EXPECTED_PEER_RANGE = '>=0.3.0-rc.1'
+export const EXPECTED_PEER_RANGE = '>=0.4.0-rc.1'
 
 /**
  * 完整功能范围：允许装配管理服务、注册模型工具、执行启动期对账的宿主代际。
@@ -25,4 +25,4 @@ export const EXPECTED_PEER_RANGE = '>=0.3.0-rc.1'
  * 宿主版本超出它时插件进入仅更新模式 —— 只保留升级入口与版本信息，管理写操作一律不装配。
  * 安装范围可以比它宽；宽出来的宿主不是「不支持」，而是「可挂载、只可更新」。
  */
-export const SUPPORTED_HOST_RANGE = '>=0.3.0-rc.1 <0.3.1'
+export const SUPPORTED_HOST_RANGE = '>=0.4.0-rc.1 <0.4.1'

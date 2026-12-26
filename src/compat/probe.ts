@@ -211,10 +211,10 @@ const OBSERVED_HOST_PACKAGES = [
 export const HOST_PACKAGE_BASELINES: readonly HostPackageBaseline[] = [
   {
     name: '@deepseek-ai/cordis',
-    peerRange: '~4.2.0',
-    baselineVersion: '4.2.1',
-    // rc.1 / rc.2 带 4.2.0，rc.3 带 4.2.1；peer 范围 ~4.2.0 同时覆盖两者。
-    baselineVersions: ['4.2.0', '4.2.1'],
+    peerRange: '~4.3.0',
+    baselineVersion: '4.3.0',
+    // 宿主这一代带 Cordis 4.3.0；peer 范围 ~4.3.0 覆盖 4.3.x。
+    baselineVersions: ['4.3.0'],
   },
   ...DSH_PEER_PACKAGES.map((name) => ({
     name,

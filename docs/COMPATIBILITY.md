@@ -2,7 +2,7 @@
 
 > 本文件由 `node scripts/compat-matrix.mjs` 生成，请勿手工编辑。
 >
-> 插件 0.30.2 · 生成于 2026-12-18 · 验证版本 DSH `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3` / `0.3.0-rc.4` · 安装范围 `>=0.3.0-rc.1` · 完整功能范围 `>=0.3.0-rc.1 <0.3.1`
+> 插件 0.40.0 · 生成于 2026-12-26 · 验证版本 DSH `0.4.0-rc.1` · 安装范围 `>=0.4.0-rc.1` · 完整功能范围 `>=0.4.0-rc.1 <0.4.1`
 
 这张表回答一个问题：**同一个插件，装在不同版本的 DSH 宿主上，哪些能力还在、哪些已经对不上。**
 它只做静态判定（读宿主安装里的官方包，看原型上的成员在不在），不启动宿主、不碰会话数据。
@@ -34,14 +34,14 @@
 
 | DSH 版本 | 安装形态 | 安装位置 | 可挂载 | 完整功能 | 静态可查 | 缺失 | 结论 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `0.3.0-rc.4`（已验证） | 本地安装 | `C:\Users\ouli\AppData\Roaming\npm\node_modules\@deepseek-ai` | 是 | 是 | 26/28 | 2 | 在适配清单内（另 2 项可选原生入口不存在，走适配器） |
-| `0.2.1-rc.3` | npx 缓存 | `D:\Cache\npm\_npx\a3a60f53b42a237b\node_modules\@deepseek-ai` | **否** | **否** | 20/25 | 5 | **超出安装范围**（装不上；本版安装范围 `>=0.3.0-rc.1`） |
-| `0.2.1-rc.2` | npx 缓存 | `D:\Cache\npm\_npx\50d2c97abf8f4186\node_modules\@deepseek-ai` | **否** | **否** | 20/25 | 5 | **超出安装范围**（装不上；本版安装范围 `>=0.3.0-rc.1`） |
-| `0.2.0-rc.2` | npx 缓存 | `D:\Cache\npm\_npx\1e7f6d9597241db0\node_modules\@deepseek-ai` | **否** | **否** | 20/25 | 5 | **超出安装范围**（装不上；本版安装范围 `>=0.3.0-rc.1`） |
+| `0.4.0-rc.1`（已验证） | 本地安装 | `C:\Users\ouli\AppData\Roaming\npm\node_modules\@deepseek-ai` | 是 | 是 | 27/27 | 0 | 在适配清单内 |
+| `0.2.1-rc.3` | npx 缓存 | `D:\Cache\npm\_npx\a3a60f53b42a237b\node_modules\@deepseek-ai` | **否** | **否** | 19/24 | 5 | **超出安装范围**（装不上；本版安装范围 `>=0.4.0-rc.1`） |
+| `0.2.1-rc.2` | npx 缓存 | `D:\Cache\npm\_npx\50d2c97abf8f4186\node_modules\@deepseek-ai` | **否** | **否** | 19/24 | 5 | **超出安装范围**（装不上；本版安装范围 `>=0.4.0-rc.1`） |
+| `0.2.0-rc.2` | npx 缓存 | `D:\Cache\npm\_npx\1e7f6d9597241db0\node_modules\@deepseek-ai` | **否** | **否** | 19/24 | 5 | **超出安装范围**（装不上；本版安装范围 `>=0.4.0-rc.1`） |
 
 ## 能力
 
-| 能力 | 类型 | 可选 | `0.3.0-rc.4` | `0.2.1-rc.3` | `0.2.1-rc.2` | `0.2.0-rc.2` |
+| 能力 | 类型 | 可选 | `0.4.0-rc.1` | `0.2.1-rc.3` | `0.2.1-rc.2` | `0.2.0-rc.2` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `workspace.read-state` | read |  | 已验证 | 未适配 | 未适配 | 未适配 |
 | `workspace.read-table` | read |  | 已验证 | 未适配 | 未适配 | 未适配 |
@@ -49,11 +49,11 @@
 | `workspace.read-header` | read |  | 已验证 | 未适配 | 未适配 | 未适配 |
 | `workspace.enqueue` | write |  | 已验证 | 未适配 | 未适配 | 未适配 |
 | `workspace.set-state` | write |  | 已验证 | 未适配 | 未适配 | 未适配 |
-| `workspace.index-header` | write |  | 已验证 | 未适配 | 未适配 | 未适配 |
+| `workspace.index-header` | write |  | — | 未适配 | 未适配 | 未适配 |
 | `workspace.archive-native` | write | 可选 | 已验证 | 未适配 | 未适配 | 未适配 |
 | `workspace.unarchive-native` | write | 可选 | 已验证 | 未适配 | 未适配 | 未适配 |
-| `workspace.batch-native` | write | 可选 | 不可用 | 未适配 | 未适配 | 未适配 |
-| `workspace.delete-native` | delete | 可选 | 不可用 | 未适配 | 未适配 | 未适配 |
+| `workspace.batch-native` | write | 可选 | 已验证 | 未适配 | 未适配 | 未适配 |
+| `workspace.delete-native` | delete | 可选 | 已验证 | 未适配 | 未适配 | 未适配 |
 | `sessions.detach-live` | delete |  | 已验证 | 未适配 | 未适配 | 未适配 |
 | `sessions.cold-announce` | delete |  | 已验证 | 未适配 | 未适配 | 未适配 |
 | `sessions.live-access` | read |  | 已验证 | 未适配 | 未适配 | 未适配 |
@@ -91,15 +91,15 @@
 一项操作可用，意味着它需要的**每一项**能力都齐备 —— 插件不会从「部分可用」悄悄滑进另一条路由。
 「原生」是宿主自己的入口；「适配器」是插件在宿主公开成员上拼出来的等价路径。
 
-| 操作 | `0.3.0-rc.4` | `0.2.1-rc.3` | `0.2.1-rc.2` | `0.2.0-rc.2` |
+| 操作 | `0.4.0-rc.1` | `0.2.1-rc.3` | `0.2.1-rc.2` | `0.2.0-rc.2` |
 | --- | --- | --- | --- | --- |
 | archive | 可用（原生） | 未适配 | 未适配 | 未适配 |
 | unarchive | 可用（原生） | 未适配 | 未适配 | 未适配 |
-| batch | 可用（适配器） | 未适配 | 未适配 | 未适配 |
-| delete | 待确认 | 未适配 | 未适配 | 未适配 |
+| batch | 可用（原生） | 未适配 | 未适配 | 未适配 |
+| delete | 可用（原生） | 未适配 | 未适配 | 未适配 |
 | list | 待确认 | 未适配 | 未适配 | 未适配 |
 
-「待确认」的来由：delete 卡在 `persistence.list`、`persistence.transcript-locate`、`projection.table-delete`；list 卡在 `workspace.index-shape`、`persistence.list`。这几项读的是活实例上的字段与行为，静态视图看不到。
+「待确认」的来由：delete 卡在 `workspace.index-header`、`persistence.list`、`persistence.transcript-locate`、`projection.table-delete`；list 卡在 `workspace.index-shape`、`persistence.list`。这几项读的是活实例上的字段与行为，静态视图看不到。
 
 ## 复现
 
