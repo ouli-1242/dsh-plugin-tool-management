@@ -35,12 +35,10 @@
 //   - **两档都空才返回 `''`**（无 server 可讲时零 token 成本）。注意 的
 //     「无备注就不发」已被同日的用户要求推翻，理由见 `renderMcpStateSection` 的注释。
 //
-// 一条**测不出来**的边界（写在这里免得后来者以为它是 bug）：宿主没有暴露"MCP 已连接"这个信号
-// （插件清单只有 entryId / moduleName / enabled / fiberPhase），所以本模块只能读"工具有没有注册"。
-// 而官方 dsh-mcp-client 在**掉线后不会立刻摘掉工具**：`maxAttempts: 10`、退避 500ms 翻倍到 30s，
-// 约 2.5 分钟后才 `tools unregistered`；若把 `reconnect.enabled` 设为 false 则**永久保留**。
-// 也就是说那个窗口内本段仍会把它算作①档（掉线档删除后这个窗口只会更长）。这不是判据写错，
-// 是插件身份决定的观测上限。
+// 一条**有意保留**的边界：官方管理器提供连接状态（列表行的 `live` / `officialStatus`），
+// 但本模块仍以「工具此刻是否真实注册且未被停用」判可用 —— 状态段要回答的是模型这一轮能不能
+// 调到工具，而官方 dsh-mcp-client 掉线后不会立刻摘掉工具（重连窗口结束后才 unregistered），
+// 连接状态与工具注册之间存在时间差。界面胶囊读官方实时状态，本段继续按工具注册收敛。
 //
 // 同步性：`text()` 必须同步返回（renderPrompt 不接受 Promise），而 MCP 清单是异步读盘 →
 // 与子智能体目录同构的 stale-while-revalidate（见 src/subagents/catalog.ts）。

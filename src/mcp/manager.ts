@@ -43,6 +43,16 @@ import {
 } from './patch-yaml.js'
 import { describeMaskedOutcome, maskSecretValue, maskUrlQuery, maskedKeysIn, missingSecretKeys, resolveMaskedKv, resolveMaskedUrl } from './secret-guard.js'
 import { clearMcpRestartMarker, writeMcpRestartMarker } from './restart-marker.js'
+import {
+  OFFICIAL_MANAGER_SOURCE,
+  OFFICIAL_ROW_SOURCE,
+  buildOfficialEntry,
+  fieldsOfOfficialConfig,
+  officialManagerRowId,
+  type OfficialMcpBridge,
+  type OfficialMcpSnapshot,
+  type OfficialServerRow,
+} from './official.js'
 export { countEnabledTools, isToolDisabledIn, normalizeKnownTools } from './known-tools.js'
 export type { KnownMcpTool } from './known-tools.js'
 
@@ -153,6 +163,8 @@ export interface McpManagerDeps {
   forgetScopedServer?(serverName: string): Promise<void>
   /** 本次插件启动的 id（BOOT_ID）。重启标记用它区分「同一轮启动的重放」与「上一个进程」。 */
   bootId(): string
+  /** 官方 MCP 服务桥（服务在场时双向读写；缺席时只走旧补丁路径）。 */
+  officialMcp?: OfficialMcpBridge
 }
 
 /** 本文件对外暴露的出口（12 项）。 */
@@ -338,11 +350,25 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
   }
 
   // ---------- shared state ----------
-  async function collectAll(): Promise<{ ids: Set<string>; serverNames: Set<string>; rows: Array<{ id: string; serverName: string; level: string; disabled: boolean; config: Record<string, unknown> }> }> {
+  async function officialSnapshotSafe(): Promise<{ available: boolean; snapshot: OfficialMcpSnapshot | null }> {
+    const bridge = deps.officialMcp
+    if (!bridge || !bridge.available()) return { available: false, snapshot: null }
+    try {
+      return { available: true, snapshot: await bridge.snapshot() }
+    } catch {
+      return { available: true, snapshot: null }
+    }
+  }
+
+  async function collectAll(): Promise<{
+    ids: Set<string>
+    serverNames: Set<string>
+    rows: Array<{ id: string; serverName: string; level: string; disabled: boolean; config: Record<string, unknown>; source?: 'legacy' | 'manager' | 'row' }>
+  }> {
     const p = await ensurePaths()
     const ids = new Set<string>()
     const serverNames = new Set<string>()
-    const rows: Array<{ id: string; serverName: string; level: string; disabled: boolean; config: Record<string, unknown> }> = []
+    const rows: Array<{ id: string; serverName: string; level: string; disabled: boolean; config: Record<string, unknown>; source?: 'legacy' | 'manager' | 'row' }> = []
     for (const level of ['project', 'global']) {
       const abs = level === 'project' ? p.projectPatch : p.globalPatch
       let content = ''
@@ -356,10 +382,83 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         // 顶替表单里的打码值（URL 的 userinfo/查询串/片段、env/headers 的整串 `•`）。
         // 此前这里只带 id/serverName/level/disabled，于是 `prevRow.url` 恒为 `undefined` ——
         // 覆盖模式也走"没有原值"分支，把打码值丢弃并报一句"没有原值可保留"（诊断也是错的）。
-        rows.push({ id: r.id, serverName: sn, level, disabled: !!r.disabled, config: (r.config || {}) as Record<string, unknown> })
+        rows.push({ id: r.id, serverName: sn, level, disabled: !!r.disabled, config: (r.config || {}) as Record<string, unknown>, source: 'legacy' })
+      }
+    }
+    const official = await officialSnapshotSafe()
+    if (official.snapshot) {
+      for (const server of official.snapshot.servers) {
+        ids.add(server.id)
+        serverNames.add(server.serverName)
+        rows.push({
+          id: server.id,
+          serverName: server.serverName,
+          level: 'global',
+          disabled: server.disabled,
+          config: server.entry,
+          source: OFFICIAL_MANAGER_SOURCE,
+        })
+      }
+      for (const row of official.snapshot.rows) {
+        ids.add(row.id)
+        serverNames.add(row.serverName)
+        rows.push({
+          id: row.id,
+          serverName: row.serverName,
+          level: 'project',
+          disabled: row.disabled,
+          config: { ...row.config, serverName: row.serverName },
+          source: OFFICIAL_ROW_SOURCE,
+        })
       }
     }
     return { ids, serverNames, rows }
+  }
+
+  /** 官方 manager 配置项 → 插件列表行。 */
+  function officialManagerRowView(server: OfficialMcpSnapshot['servers'][number]): any {
+    const fields = fieldsOfOfficialConfig(server.entry)
+    return {
+      id: server.id,
+      serverName: server.serverName,
+      transport: fields.transport,
+      url: fields.url,
+      command: fields.command,
+      args: fields.args,
+      env: fields.env,
+      headers: fields.headers,
+      level: 'global',
+      disabled: server.disabled,
+      managed: false,
+      source: OFFICIAL_MANAGER_SOURCE,
+      live: { ...server.live },
+      ...(server.live.status ? { officialStatus: server.live.status } : {}),
+      ...(server.live.error ? { officialError: server.live.error } : {}),
+      ...(fields.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: fields.toolCallTimeoutMs }),
+    }
+  }
+
+  /** 官方 server row → 插件列表行。 */
+  function officialServerRowView(row: OfficialServerRow): any {
+    const fields = fieldsOfOfficialConfig(row.config)
+    return {
+      id: row.id,
+      serverName: row.serverName,
+      transport: fields.transport,
+      url: fields.url,
+      command: fields.command,
+      args: fields.args,
+      env: fields.env,
+      headers: fields.headers,
+      level: 'project',
+      disabled: row.disabled,
+      managed: false,
+      source: OFFICIAL_ROW_SOURCE,
+      live: { ...row.live },
+      ...(row.live.status ? { officialStatus: row.live.status } : {}),
+      ...(row.live.error ? { officialError: row.live.error } : {}),
+      ...(fields.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: fields.toolCallTimeoutMs }),
+    }
   }
 
   const bareEntryId = (v: string) => { const s = String(v); const i = s.lastIndexOf(':'); return i >= 0 ? s.slice(i + 1) : s }
@@ -379,6 +478,174 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       if (v) return true
       if (Date.now() - start > timeoutMs) return false
       await wait(stepMs)
+    }
+  }
+
+  /** 按 id 找官方服务器（manager 配置项或 server row）；找不到返回 null。 */
+  async function findOfficialServer(id: string): Promise<{
+    source: 'manager' | 'row'
+    serverName: string
+    config: Record<string, unknown>
+    disabled: boolean
+  } | null> {
+    const { snapshot } = await officialSnapshotSafe()
+    if (!snapshot) return null
+    const managed = snapshot.servers.find((server) => server.id === id)
+    if (managed) return { source: OFFICIAL_MANAGER_SOURCE, serverName: managed.serverName, config: managed.entry, disabled: managed.disabled }
+    const row = snapshot.rows.find((item) => item.id === id)
+    if (row) return { source: OFFICIAL_ROW_SOURCE, serverName: row.serverName, config: row.config, disabled: row.disabled }
+    return null
+  }
+
+  /** 官方条目改名后的侧车迁移（best-effort；失败收进 guardNotes，不回滚已写入的官方配置）。 */
+  async function migrateOfficialRename(oldId: string, newId: string, oldName: string, newName: string, guardNotes: string[]): Promise<void> {
+    if (oldId !== newId) {
+      try {
+        const notes = await readNotes(true)
+        if (notes[oldId]) {
+          await writeNoteUnderLock(oldId, '')
+          await writeNoteUnderLock(newId, notes[oldId])
+        }
+      } catch (e) {
+        guardNotes.push('备注未迁移：' + message(e))
+      }
+    }
+    try {
+      const read = await readDisabledToolsResult(true)
+      if (read.status === 'corrupt' || read.status === 'unreadable') {
+        guardNotes.push('MCP 停用表不可读，旧服务器名下的逐工具停用项未迁移')
+      } else {
+        const map = cloneDisabledTools(read.status === 'ok' ? read.value : emptyDisabledTools())
+        if (map[oldName]) {
+          map[newName] = Array.from(new Set([...(map[newName] || []), ...(map[oldName] || [])]))
+          delete map[oldName]
+          await writeJsonFile(mcpSidecar(MCP_DISABLED_TOOLS_FILE), map)
+          setDisabledToolsCache(map)
+        }
+      }
+    } catch (e) {
+      guardNotes.push('逐工具停用项未迁移：' + message(e))
+    }
+    try {
+      const slice: any = await memoriesService.readArchiveSlice()
+      const locked = new Set<string>()
+      try {
+        if (typeof memoriesService.sceneLocks === 'function') {
+          const locks = (await memoriesService.sceneLocks()) || {}
+          for (const [name, isLocked] of Object.entries(locks)) if (isLocked === true) locked.add(name)
+        }
+      } catch { /* 锁态读不到时按未锁处理 */ }
+      const archiveRename = renameMcpServerInArchives(slice.archives || {}, oldName, newName, locked)
+      if (archiveRename.skipped.length > 0) {
+        guardNotes.push(`场景 ${archiveRename.skipped.join('、')} 已锁定，档案里的服务器名保留未改（解锁后重新保存档案即可对齐）`)
+      }
+      const mode: any = slice && slice.mode
+      const mcpMap: any = mode && mode.snapshot && mode.snapshot.mcp
+      let sceneNext: any = null
+      if (mcpMap && Object.prototype.hasOwnProperty.call(mcpMap, oldName)) {
+        const next: any = {}
+        for (const [k, v] of Object.entries(mcpMap)) if (k !== oldName) next[k] = v
+        next[newName] = Array.from(new Set([
+          ...(Array.isArray(mcpMap[newName]) ? mcpMap[newName] : []),
+          ...(Array.isArray(mcpMap[oldName]) ? mcpMap[oldName] : []),
+        ]))
+        sceneNext = { ...mode, snapshot: { ...mode.snapshot, mcp: next } }
+      }
+      if (archiveRename.changed.length > 0 || sceneNext) {
+        await memoriesService.patchIndex({
+          ...(archiveRename.changed.length > 0 ? { archives: archiveRename.archives } : {}),
+          ...(sceneNext ? { mode: sceneNext } : {}),
+        })
+      }
+    } catch (e) {
+      guardNotes.push('场景档案 / 运行时快照未迁移：' + message(e))
+    }
+    if (deps.renameScopedServer) {
+      try {
+        await deps.renameScopedServer(oldName, newName)
+      } catch (e) {
+        guardNotes.push('会话覆盖 / 全局意图未迁移：' + message(e))
+      }
+    }
+  }
+
+  /** 官方条目删除后的侧车 / 引用清理（调用方已持有写锁）。 */
+  async function cleanupOfficialReferences(
+    id: string,
+    serverName: string,
+    removedScenes: string[],
+    skippedLockedScenes: string[],
+    cleanupWarnings: string[],
+  ): Promise<void> {
+    try {
+      const slice: any = await memoriesService.readArchiveSlice()
+      let mode = slice.mode
+      const snapMcp = mode && mode.snapshot && mode.snapshot.mcp
+      if (snapMcp && Object.prototype.hasOwnProperty.call(snapMcp, serverName)) {
+        const rest = Object.assign({}, snapMcp)
+        delete rest[serverName]
+        mode = Object.assign({}, mode, { snapshot: Object.assign({}, mode.snapshot, { mcp: rest }) })
+      }
+      let locks: Record<string, boolean> = {}
+      try {
+        if (typeof memoriesService.sceneLocks === 'function') locks = (await memoriesService.sceneLocks()) || {}
+      } catch { /* 锁态读不到时按未锁处理 */ }
+      const archives: Record<string, any> = {}
+      let archivesTouched = false
+      for (const [name, archive] of Object.entries(slice.archives || {})) {
+        const a: any = archive || {}
+        const hasMcp = !!(a.mcp && Object.prototype.hasOwnProperty.call(a.mcp, serverName))
+        const hasNote = !!(a.mcpNotes && Object.prototype.hasOwnProperty.call(a.mcpNotes, serverName))
+        if (!hasMcp && !hasNote) { archives[name] = archive; continue }
+        if (locks[name] === true) { skippedLockedScenes.push(name); archives[name] = archive; continue }
+        const copy: any = Object.assign({}, a)
+        if (hasMcp) {
+          const rest = Object.assign({}, a.mcp)
+          delete rest[serverName]
+          copy.mcp = rest
+        }
+        if (hasNote) {
+          const rest = Object.assign({}, a.mcpNotes)
+          delete rest[serverName]
+          copy.mcpNotes = Object.keys(rest).length ? rest : null
+        }
+        archives[name] = copy
+        archivesTouched = true
+        removedScenes.push(name)
+      }
+      if (archivesTouched || mode !== slice.mode) {
+        const patch: any = {}
+        if (archivesTouched) patch.archives = archives
+        if (mode !== slice.mode) patch.mode = mode
+        await memoriesService.patchIndex(patch)
+      }
+    } catch { /* 清理失败不拦删除本身 */ }
+    try {
+      const read = await readDisabledToolsResult(true)
+      if (read.status === 'corrupt' || read.status === 'unreadable') {
+        cleanupWarnings.push('MCP 停用表不可读，未清理该服务器名下的逐工具停用项')
+      } else {
+        const toolMap = cloneDisabledTools(read.status === 'ok' ? read.value : emptyDisabledTools())
+        if (Object.prototype.hasOwnProperty.call(toolMap, serverName)) {
+          delete toolMap[serverName]
+          await writeJsonFile(mcpSidecar(MCP_DISABLED_TOOLS_FILE), toolMap)
+          setDisabledToolsCache(toolMap)
+          await applyToolRestrictions()
+        }
+      }
+      const knownMap = Object.assign(Object.create(null), await readKnownMcpTools(true))
+      if (Object.prototype.hasOwnProperty.call(knownMap, serverName)) {
+        delete knownMap[serverName]
+        await writeKnownMcpTools(knownMap)
+      }
+    } catch { /* non-fatal */ }
+    try {
+      await writeNoteUnderLock(id, '')
+    } catch { /* non-fatal */ }
+    try {
+      await deps.forgetScopedServer?.(serverName)
+    } catch (e) {
+      cleanupWarnings.push('作用域覆盖 / 全局意图清理失败：' + message(e))
     }
   }
 
@@ -890,6 +1157,15 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         if (n && out.indexOf(n) < 0) out.push(n)
       }
     }
+    const official = await officialSnapshotSafe()
+    if (official.snapshot) {
+      for (const server of official.snapshot.servers) {
+        if (out.indexOf(server.serverName) < 0) out.push(server.serverName)
+      }
+      for (const row of official.snapshot.rows) {
+        if (out.indexOf(row.serverName) < 0) out.push(row.serverName)
+      }
+    }
     return out
   }
 
@@ -947,6 +1223,18 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         }
       } catch { complete = false /* loader 清单读不到 → 名册可能缺 loader 上挂着的那几台 */ }
     }
+    const official = await officialSnapshotSafe()
+    if (official.available && !official.snapshot) complete = false
+    if (official.snapshot) {
+      for (const server of official.snapshot.servers) {
+        const prev = merged.get(server.serverName)
+        merged.set(server.serverName, prev === undefined ? server.disabled : prev && server.disabled)
+      }
+      for (const row of official.snapshot.rows) {
+        const prev = merged.get(row.serverName)
+        merged.set(row.serverName, prev === undefined ? row.disabled : prev && row.disabled)
+      }
+    }
     return { states: [...merged].map(([serverName, disabled]) => ({ serverName, disabled })), complete }
   }
 
@@ -963,6 +1251,15 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         const serverName = String(row.serverName || '')
         if (!serverName) continue
         out.push({ id: String(row.id), serverName, level, disabled: row.disabled === true })
+      }
+    }
+    const official = await officialSnapshotSafe()
+    if (official.snapshot) {
+      for (const server of official.snapshot.servers) {
+        out.push({ id: server.id, serverName: server.serverName, level: 'global', disabled: server.disabled })
+      }
+      for (const row of official.snapshot.rows) {
+        out.push({ id: row.id, serverName: row.serverName, level: 'project', disabled: row.disabled })
       }
     }
     return out
@@ -986,6 +1283,12 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       patchStamps[level] = stampOfText(content)
       const { rows: fileRows } = parseRows(content)
       for (const r of fileRows) rows.push(normalizeRow(r, level, abs))
+    }
+    const official = await officialSnapshotSafe()
+    if (official.snapshot) {
+      for (const diagnostic of official.snapshot.errors) errors.push('official: ' + diagnostic)
+      for (const server of official.snapshot.servers) rows.push(officialManagerRowView(server))
+      for (const row of official.snapshot.rows) rows.push(officialServerRowView(row))
     }
     const toolCounts: Record<string, number> = {}
     const enabledToolCounts: Record<string, number> = {}
@@ -1217,6 +1520,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       disabledIssue,
       paths: { project: p.projectPatch, global: p.globalPatch, home: p.home, profile: p.profileName },
       patchStamps,
+      official: official.available,
       errors,
       warnings,
     }
@@ -1274,6 +1578,46 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       row.args = parseArgs(args.args)
       row.env = sanitize(parseKv(args.env))
     }
+    const officialBridge = deps.officialMcp
+    if (officialBridge && officialBridge.available()) {
+      const entry = buildOfficialEntry(
+        transport === 'streamable-http'
+          ? { transport, url: row.url, headers: row.headers }
+          : { transport, command: row.command, args: row.args, env: row.env },
+        { enabled: args.enabled === true, forRow: false },
+      )
+      const officialId = officialManagerRowId(serverName)
+      return withWriteLock(async () => {
+        try {
+          await officialBridge.addManagerServer(serverName, entry)
+        } catch (e) {
+          return { ok: false, error: '写入官方 MCP 配置失败: ' + message(e) }
+        }
+        const out: any = {
+          ok: true,
+          row: {
+            id: officialId,
+            serverName,
+            transport,
+            url: row.url ?? null,
+            command: row.command ?? null,
+            args: row.args ?? null,
+            env: row.env ?? null,
+            headers: row.headers ?? null,
+            level: 'global',
+            disabled: args.enabled !== true,
+            source: OFFICIAL_MANAGER_SOURCE,
+          },
+          ...(guardNotes.length ? { warning: guardNotes.join('；') } : {}),
+        }
+        const note = String((args && args.note) == null ? '' : args.note).trim()
+        if (note) {
+          const noted = await writeNoteUnderLock(officialId, note)
+          if (!noted.ok) out.warning = out.warning ? out.warning + '；' + noted.error : noted.error
+        }
+        return out
+      })
+    }
     const abs = level === 'global' ? p.globalPatch : p.projectPatch
     return withWriteLock(async () => {
       let content = ''
@@ -1291,7 +1635,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       } catch (e) {
         return { ok: false, error: '写入补丁失败: ' + message(e) }
       }
-      const out: any = { ok: true, row: { ...row, level, disabled: defaultDisabled }, ...(guardNotes.length ? { warning: guardNotes.join('；') } : {}) }
+      const out: any = { ok: true, row: { ...row, level, disabled: defaultDisabled, source: 'legacy' }, ...(guardNotes.length ? { warning: guardNotes.join('；') } : {}) }
       // 备注跟着新增一起落侧车：**id 只有这里算得出来**（重名会加 `-2` 后缀），留给客户端
       // 补一次 `mcpm-note` 就拿不到最终 id。写失败不回滚已建好的条目，只把失败并进同一条 warning。
       const note = String((args && args.note) == null ? '' : args.note).trim()
@@ -1328,6 +1672,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       row.args = parseArgs(args.args)
       row.env = parseKv(args.env)
     }
+    const officialSource = cur.source === OFFICIAL_MANAGER_SOURCE || cur.source === OFFICIAL_ROW_SOURCE ? cur.source : null
     const oldAbs = cur.level === 'global' ? p.globalPatch : p.projectPatch
     const newAbs = level === 'global' ? p.globalPatch : p.projectPatch
     // 编辑表单不建模 config 里的全部键：手写补丁可能带 toolCallTimeoutMs 这类字段，
@@ -1336,26 +1681,28 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     // unquote/yq 往返会漂成字符串），不在此处理，宁可如实丢弃也不写错类型。
     let curRaw: any = null
     let oldContent: string | null = null
-    try { oldContent = await readPatch(oldAbs) } catch { /* 旧文件读不了时按建模字段重建，与原行为一致 */ }
-    if (oldContent !== null) {
-      // 并发编辑：界面读到的补丁层指纹对不上就拒绝，别把另一个窗口的改动整份覆盖掉。
-      // 不传 expectedStamp = 旧行为（脚本 / 模型工具不受影响）。
-      const conflict = stampConflict(stampOfText(oldContent), args && args.expectedStamp)
-      if (conflict) return conflict
-      curRaw = parseRows(oldContent).rows.find((r) => r.id === id)
-      if (curRaw && curRaw.config && curRaw.config.toolCallTimeoutMs != null) {
-        row.toolCallTimeoutMs = curRaw.config.toolCallTimeoutMs
+    if (!officialSource) {
+      try { oldContent = await readPatch(oldAbs) } catch { /* 旧文件读不了时按建模字段重建，与原行为一致 */ }
+      if (oldContent !== null) {
+        // 并发编辑：界面读到的补丁层指纹对不上就拒绝，别把另一个窗口的改动整份覆盖掉。
+        // 不传 expectedStamp = 旧行为（脚本 / 模型工具不受影响）。
+        const conflict = stampConflict(stampOfText(oldContent), args && args.expectedStamp)
+        if (conflict) return conflict
+        curRaw = parseRows(oldContent).rows.find((r) => r.id === id)
+        if (curRaw && curRaw.config && curRaw.config.toolCallTimeoutMs != null) {
+          row.toolCallTimeoutMs = curRaw.config.toolCallTimeoutMs
+        }
+      } else if (args && args.expectedStamp !== undefined) {
+        // 带了指纹却读不到旧文件：无从校验，按失败处理，不静默放行。
+        return { ok: false, error: '读取补丁失败，无法校验是否被并发修改：' + oldAbs }
       }
-    } else if (args && args.expectedStamp !== undefined) {
-      // 带了指纹却读不到旧文件：无从校验，按失败处理，不静默放行。
-      return { ok: false, error: '读取补丁失败，无法校验是否被并发修改：' + oldAbs }
     }
     // 打码值**不能入库**：编辑弹窗的密钥框预填的就是打码值（界面拿到的行本身就是打码的），
     // 所以这里必须拿旧真值顶替，否则"改个别的字段再保存"就把真密钥覆盖成 `••••••`
     // —— 本机 的 `TAVILY_API_KEY` 就是这样丢的。旧文件读不出来时 `curRaw`
     // 为空，走"丢弃"分支，方向仍是安全的（宁可少一个键，也不写一个假值）。
     const guardNotes: string[] = []
-    const curConfig: any = (curRaw && curRaw.config) || {}
+    const curConfig: any = officialSource ? (cur.config || {}) : ((curRaw && curRaw.config) || {})
     const applyGuard = (field: 'env' | 'headers'): void => {
       if (row[field] === undefined) return
       const outcome = resolveMaskedKv(row[field], curConfig[field])
@@ -1377,6 +1724,32 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       }
       row.url = outcome.value
       if (outcome.restored) guardNotes.push('URL 未改动，已保留原值')
+    }
+    if (officialSource) {
+      const bridge = deps.officialMcp
+      if (!bridge || !bridge.available()) return { ok: false, error: '官方 MCP 服务不可用' }
+      const previous = (cur.config || {}) as Record<string, unknown>
+      const entry = buildOfficialEntry(
+        transport === 'streamable-http'
+          ? { transport, url: row.url, headers: row.headers }
+          : { transport, command: row.command, args: row.args, env: row.env },
+        { previous, enabled: previous.enabled !== false, forRow: officialSource === OFFICIAL_ROW_SOURCE },
+      )
+      return withWriteLock(async () => {
+        const renaming = serverName !== cur.serverName
+        try {
+          if (officialSource === OFFICIAL_MANAGER_SOURCE) {
+            await bridge.updateManagerServer(cur.serverName, serverName, entry)
+            if (renaming) await migrateOfficialRename(cur.id, officialManagerRowId(serverName), cur.serverName, serverName, guardNotes)
+          } else {
+            await bridge.updateServerRow(cur.id, serverName, entry)
+            if (renaming) await migrateOfficialRename(cur.id, cur.id, cur.serverName, serverName, guardNotes)
+          }
+        } catch (e) {
+          return { ok: false, error: '写入官方 MCP 配置失败: ' + message(e) }
+        }
+        return { ok: true, ...(guardNotes.length ? { warning: guardNotes.join('；') } : {}) }
+      })
     }
     const block = buildInsertBlock(row)
     return withWriteLock(async () => {
@@ -1565,6 +1938,21 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     const { id, level } = args
     const enabled = !!args.enabled
     if (!id || (level !== 'global' && level !== 'project')) return { ok: false, error: '缺少 id 或 level' }
+    const officialBridge = deps.officialMcp
+    if (officialBridge && officialBridge.available()) {
+      const official = await findOfficialServer(id)
+      if (official) {
+        return withWriteLock(async () => {
+          try {
+            if (official.source === OFFICIAL_MANAGER_SOURCE) await officialBridge.setManagerServerEnabled(official.serverName, enabled)
+            else await officialBridge.setServerRowEnabled(id, enabled)
+          } catch (e) {
+            return { ok: false, error: '写入官方 MCP 配置失败: ' + message(e) }
+          }
+          return { ok: true }
+        })
+      }
+    }
     if (!(await entryExists(id, level))) return { ok: false, error: '未找到条目 ' + id }
     const abs = level === 'global' ? p.globalPatch : p.projectPatch
     return withWriteLock(async () => {
@@ -1626,6 +2014,23 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
         }
         try { await writePatch(abs, c) } catch (e) { failures.push(level + ' 层补丁写入失败：' + message(e)); continue }
       }
+      const officialBridge = deps.officialMcp
+      if (officialBridge && officialBridge.available()) {
+        const include = {
+          managers: !levelFilter || levelFilter === 'global',
+          rows: !levelFilter || levelFilter === 'project',
+        }
+        if (include.managers || include.rows) {
+          attempted++
+          try {
+            const result = await officialBridge.setAllEnabled(enabled, include)
+            changed.push(...result.changed)
+            if (result.failures.length) failures.push(...result.failures)
+          } catch (e) {
+            failures.push('官方 MCP 配置写入失败：' + message(e))
+          }
+        }
+      }
       if (failures.length === 0) return { ok: true, enabled, changed }
       const detail = failures.join('；')
       if (failures.length >= attempted) return { ok: false, error: '所有补丁都未能改写：' + detail, changed }
@@ -1660,6 +2065,18 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     const p = await ensurePaths()
     const { id, level } = args
     if (!id || (level !== 'global' && level !== 'project')) return { ok: false, error: '缺少 id 或 level' }
+    const officialBridge = deps.officialMcp
+    if (officialBridge && officialBridge.available()) {
+      const official = await findOfficialServer(id)
+      if (official) {
+        try {
+          await officialBridge.restart(official.serverName)
+        } catch (e) {
+          return { ok: false, error: '重启官方 MCP 服务器失败：' + message(e) }
+        }
+        return { ok: true }
+      }
+    }
     if (!(await entryExists(id, level))) return { ok: false, error: '未找到条目 ' + id }
     const abs = level === 'global' ? p.globalPatch : p.projectPatch
     // 重启只负责重连，**不得**改启停状态。收尾写回若把所有 disable 覆盖一并摘掉，
@@ -1761,6 +2178,28 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
     const p = await ensurePaths()
     const { id, level } = args
     if (!id || (level !== 'global' && level !== 'project')) return { ok: false, error: '缺少 id 或 level' }
+    const officialBridge = deps.officialMcp
+    if (officialBridge && officialBridge.available()) {
+      const official = await findOfficialServer(id)
+      if (official) {
+        const removedScenes: string[] = []
+        const skippedLockedScenes: string[] = []
+        const cleanupWarnings: string[] = []
+        return withWriteLock(async () => {
+          try {
+            if (official.source === OFFICIAL_MANAGER_SOURCE) await officialBridge.removeManagerServer(official.serverName)
+            else await officialBridge.removeServerRow(id)
+          } catch (e) {
+            return { ok: false, error: '删除官方 MCP 配置失败：' + message(e) }
+          }
+          await cleanupOfficialReferences(id, official.serverName, removedScenes, skippedLockedScenes, cleanupWarnings)
+          const warnings: string[] = [...cleanupWarnings]
+          if (removedScenes.length) warnings.push(`已同步摘掉 ${removedScenes.length} 个场景档案里对它的引用（${removedScenes.join('、')}）`)
+          if (skippedLockedScenes.length) warnings.push(`场景 ${skippedLockedScenes.join('、')} 已锁定，档案里对它的引用保留未动（解锁后重新保存档案即可清掉）`)
+          return warnings.length ? { ok: true, warning: warnings.join('；') } : { ok: true }
+        })
+      }
+    }
     const abs = level === 'global' ? p.globalPatch : p.projectPatch
     const removedScenes: string[] = []
     const skippedLockedScenes: string[] = []

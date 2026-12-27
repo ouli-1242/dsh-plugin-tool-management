@@ -14,19 +14,22 @@
           ? { kind: 'warn', text: mt('mcp.msg.warn', { warning: res.warning }) }
           : { kind: 'ok', text: mt('mcp.msg.ok') }
       }
-      var mcpLevelOptions = function () {
-        return [
-          { value: '', label: mt('mcp.level.all') },
-          { value: 'global', label: mt('mcp.level.global') },
-          { value: 'project', label: mt('mcp.level.project') },
-          { value: 'loader', label: mt('mcp.level.loader') },
-        ]
+      var mcpLevelOptions = function (hasOfficial) {
+        var options = [{ value: '', label: mt('mcp.level.all') }]
+        if (hasOfficial) {
+          options.push({ value: 'manager', label: mt('mcp.level.manager') })
+          options.push({ value: 'row', label: mt('mcp.level.row') })
+        }
+        options.push({ value: 'global', label: mt('mcp.level.global') })
+        options.push({ value: 'project', label: mt('mcp.level.project') })
+        options.push({ value: 'loader', label: mt('mcp.level.loader') })
+        return options
       }
       // 本页订阅当前层（0.21.2）：行首圆点的蓝标、开关的生效值都跟着层走。
       // `mcpm-list` 是全局口径（服务端不认识 sessionId），会话层只做本地投影，
       // 所以这里**不重取**，只重渲染 —— 5 秒一次的轮询已经把全局那份带回来了。
       var scopeState = useScopeLayer()
-      const [state, setState] = React.useState({ loading: true, error: null, rows: [], paths: null, errors: [], warnings: [], patchStamps: {} })
+      const [state, setState] = React.useState({ loading: true, error: null, rows: [], paths: null, errors: [], warnings: [], patchStamps: {}, official: false })
       const [msg, setMsg] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
       const [query, setQuery] = React.useState('')
@@ -86,7 +89,7 @@
             res && res.ok, res && res.error, rows, res && res.paths, res && res.errors,
             res && res.warnings, (res && res.anyLocked) === true, (res && res.activeScene) || null,
             (res && res.disabledState) || 'ok', (res && res.disabledIssue) || null,
-            (res && res.patchStamps) || {},
+            (res && res.patchStamps) || {}, (res && res.official) === true,
           ])
           const changed = fingerprint !== lastListFingerprint.current
           lastListFingerprint.current = fingerprint
@@ -106,6 +109,7 @@
             disabledIssue: (res && res.disabledIssue) || null,
             // 每层补丁的内容指纹：编辑表单保存时带回去，服务端核对后才写。
             patchStamps: (res && res.patchStamps) || {},
+            official: (res && res.official) === true,
           } : prev))
           if (onRows) onRows(rows)
         }
@@ -121,7 +125,7 @@
           applyRows(res)
         }).catch((e) => setState({
           loading: false, error: errMsg(e), rows: [], paths: null, errors: [], warnings: [], locked: false,
-          disabledState: 'ok', disabledIssue: null, patchStamps: {},
+          disabledState: 'ok', disabledIssue: null, patchStamps: {}, official: false,
         }))
       }
       // The polling tick must always call the newest refresh closure, while
@@ -286,13 +290,15 @@
               headers: kvToLines(row.headers),
               env: kvToLines(row.env),
               level: row.level === 'global' ? 'global' : 'project',
+              source: row.source || 'legacy',
               // 备注也在编辑表单里改（用户 2026-10-18：「mcp 备注编辑功能应该在编辑页，
               // 详细页只能看」）：详情页是只读视图，写动作一律回到这张表。
               // `origNote` 留一份原文用于判断"这次到底改没改备注"—— 没改就不多写一次侧车。
               note: row.notes || '',
               origNote: row.notes || '',
               // 打开时那一层补丁的内容指纹：保存时带回去，服务端核对后才写（并发编辑判据）。
-              stamp: (state.patchStamps || {})[row.level] || null,
+              // 官方配置行没有补丁并发判据，不带指纹。
+              stamp: (row.source === 'manager' || row.source === 'row') ? null : ((state.patchStamps || {})[row.level] || null),
             })
           }
         const closeForm = () => { setFormError(null); setFormModal(null) }
@@ -385,9 +391,10 @@
             headers: kvToLines(row.headers),
             env: kvToLines(row.env),
             level: row.level === 'global' ? 'global' : 'project',
+            source: row.source || 'legacy',
             note: row.notes || '',
             origNote: row.notes || '',
-            stamp: (res.patchStamps || {})[row.level] || null,
+            stamp: (row.source === 'manager' || row.source === 'row') ? null : ((res.patchStamps || {})[row.level] || null),
           })
           setFormError(null)
         }).catch(function (e) { setBusy(null); setFormError(errMsg(e)) })
@@ -713,8 +720,10 @@
       const normalizedQuery = debouncedQuery.trim().toLowerCase()
       // 「已加载」= 当前真正在运行的条目（loader 已启用且 active）。
       const isRunning = (row) => !!(row.live && row.live.enabled && row.live.phase === 'active')
+      const sourceOf = (row) => (row && (row.source === 'manager' || row.source === 'row')) ? row.source : 'legacy'
       const matchesRow = (row) => {
         if (levelFilter === 'loader') { if (!isRunning(row)) return false }
+        else if (levelFilter === 'manager' || levelFilter === 'row') { if (sourceOf(row) !== levelFilter) return false }
         else if (levelFilter && row.level !== levelFilter) return false
         if (!normalizedQuery) return true
         return [row.serverName, row.id, row.url, row.command, row.transport].some((value) => String(value == null ? '' : value).toLowerCase().indexOf(normalizedQuery) >= 0)
@@ -756,15 +765,15 @@
       const profilePath = state.paths && state.paths.profile ? 'profile: ' + state.paths.profile : null
       const groups = React.useMemo(() => (levelFilter === 'loader'
         ? [{ key: 'live', title: mt('mcp.level.loader'), path: profilePath, match: isRunning }]
-        // 分组顺序（用户要求 2026-09-17）：全局在前、应用级在后 —— 全局那一层跨应用
-        // 生效，是更"外面"的一层；此前应用级在前，与"局部覆盖全局"的读法相反。
-        // 组内顺序直接用行的到达顺序：服务端 `mcpmList` 已按 全局 → 应用级 → loader、
-        // 同级内按服务器名排好（同一个顺序也是场景档案勾选器与模型侧列表的顺序）。
+        // 官方来源排在前面：插件新建的服务器现在直接写官方 manager 配置，旧补丁行留在后面
+        // 仍可管理。组内顺序直接用行的到达顺序（服务端已按来源与服务器名排好）。
         : [
-            { key: 'global', title: mt('mcp.level.global'), path: state.paths ? state.paths.global : null, match: (row) => row.level === 'global' },
-            { key: 'project', title: mt('mcp.level.project'), path: state.paths ? state.paths.project : null, match: (row) => row.level === 'project' },
+            { key: 'manager', title: mt('mcp.level.manager'), path: null, match: (row) => sourceOf(row) === 'manager' },
+            { key: 'row', title: mt('mcp.level.row'), path: profilePath, match: (row) => sourceOf(row) === 'row' },
+            { key: 'global', title: mt('mcp.level.global'), path: state.paths ? state.paths.global : null, match: (row) => sourceOf(row) === 'legacy' && row.level === 'global' },
+            { key: 'project', title: mt('mcp.level.project'), path: state.paths ? state.paths.project : null, match: (row) => sourceOf(row) === 'legacy' && row.level === 'project' },
             { key: 'loader', title: mt('mcp.level.loader'), path: profilePath, match: (row) => row.level === 'loader' && isRunning(row) },
-          ]), [levelFilter, profilePath])
+          ]), [levelFilter, profilePath, state.official])
       // 分组 + 「启用的排前面」一次算完：以前这步在 renderGroup 里，每个组每次渲染各跑一遍
       // filter 与分区（5 秒轮询换 rows 时整页重渲染也要重跑）。行的 key 未动。
       // 定序表 `mcpRank`：开关当场**不重排**，只有重新进这一页（组件重挂载）才重新置顶
@@ -791,7 +800,7 @@
       }
       const liveHint = (row) => {
         if (!row.live) return null
-        if (row.live.phase === 'failed') return mt('mcp.live.failedHint')
+        if (row.live.phase === 'failed') return mt('mcp.live.failedHint') + (row.officialError ? '（' + row.officialError + '）' : '')
         if (row.live.phase === 'active' && liveEnabledOf(row) === 0) {
           if (liveOf(row) === 0) {
             // 一个工具都没注册。曾经连上过 → 这是"断了"，给可行动的说明；
@@ -836,6 +845,7 @@
         // 它是详情弹窗里的字段，摆在列表行只会把行 2 变成一屏等宽噪声。
         const meta = []
         if (levelFilter === 'loader' && row.level && row.level !== 'loader') meta.push(React.createElement('span', { key: 'level' }, mt('mcp.level.' + row.level)))
+        if (row.source === 'manager' || row.source === 'row') meta.push(React.createElement('span', { key: 'source' }, mt('mcp.level.' + row.source)))
         const toolCount = toolCountText(row)
         if (toolCount) meta.push(React.createElement('span', { key: 'tools', className: 'dsm-listrow-meta-info' }, toolCount))
         // 备注可能很长：给可收缩的 desc 类（min-width:0 + 省略号），超宽时截断而不是把行撑爆。
@@ -1036,6 +1046,8 @@
       // 否则他会以为真密钥长这样，或者以为保存会把它改掉。
       // `!!formModal` 不能省：弹窗关着时它就是 null，这里先读 `.env` 会在每次渲染抛错。
       const maskedInForm = !!formModal && /•{3,}/.test(String(formModal.env || '') + String(formModal.headers || ''))
+      const formIsOfficial = !!formModal && (formModal.source === 'manager' || formModal.source === 'row')
+      const showLevelField = !!formModal && (formModal.mode === 'edit' ? !formIsOfficial : !state.official)
       const formModalNode = formModal && React.createElement(Modal, { t: t,
         key: 'mcp-form',
         className: 'dsm-modal-mcp-form',
@@ -1062,7 +1074,7 @@
                   onClick: function () { setFormValue('transport', o.value) },
                 }, o.label);
               }))),
-          React.createElement('label', { className: 'dsm-field' },
+          showLevelField ? React.createElement('label', { className: 'dsm-field' },
             React.createElement('span', { className: 'dsm-label' }, mt('mcp.field.level')),
             React.createElement(SourceSelect, {
               value: formModal.level,
@@ -1071,7 +1083,7 @@
                 { value: 'project', label: mt('mcp.level.project'), title: mt('mcp.field.level.project', { path: state.paths ? state.paths.project : 'profiles/*/cordis.patch.yml' }) },
               ],
               onChange: (value) => setFormValue('level', value),
-            })),
+            })) : null,
           formModal.transport === 'streamable-http'
             ? React.createElement('label', { className: 'dsm-field' },
                 React.createElement('span', { className: 'dsm-label' }, mt('mcp.field.url')),
@@ -1138,7 +1150,7 @@
               React.createElement('button', { type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: busy !== null, onClick: toggleReveal }, reveal ? mt('mcp.detail.hideSecret') : mt('mcp.detail.showSecret')))),
           React.createElement('div', { className: 'dsm-fm' },
             configRow(mt('mcp.detail.entryId'), detail.row.id),
-            configRow(mt('mcp.field.level'), mt('mcp.level.' + detail.row.level)),
+            configRow(mt('mcp.field.level'), mt('mcp.level.' + ((detail.row.source === 'manager' || detail.row.source === 'row') ? detail.row.source : detail.row.level))),
             configRow(mt('mcp.field.transport'), detail.row.transport || '—'),
             configRow(mt('mcp.detail.loader'), detail.row.live ? mt('mcp.detail.loader.yes') : mt('mcp.detail.loader.no')),
             detail.row.url ? configRow(mt('mcp.field.url'), detail.row.url) : null,
@@ -1247,7 +1259,7 @@
         React.createElement(Toolbar, { key: 'filters' },
           React.createElement('input', { className: 'dsm-control dsm-search', value: query, 'aria-label': mt('mcp.search'), placeholder: mt('mcp.search.placeholder'), onChange: (ev) => setQuery(ev.target.value) }),
           React.createElement('div', { className: 'dsm-source-filter' },
-            React.createElement(SourceSelect, { value: levelFilter, options: mcpLevelOptions(), onChange: setLevelFilter }))),
+            React.createElement(SourceSelect, { value: levelFilter, options: mcpLevelOptions(rows.some((row) => row.source === 'manager' || row.source === 'row')), onChange: setLevelFilter }))),
         React.createElement(Notice, { kind: msg && msg.kind, text: msg && msg.text }),
         React.createElement(Notice, { kind: 'err', text: state.error }),
         React.createElement(Notice, { kind: 'warn', text: (state.errors && state.errors.length > 0) ? mt('mcp.err.warnings') + state.errors.join('；') : null }),

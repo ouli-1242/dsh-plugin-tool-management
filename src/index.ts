@@ -84,6 +84,7 @@ import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
 import { presetRosterOf, reachNoticeForAgent } from './compat/preset-reach.js'
 import { installHttpApi, type WebServerService } from './http-api.js'
 import { createMcpManager } from './mcp/manager.js'
+import { createOfficialMcpBridge, type OfficialConfigEditorService, type OfficialMcpManagerService, type OfficialPluginManagerService } from './mcp/official.js'
 import { createMcpPromptShadow, type McpPromptSectionService } from './mcp/prompt-shadow.js'
 // 确认卡回显"新 URL"时要打码（查询串里的凭据不该明文进卡片），口径与列表视图同一份实现。
 import { maskUrlQuery } from './mcp/secret-guard.js'
@@ -2743,6 +2744,13 @@ export default {
       },
       // 本次启动 id：重启标记用它区分「同一轮启动内的重放」与「上一个进程留下的」。
       bootId: () => BOOT_ID,
+      // 官方 MCP 服务桥：懒取（宿主提供 mcpManager / configEditor / pluginManager；
+      // 缺席时 MCP 管理域退回旧补丁路径）。
+      officialMcp: createOfficialMcpBridge({
+        configEditor: () => ctx.get('configEditor') as unknown as OfficialConfigEditorService | undefined,
+        mcpManager: () => ctx.get('mcpManager') as unknown as OfficialMcpManagerService | undefined,
+        pluginManager: () => ctx.get('pluginManager') as unknown as OfficialPluginManagerService | undefined,
+      }),
     })
 
     const { pluginVersion, skillOpen, subagentToolFilterFor } = createOpsHelpers({

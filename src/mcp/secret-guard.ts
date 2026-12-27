@@ -71,6 +71,9 @@ export function maskSecretValue(value: unknown): string {
   if (text === '') return ''
   if (text.startsWith('$')) return text
   if (/^!!js\s/.test(text)) return text
+  // 宿主的 `${credential:REF}` 模板只是凭据引用，真值在 credentials 服务里；
+  // 打码会把引用从界面隐藏，并让编辑保存走「无原值」分支。
+  if (/\$\{credential:[^}]+\}/.test(text)) return text
   return MASK_PLACEHOLDER
 }
 
@@ -92,6 +95,7 @@ export function missingSecretKeys(map: Record<string, string> | null | undefined
     if (text.trim() === '') { out.push(key); continue }
     if (text.startsWith('$')) continue
     if (/^!!js\s/.test(text)) continue
+    if (/\$\{credential:[^}]+\}/.test(text)) continue
   }
   return out
 }
