@@ -322,11 +322,11 @@ export const DOMAIN_FRAME: Partial<Record<InjectDomainKey, DomainFrame>> = {
     // 分界规则（实测中模型的选择逼出来的）：官方那两个
     // 委派工具（`subagent` / `subagent_fork`）不带人设，而此前没有任何一句话说明何时该
     // 用谁 —— 模型在"审查刚读过的 README"时选了 `subagent_fork`（fork 能继承已读内容、
-    // 省一次复述）。现在人设通道也有 `inherit`（同一套 fork 机制），分界只剩"要不要后台跑"。
+    // 省一次复述）。现在人设通道也有 `inherit`（同一套 fork 机制）与 `agent_id` 继续会话。
     // 带人设的委派工具被关掉时改说"本会话没有这条通道"：不说的话，模型看到有人设目录却
     // 找不到对应的工具，会去拿官方那两个凑（它们不接受人设，等于白跑一趟）。
     //
-    // `inherit` 那半句 删掉了：它在 `subagent_manager_run` 的
+    // `inherit` 参数说明写在 `subagent_manager_run` 的
     // Modes 段与 `inherit` 参数说明里**各有一份**，三份都在每轮上下文里 = 同一件事付三次
     // token。留这两份（它们就在"要传这个参数"的那一刻），这里只留 how 行独有的那半句 ——
     // 与官方两个委派工具的分界规则。
@@ -567,4 +567,4 @@ export function clearedDomainText(key: InjectDomainKey, label: string, reason?: 
     FRAME_CLOSE,
   ].join('\n')
 }
-
+

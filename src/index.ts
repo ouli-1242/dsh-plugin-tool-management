@@ -5694,6 +5694,7 @@ export default {
       // 所以先校验，再决定要不要问。校验本身不可用时返回 true（保持原行为，
       // 绝不因为探测失败而少问一次）。
       const subagentManagerRunTargetExists = async (exec: any): Promise<boolean> => {
+        if (String((exec && exec.arguments && exec.arguments.agent_id) || '').trim()) return true
         try {
           const name = String((exec && exec.arguments && exec.arguments.agent) || '').trim()
           if (!name) return false
@@ -5857,8 +5858,14 @@ export default {
         // subagent_manager_run：子代理运行花真 token：默认确认（requireConfirmForModelSubagentRun !== false），可关。
         // `inherit: true` 时子代理会读到本次会话已完成的对话 —— 卡里如实说明（用户批准的是
         // "把这段对话交给它"，不只是"跑个子代理"）。文案只在与 fork 有关的部分分叉。
+        const targetId = String((exec && exec.arguments && exec.arguments.agent_id) || '').trim()
         const inherits = !!(exec && exec.arguments && exec.arguments.inherit)
-        const ask = { kind: 'ask' as const, reason: inherits ? 'Run a subagent on this conversation (it inherits the conversation; consumes tokens)' : 'Run a subagent (consumes tokens)' }
+        const ask = {
+          kind: 'ask' as const,
+          reason: targetId
+            ? `Continue subagent ${targetId} (consumes tokens)`
+            : (inherits ? 'Run a subagent on this conversation (it inherits the conversation; consumes tokens)' : 'Run a subagent (consumes tokens)'),
+        }
         return mcp.readPluginSettings()
           .then((s) => ((s as any).requireConfirmForModelSubagentRun !== false ? ask : next()))
           .catch(() => ask)

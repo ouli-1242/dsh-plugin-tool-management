@@ -69,11 +69,6 @@ export interface PersonaDoc {
    * （0.2.1 默认 `maxDepth: 1`，即顶层委派一次、子会话本身不能再委派；要放开就在宿主侧调）。
    */
   catalogDepth?: number
-  /**
-   * @deprecated 兼容旧人设文件的 `continuable` 字段：现在每次委派默认都是可继续会话，
-   * 运行与界面均不再读取该字段。
-   */
-  continuable?: boolean
   body: string
   path: string
   /**

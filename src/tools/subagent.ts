@@ -12,13 +12,12 @@ import { effectiveScope, globalActionNote, globalUnchangedNote, isolationOffNote
 /**
  * 高频高级字段：`subagent_manager_save` 与 op 之间原样透传的那几个（省略 = 不出现 = op 侧保持）。
  *
- * `continuable`（允许追问）、`tools` / `toolsDeny`（工具黑白名单）。此前模型看得见却改不了
- * （`subagent_manager_save` 只读回它们防止冲掉，旧注释把这条写成"留给面板"）。
+ * `model`、`tools` / `toolsDeny`（工具黑白名单）：由模型在面板之外也能改的那几个。
  *
  * **刻意不加** `provider` / `reasoningEffort` / `catalogDepth`：都是低频（用户要求
  * "使用频率高的才需要，太多功能反而冗余、浪费 token"）。`toolsByPreset`（嵌套对象）同理。
  */
-const ADVANCED_FIELDS = ['model', 'continuable', 'tools', 'toolsDeny'] as const
+const ADVANCED_FIELDS = ['model', 'tools', 'toolsDeny'] as const
 
 function advancedArgs(args: any): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -111,7 +110,7 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
   //
   // 参数表（扩）：基础四项（name / description / body / output）之外，把高级字段
   // 也接上 —— 此前工具限制（tools / toolsDeny）与 provider / model / reasoningEffort /
-  // catalogDepth / continuable 只读回防止冲掉、模型改不了，于是"给这个人设换个便宜模型"
+  // provider / reasoningEffort / catalogDepth 只读回防止冲掉，于是"给这个人设换个便宜模型"
   // 这类要求模型手里没有出口，描述里也没写"去面板"。现在能设的都在参数里说清，
   // 只留 `toolsByPreset`（嵌套对象，schema 带不动）给面板。
   const ops = () => deps.subagentService.ops as Record<string, (args: any) => Promise<any>>
@@ -173,7 +172,7 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
       //
       // 描述里不写落点路径：模型不按路径行动，这条工具也没有"给我路径"的用法（要读正文有
       // `list` + 宿主的文件工具，而人设正文本来就是给它自己当系统提示词用的）。
-      description: 'Create a persona, or update the one with this name — the receipt says which; omitted fields keep their values. Write `body` as who this is and how it judges its own work, not steps or paths (those belong to the task); put hard output requirements in `output`, one per line. Also settable: `model` (\'\' = inherit), `continuable`, `tools`/`toolsDeny` ([] = clear) — other routing/limit fields aren\'t. Blocked while the active scene is locked. Asks the user to confirm before it runs. Only on the user\'s instruction.',
+      description: 'Create a persona, or update the one with this name — the receipt says which; omitted fields keep their values. Write `body` as who this is and how it judges its own work, not steps or paths (those belong to the task); put hard output requirements in `output`, one per line. Also settable: `model` (\'\' = inherit), `tools`/`toolsDeny` ([] = clear) — other routing/limit fields aren\'t. Blocked while the active scene is locked. Asks the user to confirm before it runs. Only on the user\'s instruction.',
       parameters: {
         name: { type: 'string', required: true, description: 'Persona name (= file name); ≤64 chars, one path segment — no / \\ or < > : " | ? *, no leading dot, no reserved device name, no trailing dot or space.' },
         description: { type: 'string', description: 'One-line routing description (what the delegation catalog shows). Required when creating.' },
@@ -181,7 +180,6 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
         output: { type: 'string', description: 'Output contract, one requirement per line. Empty string clears it.' },
         nextName: { type: 'string', description: 'New name (rename); re-points scene bindings. Refused if the name is taken.' },
         model: { type: 'string', description: "Model id for this persona's runs. '' = inherit the main session's model." },
-        continuable: { type: 'boolean', description: 'true = this persona may be followed up (runs in the background and returns an agent id); false = one-shot.' },
         tools: { type: 'array', items: { type: 'string' }, description: 'Tool allowlist — the subagent keeps only these tools. [] = clear.' },
         toolsDeny: { type: 'array', items: { type: 'string' }, description: 'Tool denylist — removed from the subagent; wins over the allowlist. [] = clear.' },
         // 人设是**机器级**文件，没有「本会话的一份」。这个参数只为一件事：
@@ -196,9 +194,6 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
         const name = String((args && args.name) || '').trim()
         // 高级字段的形状校验：填错会在 op 侧**静默**（`serializePersona` 对非数组 `tools`
         // 是"当空处理"，等于把用户原有的名单清掉）。在这里先挡一句。
-        if (args && args.continuable !== undefined && typeof args.continuable !== 'boolean') {
-          throw new Error('continuable must be true or false')
-        }
         for (const k of ['tools', 'toolsDeny']) {
           if (args && args[k] !== undefined && !Array.isArray(args[k])) {
             throw new Error(k + ' must be an array of strings ([] = clear)')
@@ -248,7 +243,6 @@ export function buildSubagentTools(deps: SubagentToolDeps): void {
           provider: String(keep.provider ?? ''),
           reasoningEffort: String(keep.reasoningEffort ?? ''),
           model: pick('model', String(keep.model ?? '')),
-          continuable: pick('continuable', keep.continuable === true) === true,
           tools: pick('tools', keep.tools ?? []),
           toolsDeny: pick('toolsDeny', keep.toolsDeny ?? []),
           // `toolsByPreset` 也留给面板（嵌套对象，schema 带不动）：这里只负责别把它冲掉。

@@ -58,17 +58,6 @@ function translateToolNameList(names: string[] | undefined): string[] | undefine
 }
 
 /**
- * frontmatter 里真值标志的写法（`continuable: true` / `yes` / `on` / `1`）。
- *
- * 只认这几种、且**只认真值**：写错的代价是不对称的 —— 少认一个词只是静默保持一次性
- * （与今天的行为一致），而反过来（把 `false` 之类误判成真）会让这个角色突然改成异步回执，
- * 模型拿到一个 id 却以为拿到了结果。所以判据取窄。
- */
-export function truthyFlag(value: string | undefined): boolean {
-  return value !== undefined && /^(true|yes|on|1)$/i.test(String(value).trim())
-}
-
-/**
  * 解析 `toolsByPreset:` 块 —— 每个 Agent 预设一行：
  *
  * ```yaml
@@ -101,7 +90,7 @@ export function parsePresetToolRules(frontmatter: string): Record<string, Preset
   return Object.keys(rules).length ? rules : undefined
 }
 
-/** 行式 frontmatter 解析：只认 description / provider / model / reasoningEffort / tools / toolsDeny / toolsByPreset / catalogDepth / output / continuable。 */
+/** 行式 frontmatter 解析：只认 description / provider / model / reasoningEffort / tools / toolsDeny / toolsByPreset / catalogDepth / output。 */
 /**
  * 思考强度档位 id 的归一：单行、去空白、限长。**不校验它是不是合法档位** —— 清单要问 adapter
  * 才拿得到（可能拿不到），而官方本来就会在 provider I/O 之前拒掉不支持的显式值。
@@ -118,7 +107,7 @@ export function normalizeReasoningEffort(value: unknown): string {
 /** 解析人设 `.md`：frontmatter 可选，缺名字时用文件名兜底。 */
 export function parsePersona(raw: string, fallbackName: string): PersonaDoc {
   // Windows 编辑器常写 UTF-8 BOM。不剥掉时首行不是 `---`，整段 frontmatter 被当成正文：
-  // tools / toolsDeny / toolsByPreset / continuable / output 全部静默丢失，deny 失效。
+  // tools / toolsDeny / toolsByPreset / output 全部静默丢失，deny 失效。
   const src = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(src)
   const data: Record<string, string> = {}
@@ -176,7 +165,6 @@ export function parsePersona(raw: string, fallbackName: string): PersonaDoc {
     ...(toolsByPreset === undefined ? {} : { toolsByPreset }),
     ...(catalogDepth === undefined ? {} : { catalogDepth }),
     // 允许追问：只有真值才落这个字段（缺省 = 一次性，与今天的行为一致）。
-    ...(truthyFlag(data.continuable) ? { continuable: true } : {}),
     ...(outputLines.length ? { output: outputLines.join('\n') } : {}),
     body: body.trim(),
     path: '',
@@ -299,19 +287,6 @@ export function renderPersonaPrompt(persona: PersonaDoc): string {
 
 /** 一个人设没写 `catalogDepth` 时的目录注入深度：1 —— 只在顶层注入目录。 */
 export const DEFAULT_PERSONA_CATALOG_DEPTH = 1
-
-/**
- * 允许追问人设的标记，由人设目录与 `subagent_manager_list` 两处共用。
- *
- * 为什么标在目录行上：`continuable` 改变的是**委派的返回值形态**（回执一个 id 而不是产出），
- * 模型必须在这一刻就知道 —— 否则它会按"等下会拿到结果"来安排后续动作，然后拿到一个 id
- * 不知如何处理。标在这里的成本是**按需**的（没有人设开它就不出现），而写进工具描述是每轮
- * 都付一遍。
- *
- * 放在本模块（叶子）而不是 `catalog.ts`：`tools.ts` 也要用它，而 `catalog.ts` 反向依赖
- * `tools.ts` 的 `filterBySceneBinding` —— 放那边会形成 tools ↔ catalog 的循环。
- */
-export const CONTINUABLE_MARK = ' (continuable)'
 
 /**
  * 「不限制嵌套」的目录注入深度（界面下拉的第四档，前端同值见 client.js 的

@@ -799,7 +799,7 @@
         "compat.tools.hover.skill_manager_switch": "按技能名或按来源目录启停。停用的技能不进目录也不能被加载；同名冲突时只有生效的那份有用 —— 启错了副本等于没启。不给 root 就按名字在所有来源里找生效的那一份（新建技能落在 hub，不传 root 也能直接启停）。给了 prefer 就改「同名首选」：true 让 root 这一份胜出，false 撤掉这次选择（与面板上那颗「启用这个」同一条路，不用再去界面点）。",
         "compat.tools.hover.skill_manager_save": "新建一个技能，或改掉本插件自己写的那份同名技能 —— 回执会说清走了哪条。落点是 hub 的 tool-management/skills/（与界面「创建技能」一致），新建的默认停用、要用得先启用；官方根里的技能不改。技能目录会进每一轮上下文，描述要写清「什么时候用它」。",
         "compat.tools.hover.subagent_manager_list": "列出可用人设（子智能体的角色定义）与各自的描述。常驻目录给的是同一份清单；这个工具拿到的永远是当前完整版，包括目录没注入到的会话。",
-        "compat.tools.hover.subagent_manager_run": "把任务交给某个具名人设：它拿到人设当自己的系统提示词、在自己的上下文里做完、只回最终结果。开 inherit 它会看到本次会话已完成的对话。花真 token，默认要用户确认。",
+        "compat.tools.hover.subagent_manager_run": "把任务交给某个具名人设：它拿到人设当自己的系统提示词、在自己的上下文里做完、只回最终结果，并返回 agent_id 供后续继续追问。花真 token，默认要用户确认。",
         "compat.tools.hover.subagent_manager_switch": "停用的人设不进目录也不能被委派；被场景绑定的人设，在进入该场景时会自动启用。",
         "compat.tools.hover.subagent_manager_save": "新建人设，或改掉已存在的那份 —— 回执会说清走了哪条。可改名字、描述、正文（正文会作为子代理的系统提示词）与输出要求，没传的字段保持原样；改名会连带改场景与档案里的绑定。provider / 模型 / 工具限制只留给面板（模型看不到自己改对了没有，所以不给）。描述决定模型什么时候会选它。",
         "compat.tools.hover.prompt_manager_list": "列出全局提示词预设（写进 AGENTS.md 的那一类）与摘要，标明当前生效的是哪一份 —— 同时只有一份生效。要换用哪份之前先用它确认名字。快捷提示词不在这个域里：那是用户自己在输入框里点出来的一段话，不进上下文，模型这边没有可做的动作。",
@@ -970,10 +970,8 @@
         // 允许追问（0.19.0）。界面只留复选框副标题那一行 —— 机制（官方 startContinuable / 结算通知 /
         // 返回指引）与代价（占用可继续子代理名额、需要持久化与 session query）留在 CHANGELOG 与
         // README（2026-10-07 用户裁定：高级选项里的提示句太密，长说明一律不进表单）。
-        "subagents.field.continuable": "追问", "subagents.field.continuable.on": "允许", "subagents.field.continuable.off": "禁止",
         // 收起态摘要用的两个「尾巴」。分隔号写在值里（而不是在代码里 join '；'）：英文侧要用
         // "; "，中文用「；」，写进词典才不用为语言改代码。空串 = 这一项没值，整段不出现。
-        "subagents.adv.continuable": "；可追问",
         "subagents.adv.legacy": "；旧格式：白名单 {allow} / 黑名单 {deny}",
         // 思考强度（0.14.0）。界面上只留"这一格现在能选什么"与**状态**（未选模型 / 拉取中 / 拉不到），
         // 不解释机制 —— 官方语义（改 provider/model 会丢掉继承值、不支持的档位直接拒）记在
@@ -1000,7 +998,7 @@
         "subagents.tools.filter": "筛选工具名", "subagents.tools.pickedOnly": "已选", "subagents.tools.showAll": "全部", "subagents.tools.group.plugin": "插件工具", "subagents.tools.group.official": "官方工具", "subagents.tools.group.other": "其他工具", "subagents.toolFailed": "子代理工具没注册上：{names}（{reason}）。这几个工具在子智能体流程里用不了；重启 DSH 后仍如此请核对宿主版本。",
         // 收起态摘要最多两行、只报有值的项：第一行模型 / 思考强度（+ 允许追问），第二行工具限制。
         // 目录注入不进摘要 —— 它只决定目录出现在哪些会话，不影响委派本身。
-        "subagents.adv.title": "高级选项", "subagents.adv.inherit": "继承主会话", "subagents.adv.summary": "模型：{model}；思考强度：{effort}{tail}", "subagents.adv.summary2": "模式限制：{modes} 项{tail}", "subagents.adv.loadFailed": "读取候选数据失败（模型目录 / 工具清单）；仍可手动填写。", "subagents.adv.group.model": "模型", "subagents.adv.group.runtime": "运行方式", "subagents.adv.group.tools": "工具限制",
+        "subagents.adv.title": "高级选项", "subagents.adv.inherit": "继承主会话", "subagents.adv.summary": "模型：{model}；思考强度：{effort}", "subagents.adv.summary2": "模式限制：{modes} 项", "subagents.adv.loadFailed": "读取候选数据失败（模型目录 / 工具清单）；仍可手动填写。", "subagents.adv.group.model": "模型", "subagents.adv.group.runtime": "运行方式", "subagents.adv.group.tools": "工具限制",
         "preset.name.standard": "标准模式", "preset.name.chat": "Chat 模式", "preset.name.ptc": "PTC模式", "preset.name.minimal": "极简模式", "preset.name.cordis": "创造模式",
         "preset.short.standard": "标准", "preset.short.chat": "Chat", "preset.short.ptc": "PTC", "preset.short.minimal": "极简", "preset.short.cordis": "创造",
         "subagents.field.body": "人设提示词", "subagents.field.body.placeholder": "写下这个人设的身份、职责与工作方式…",
@@ -1906,7 +1904,7 @@
         "compat.tools.hover.skill_manager_switch": "Toggles by skill name or by source directory. Disabled skills leave the catalog and cannot be loaded; when a name exists in several roots only the winning copy counts, so enabling the wrong one changes nothing. Omit `root` and the name is looked up across every source (new skills land in hub, so switching one right after saving works without a root). Pass `prefer` to change the same-name winner: true makes the `root` copy win, false drops the recorded choice — same path as the panel's button, no trip to the UI.",
         "compat.tools.hover.skill_manager_save": "Creates a skill, or updates the copy this plugin wrote itself — the receipt says which. It lands in hub (tool-management/skills/), matching the panel's \"Create skill\"; a new skill starts disabled, so enable it before use, and skills living in the official roots are never touched. The catalog is injected into every request, so make the description say when to use it.",
         "compat.tools.hover.subagent_manager_list": "Lists the available personas (pre-configured subagent roles) with their descriptions. The always-on catalog carries the same list; this tool always returns the current, complete version — including conversations the catalog does not reach.",
-        "compat.tools.hover.subagent_manager_run": "Hands a task to a named persona: it gets the persona as its own system prompt, works in its own context and returns only the final result. With inherit it also sees this conversation's finished turns. It spends real tokens and asks the user by default.",
+        "compat.tools.hover.subagent_manager_run": "Hands a task to a named persona: it gets the persona as its own system prompt, works in its own context and returns the result plus an agent_id you can use to continue that subagent later. Spends real tokens and asks the user by default.",
         "compat.tools.hover.subagent_manager_switch": "A disabled persona leaves the catalog and cannot be delegated to; personas bound to a scene are enabled automatically when that scene is entered.",
         "compat.tools.hover.subagent_manager_save": "Creates a persona, or updates the existing one — the receipt says which. You can set the name, description, body (the body becomes the subagent's system prompt) and output contract; omitted fields keep their current values, and a rename makes scene and archive bindings follow. Provider, model and tool limits stay in the panel (the model cannot tell whether it got them right, so it is not offered them). The description decides when the model picks it.",
         "compat.tools.hover.prompt_manager_list": "Lists the global prompt presets (the ones written into AGENTS.md) with their summaries and marks the one currently in effect — only one is active at a time. Use it to confirm the name before switching. Quick prompts are not this domain: the user picks those in the composer, they never enter the context, and there is nothing for the model to do with them.",
@@ -2076,11 +2074,9 @@
         // official startContinuable, the settlement notice, the return guidance) and the cost
         // (capacity slot, persistence + session query) live in CHANGELOG and README, not here
         // (user ruling 2026-10-07: the advanced section carried far too many help sentences).
-        "subagents.field.continuable": "Continuable", "subagents.field.continuable.on": "Allow", "subagents.field.continuable.off": "Deny",
         // The two "tails" of the collapsed summary. The separator lives inside the value (not a
         // hard-coded join in code): English needs "; " where Chinese needs "；". Empty = no value,
         // so the whole clause disappears.
-        "subagents.adv.continuable": "; continuable",
         "subagents.adv.legacy": "; legacy allow: {allow} / deny: {deny}",
         // Reasoning effort (0.14.0). The form keeps only what this field offers right now plus the
         // transient states (no model picked / loading / none available); the official semantics (the
@@ -2108,9 +2104,9 @@
         "subagents.legacy.hint": "Converting moves the old list into the preset you pick; until then the old keys stay untouched in the file (and keep working at run time).",
         "subagents.tools.filter": "Filter tool names", "subagents.tools.pickedOnly": "Selected", "subagents.tools.showAll": "All", "subagents.tools.group.plugin": "Plugin tools", "subagents.tools.group.official": "Official tools", "subagents.tools.group.other": "Other tools", "subagents.toolFailed": "Subagent tools failed to register: {names} ({reason}). They cannot be used in the subagent flow; if this persists after a DSH restart, check the host version.",
         // The collapsed summary is at most two lines and reports only what has a value: line 1 is
-        // model / effort (+ continuable), line 2 is the tool limits. Catalog injection is left out —
+        // model / effort on line 1, tool limits on line 2. Catalog injection is left out —
         // it only decides which sessions see the catalogue, not how a delegation runs.
-        "subagents.adv.title": "Advanced options", "subagents.adv.inherit": "inherit", "subagents.adv.summary": "model: {model}; effort: {effort}{tail}", "subagents.adv.summary2": "preset limits: {modes}{tail}", "subagents.adv.loadFailed": "Could not read the candidate data (model catalogue / tool list); you can still fill the fields by hand.", "subagents.adv.group.model": "Model", "subagents.adv.group.runtime": "Runtime", "subagents.adv.group.tools": "Tool limits",
+        "subagents.adv.title": "Advanced options", "subagents.adv.inherit": "inherit", "subagents.adv.summary": "model: {model}; effort: {effort}", "subagents.adv.summary2": "preset limits: {modes}", "subagents.adv.loadFailed": "Could not read the candidate data (model catalogue / tool list); you can still fill the fields by hand.", "subagents.adv.group.model": "Model", "subagents.adv.group.runtime": "Runtime", "subagents.adv.group.tools": "Tool limits",
         "preset.name.standard": "Standard mode", "preset.name.chat": "Chat mode", "preset.name.ptc": "PTC mode", "preset.name.minimal": "Minimal mode", "preset.name.cordis": "Creator mode",
         "preset.short.standard": "Standard", "preset.short.chat": "Chat", "preset.short.ptc": "PTC", "preset.short.minimal": "Minimal", "preset.short.cordis": "Creator",
         "subagents.field.body": "Persona prompt", "subagents.field.body.placeholder": "Describe the persona's role, responsibilities, and working style…",

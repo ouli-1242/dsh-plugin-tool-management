@@ -238,12 +238,9 @@
         // 目录注入深度不是默认值（1）时也算"配过"：它决定常驻目录出现在哪些会话，
         // 藏起来会让"为什么子会话看不到目录"变得无从查起。
         var budget = !!(p && typeof p.catalogDepth === 'number' && p.catalogDepth !== 1)
-        // 允许追问同理：它改变的是"下一次委派会怎么跑"（回执一个 id 而不是产出），
-        // 藏在收起的高级选项里等于用户改过又忘了自己改过。
-        var continuable = !!(p && p.continuable === true)
         // 思考强度同理：配过就得让人看得见 —— 它是"下一次委派会怎么跑"的一部分，
         // 藏在收起的高级选项里等于用户改过又忘了自己改过。
-        return !!(budget || continuable || (p && (p.model || p.provider || p.reasoningEffort)) || (p && ((p.tools || []).length || (p.toolsDeny || []).length || modes)))
+        return !!(budget || (p && (p.model || p.provider || p.reasoningEffort)) || (p && ((p.tools || []).length || (p.toolsDeny || []).length || modes)))
       }
       /** 编辑态里按模式分组的名单（深拷贝：取消编辑不留痕）。 */
       function cloneRules(source) {
@@ -270,7 +267,7 @@
         var draftKey = name ? 'sub:edit:' + name : 'sub:create'
         var draft = takeFormDraft(draftKey)
         if (!name) {
-          setModal(applyDraft({ type: 'editor', mode: 'create', draftKey: draftKey, advanced: false, openMode: null, stoppedRules: {}, modeQuery: '', legacyTarget: '', form: { name: '', description: '', provider: '', model: '', reasoningEffort: '', catalogDepth: 1, continuable: false, tools: [], toolsDeny: [], toolsByPreset: {}, body: '', output: '', error: null } }, draft))
+          setModal(applyDraft({ type: 'editor', mode: 'create', draftKey: draftKey, advanced: false, openMode: null, stoppedRules: {}, modeQuery: '', legacyTarget: '', form: { name: '', description: '', provider: '', model: '', reasoningEffort: '', catalogDepth: 1, tools: [], toolsDeny: [], toolsByPreset: {}, body: '', output: '', error: null } }, draft))
           return
         }
         setBusy(true)
@@ -285,8 +282,6 @@
               reasoningEffort: p.reasoningEffort || '',
               // 服务端回的是**生效值**（没写就是默认 1），所以这里不必再兜默认。
               catalogDepth: typeof p.catalogDepth === 'number' ? p.catalogDepth : 1,
-              // 服务端回布尔；老服务端不带这个字段时按 false（一次性）算。
-              continuable: p.continuable === true,
               tools: (p.tools || []).slice(), toolsDeny: (p.toolsDeny || []).slice(),
               toolsByPreset: cloneRules(p.toolsByPreset), body: p.body || '', output: p.output || '', error: null,
             } }, draft))
@@ -681,7 +676,6 @@
           description: modal.form.description,
           provider: modal.form.provider, model: modal.form.model,
           catalogDepth: modal.form.catalogDepth,
-          continuable: modal.form.continuable === true,
           // 旧格式的全局名单原样回写（旧键不点转换就不动），新模式名单另存一块。
           tools: modal.form.tools || [], toolsDeny: modal.form.toolsDeny || [],
           toolsByPreset: modal.form.toolsByPreset || {},
@@ -872,9 +866,6 @@
                     // 没配时报「默认」而**不是**「继承」—— 官方语义里换模型会把继承来的那一档
                     // 删掉（`dsh-subagent/lib/index.js:482`），报「继承」是句假话。
                     effort: modal.form.reasoningEffort ? String(modal.form.reasoningEffort) : t('subagents.effort.none'),
-                    // 允许追问接在同一行尾巴上：它同样是"会怎么跑"，而且是**最容易忘**的一项
-                    // （结果变成异步回执）。分隔号写在词典值里，英文侧才不用跟着改代码。
-                    tail: modal.form.continuable === true ? t('subagents.adv.continuable') : '',
                   })),
                   advLimitLine() ? React.createElement('span', null, advLimitLine()) : null)),
               modal.advanced ? React.createElement('div', { className: 'dsm-adv-body' },
@@ -962,14 +953,8 @@
                 // ── 运行方式：这份人设"什么时候跑、跑在哪些会话里" ──
                 React.createElement('div', { className: 'dsm-adv-group' },
                   React.createElement('div', { className: 'dsm-adv-group-head' }, t('subagents.adv.group.runtime')),
-                  // 目录注入与启动追问并排一行（用户 2026-10-16）：两项都是这一组的一次性
-                  // 选择，各占一行会把「运行方式」拉成三条长行；控件统一用分段按钮（与
-                  // 「创建位置」「提示词类型」同款）—— 档数就 4 个 / 2 个，下拉要点开才看得到全部。
-                  //
-                  // 目录注入深度：人设目录注入到哪些会话（默认 1 = 只在顶层）。
-                  // ⚠️ 它**不是**递归上限。2026-09-17 用户实测后改名（原名 maxDepth /「委派预算」）：
-                  // 官方按自己的 `maxDepth` 配置决定能不能继续嵌套（0.2.1 默认 1），本插件也不再
-                  // 向官方传 maxDepth。这个字段只决定常驻目录出现在哪些深度的会话里。
+                  // 目录注入深度：只决定常驻人设目录出现在哪些深度的会话里，不是递归上限
+                  // （能不能继续委派由官方 `maxDepth` 配置决定，本插件不传 maxDepth）。
                   React.createElement('div', { className: 'dsm-field-row' },
                     React.createElement('div', { className: 'dsm-field' },
                       React.createElement('span', { className: 'dsm-label' }, t('subagents.field.catalogDepth')),
@@ -980,22 +965,6 @@
                             'aria-pressed': String(typeof modal.form.catalogDepth === 'number' ? modal.form.catalogDepth : 1) === String(n) ? 'true' : 'false',
                             onClick: function () { setForm({ catalogDepth: n }) },
                           }, catalogDepthLabel(n))
-                        }))),
-                    // 启动追问（frontmatter `continuable: true`）：这条通道的**产出是异步的** ——
-                    // 委派只回执一个 agent id，子代理在后台跑、完成后自己把结果发回来，
-                    // 之后可以用宿主自带的 `send_message` 追问、`interrupt_agent` 中止。
-                    // 默认禁止：它占用宿主"可继续子代理"的名额（`maxActiveSubagents`，默认 8），
-                    // 且要求宿主加载了持久化与 session query 两个服务。
-                    // 机制与代价的完整说明记在 CHANGELOG / README，不进表单（0.19.0 重排）。
-                    React.createElement('div', { className: 'dsm-field' },
-                      React.createElement('span', { className: 'dsm-label' }, t('subagents.field.continuable')),
-                      React.createElement('div', { className: 'dsm-form-seg', role: 'group', 'aria-label': t('subagents.field.continuable') },
-                        [{ key: 'on', value: true }, { key: 'off', value: false }].map(function (choice) {
-                          return React.createElement('button', {
-                            key: choice.key, type: 'button',
-                            'aria-pressed': (modal.form.continuable === true) === choice.value ? 'true' : 'false',
-                            onClick: function () { setForm({ continuable: choice.value }) },
-                          }, t('subagents.field.continuable.' + choice.key))
                         }))))),
                 // ── 工具限制：按 Agent 预设一行一个模式（默认全折叠、全部未启动，白/黑互斥）。
                 // 旧格式的全局名单（老文件 / 别处导入）在这里只读呈现，点「转换」才搬进某个模式。

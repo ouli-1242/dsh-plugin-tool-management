@@ -4,7 +4,7 @@
 // 注释里；名字谓词仍收敛到 ../paths.ts，这里不另写一份。
 import { isValidSegment } from '../paths.js'
 import { yamlScalar } from '../skills/frontmatter.js'
-import { DEFAULT_PERSONA_CATALOG_DEPTH, normalizeReasoningEffort, truthyFlag } from './persona-parse.js'
+import { DEFAULT_PERSONA_CATALOG_DEPTH, normalizeReasoningEffort } from './persona-parse.js'
 import type { PresetToolRule } from './persona-types.js'
 
 /** 人设名长度上限（字符）。 */
@@ -55,10 +55,6 @@ export function serializePersona(args: any): string {
     : Number(String(catalogDepthRaw).trim())
   const hasCatalogDepth = catalogDepth !== undefined && Number.isSafeInteger(catalogDepth) && catalogDepth >= 0 && catalogDepth !== DEFAULT_PERSONA_CATALOG_DEPTH
   const body = String((args && args.body) ?? '').trim()
-  // 允许追问：**只在真值时才写这一行**（与 `catalogDepth` 默认值同规矩）—— 免得每个人设都多一行
-  // 说明"它和默认一样"，也保证老的人设文件回写后逐字节不变。入参兼容布尔与字符串两种形态
-  // （界面传布尔，手写/导入的 frontmatter 走解析侧已归一成布尔）。
-  const continuable = args?.continuable === true || truthyFlag(String(args?.continuable ?? ''))
   // `output` 可传字符串（按行拆）或数组（界面直接给数组）：一条要求写成序列的一项。
   const outputLines = (Array.isArray(args?.output) ? args.output.map((v: unknown) => String(v)) : String(args?.output ?? '').split(/\r?\n/))
     .map((line: string) => line.trim())
@@ -69,7 +65,6 @@ export function serializePersona(args: any): string {
   if (model) lines.push('model: ' + yamlScalar(model))
   if (reasoningEffort) lines.push('reasoningEffort: ' + yamlScalar(reasoningEffort))
   if (hasCatalogDepth) lines.push('catalogDepth: ' + String(catalogDepth))
-  if (continuable) lines.push('continuable: true')
   if (outputLines.length) {
     lines.push('output:')
     for (const line of outputLines) lines.push('  - ' + yamlScalar(line))

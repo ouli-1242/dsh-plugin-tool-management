@@ -4,7 +4,7 @@
 // 不会替你把它塞进上下文。结果是模型**完全不知道**存在哪些人设，只能靠用户
 // 口头提醒，`subagent_manager_run` 基本不会被触发 —— 功能形同虚设。
 //
-// 官方的对照做法：`@deepseek-ai/dsh-tool-subagent` 在 `backgroundEnabled && continuable`
+// 官方的对照做法：`@deepseek-ai/dsh-tool-subagent` 在目录里给可委派的人设一行说明
 // 时会注册 `systemPrompt.section({ name: 'tool:' + toolName, order: getSectionOrder('TOOL_SUBAGENT'), … })`
 // 讲「怎么用委派工具」。所以「往上下文里塞委派说明」是官方做法，不是设计禁忌。
 //（本插件走的是同一族里更强的那条：每步注入一条消息，预设的 persona complete 也压不掉。）
