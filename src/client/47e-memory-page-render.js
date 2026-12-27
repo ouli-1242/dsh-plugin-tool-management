@@ -175,18 +175,9 @@
                     (function () {
                       /** @type {Array<{ key: string, label: string, value: string, quote?: boolean }>} */
                       var rows = []
-                      // `kind` 决定保质期（事实 / 做法 30 天后提醒复核，偏好 / 纠正不过期），
-                      // 而这张卡片正是用户决定「要不要这条」的地方 —— 不显示类型，他看不出
-                      // 自己批准的东西会不会过一阵就被催着复核。判据与 `ttlDaysOf` 同源。
+                      // 四类长期记忆（用户画像 / 协作规则 / 项目背景 / 外部入口），长期记忆不按时间过期。
                       if (evoReview.kind !== '') {
-                        // 值里不能再带「类型：」前缀 —— 标签那一格已经写了「类型」，
-                        // 否则渲染出来是「类型  类型：偏好（不会过期）」。
-                        rows.push({ key: 'kind', label: t('evo.review.meta.kind'), value: t('evo.review.kindValue', {
-                          kind: t('evo.kind.' + evoReview.kind),
-                          ttl: (evoReview.kind === 'fact' || evoReview.kind === 'procedure')
-                            ? t('evo.review.kind.ttl30')
-                            : t('evo.review.kind.ttlForever'),
-                        }) })
+                        rows.push({ key: 'kind', label: t('evo.review.meta.kind'), value: t('evo.kind.' + evoReview.kind) })
                       }
                       if (evoReview.basis !== '') {
                         rows.push({ key: 'bs', label: t('evo.review.meta.basis'), value: evoReview.basis })
@@ -239,9 +230,7 @@
                 disabled: modal.busy,
                 onChange: function (ev) { setModal(Object.assign({}, modal, { title: ev.target.value, error: null })) },
               })),
-            // 类型：模型判错时用户能亲手改。它是**唯一**的修正入口 —— 否则一条被误判成
-            // `correction` 的做法会永久驻留（那个类型不过期），用户毫无办法。
-            // 改类型会连带重算保质期，所以旁边直接写出「改完会怎样」。
+            // 类型：模型判错或自动整理分类不准时用户能亲手改（四类长期记忆）。
             React.createElement('label', { className: 'dsm-field' },
               React.createElement('span', { className: 'dsm-label' }, t('evo.review.kind.label')),
               React.createElement('select', {
@@ -252,7 +241,7 @@
               },
                 // 空串（旧数据没写 kind）= 保持原样，不给它编一个值。
                 modal.kind === '' ? React.createElement('option', { value: '' }, t('evo.review.kind.keep')) : null,
-                ['preference', 'fact', 'correction', 'procedure'].map(function (k) {
+                ['user', 'feedback', 'project', 'reference'].map(function (k) {
                   return React.createElement('option', { key: k, value: k }, t('evo.kind.' + k))
                 })),
               React.createElement('span', { className: 'dsm-help' }, t('evo.review.kind.hint'))),

@@ -159,10 +159,22 @@
       }
 
 
-      /** 自动确认：写全局设置；关掉时每次 learn 都会弹卡。 */
+      /** 原话免确认：写全局设置；开着时只有逐字核对通过的长期原话免弹卡直接生效，模型推断落待确认池。 */
       function setEvolutionAutoConfirm(next) {
         setEvoBusy(true)
         apiCall('evolution-settings', { set: true, settings: { autoConfirm: next } }).then(function (res) {
+          setEvoBusy(false)
+          if (res && res.ok !== false) {
+            setResult({ ok: true, text: t('evo.saved') })
+            refreshEvolution()
+          } else setResult({ ok: false, text: translateError(t, res) })
+        }).catch(function (e) { setEvoBusy(false); setResult({ ok: false, text: errMsg(e) }) })
+      }
+
+      /** 自动整理（Dream）开关：写全局设置。 */
+      function setEvolutionAutoDream(next) {
+        setEvoBusy(true)
+        apiCall('evolution-settings', { set: true, settings: { autoDreamEnabled: next } }).then(function (res) {
           setEvoBusy(false)
           if (res && res.ok !== false) {
             setResult({ ok: true, text: t('evo.saved') })
@@ -492,18 +504,6 @@
         })
       }
 
-      /** 复核：清掉「待复核」标记并重置计时（不改正文、不改状态）。 */
-      function reviewEvolution(id) {
-        setEvoBusy(true)
-        apiCall('evolution-review', { id: id }).then(function (res) {
-          setEvoBusy(false)
-          if (res && res.ok !== false) {
-            setResult({ ok: true, text: t('evo.review.reviewed') })
-            refreshEvolution()
-          } else setResult({ ok: false, text: translateError(t, res) })
-        }).catch(function (e) { setEvoBusy(false); setResult({ ok: false, text: errMsg(e) }) })
-      }
-
       /** 行内开关：只拨启用位；关闭的条目留在列表里，删除才进回收站。 */
       function toggleEvolutionEnabled(id, enabled) {
         setEvoBusy(true)
@@ -516,30 +516,35 @@
         }).catch(function (e) { setEvoBusy(false); setResult({ ok: false, text: errMsg(e) }) })
       }
 
-      /** 算整理草案（只读）。结果留在卡片里，用户逐条「应用」。 */
-      function runOrganize() {
-        setEvoOrg({ busy: true, drafts: null, scanned: 0, error: null })
-        // 全局与本工作区一起扫：只扫本工作区时，全局条目永远进不了整理建议，
-        // 用户看到的是「无需整理」，会以为整理没跑。
-        apiCall('evolution-organize', { scope: 'all' }).then(function (res) {
+      /** 立即整理（Dream）：同步等模型返回，结果留在设置弹窗里（含撤销入口）。 */
+      function runDream() {
+        setEvoOrg({ busy: true, result: null, error: null })
+        apiCall('evolution-dream', { manual: true }).then(function (res) {
           if (res && res.ok !== false) {
-            setEvoOrg({ busy: false, drafts: res.drafts || [], scanned: Number(res.scanned) || 0, error: null })
-          } else setEvoOrg({ busy: false, drafts: null, scanned: 0, error: translateError(t, res) })
-        }).catch(function (e) { setEvoOrg({ busy: false, drafts: null, scanned: 0, error: errMsg(e) }) })
+            setEvoOrg({ busy: false, result: res, error: null })
+            refreshEvolution()
+          } else if (res && res.ok === false && typeof res.reason === 'string' && res.reason !== '') {
+            // 后台语义失败（无模型 / 坏 JSON 等）：按结果对象展示原因，不是网络错误。
+            setEvoOrg({ busy: false, result: res, error: null })
+            refreshEvolution()
+          } else {
+            setEvoOrg({ busy: false, result: null, error: translateError(t, res) })
+          }
+        }).catch(function (e) { setEvoOrg({ busy: false, result: null, error: errMsg(e) }) })
       }
 
-      function applyOrganizeDraft(d) {
+      /** 撤销最近一批（或指定批次）整理。 */
+      function undoDream(batchId) {
         setEvoOrg(function (cur) { return cur ? Object.assign({}, cur, { busy: true }) : cur })
-        apiCall('evolution-apply-organize', { action: d.action, ids: d.ids, keep: d.keep }).then(function (res) {
+        apiCall('evolution-dream-undo', batchId ? { batchId: batchId } : {}).then(function (res) {
           if (res && res.ok !== false) {
-            setResult({ ok: true, text: t('evo.organize.applied') })
+            setResult({ ok: true, text: t('evo.dream.undone') })
             setEvoOrg(function (cur) {
               if (!cur) return cur
-              // 应用过的那条从草案里拿掉：留着会让用户以为没生效、再点一次。
-              return Object.assign({}, cur, {
-                busy: false,
-                drafts: (cur.drafts || []).filter(function (x) { return x.id !== d.id }),
-              })
+              var result = cur.result && typeof cur.result === 'object'
+                ? Object.assign({}, cur.result, { undone: true })
+                : cur.result
+              return Object.assign({}, cur, { busy: false, result: result, error: null })
             })
             refreshEvolution()
           } else {
@@ -604,46 +609,19 @@
           metaBits.push(React.createElement('span', { key: 'body', className: 'dsm-listrow-meta-desc', title: body }, body))
         }
         if (e.wsMissing) metaBits.push(React.createElement('span', { key: 'ws', className: 'dsm-listrow-meta-info' }, t('evo.ws.missing')))
-        // 类型：它决定这条会不会过期（事实 / 做法 30 天后提醒复核，偏好 / 纠正不过期）。
-        // 列表原本只在复习卡片与编辑弹窗里显示类型，于是用户看到「待复核」却不知道为什么
-        // 这条要复核 —— 而原因正是它的类型。只在有值时渲染，旧数据没有这个字段。
-        // 类型放在**名称旁边**、加灰边框：它决定这条会不会过期（事实 / 做法 30 天后提醒
-        // 复核，偏好 / 纠正不过期），属于「这条是什么」而不是「这条说了什么」，
-        // 跟正文摘要挤在一行会被长摘要挤掉。
+        // 类型标签：四类长期记忆（用户画像 / 协作规则 / 项目背景 / 外部入口），属于「这条是什么」。
+        // 只在有值时渲染，字典里没有这个值时 `t` 会原样回传键名 —— 宁可不显示也不要把键名摆给用户。
         var kindTag = null
-        var kindLabel = ''
-        var kindTtl = ''
         if (e.kind) {
           var kindKey = 'evo.kind.' + String(e.kind)
           var kindText = t(kindKey)
-          // 字典里没有这个值时 `t` 会原样回传键名：宁可不显示，也不要把 `evo.kind.xxx` 摆给用户看。
           if (kindText !== kindKey) {
-            kindLabel = kindText
-            // 保质期与复习弹窗同一判据：事实 / 做法 30 天后提醒复核，偏好 / 纠正不过期。
-            kindTtl = (e.kind === 'fact' || e.kind === 'procedure')
-              ? t('evo.review.kind.ttl30')
-              : t('evo.review.kind.ttlForever')
             kindTag = React.createElement('span', { key: 'kind', className: 'dsm-kind-tag' }, kindText)
           }
         }
-        // 待复核：维护扫描挂的 `reviewDue`。**不影响注入** —— 它只提示"这条 30 天没动过了"，
-        // 用户看一眼确认仍然成立就点菜单里的「复核」，计时重新开始。
-        // 与 `pendingReason`（待裁决，不注入）是两个字段：合成一个就会出现
-        // "提醒一下 → 这条从上下文里消失"，界面还显示生效。
-        //
-        // `reviewDue` 不是日期：维护扫描写进去的是标记串（如 `ttl`）。直接当 tooltip 会把
-        // 内部标记摆给用户看，所以这里换成本地的一句话，类型已知时带上类型。
-        if (e.reviewDue) metaBits.push(React.createElement('span', { key: 'review', className: 'dsm-listrow-meta-info' }, t('evo.review.needed')))
-        var reviewTip = ''
-        if (e.reviewDue) {
-          reviewTip = kindLabel !== ''
-            ? t('evo.review.tip', { kind: kindLabel, ttl: kindTtl })
-            : t('evo.review.tipNoKind')
-        }
-        // 停用由行内开关承担（与记忆行同构）；菜单里只留编辑、复核与删除。
+        // 停用由行内开关承担（与记忆行同构）；菜单里只留编辑与删除。
         var menuItems = [
           { key: 'edit', label: t('btn.edit'), disabled: evoBusy, onClick: function () { openEvolutionEditor(e) } },
-          ...(e.reviewDue ? [{ key: 'reviewed', label: t('evo.review.done'), disabled: evoBusy, onClick: function () { reviewEvolution(e.id) } }] : []),
           { key: 'forget', label: t('evo.forget'), danger: true, disabled: evoBusy, onClick: function () { setModal({ type: 'evo-delete', entry: e }) } },
         ]
         return React.createElement(ListRow, {
@@ -653,7 +631,7 @@
           nameAfter: React.createElement('span', { className: 'dsm-qty' }, t('memory.size.tokens', { count: Number(e.tokens) || 0 })),
           tag: kindTag,
           meta: metaBits.length ? metaBits : undefined,
-          metaTitle: e.pendingReason || reviewTip || undefined,
+          metaTitle: e.pendingReason || undefined,
           // 候选行右侧是「查看」：先读正文再决定要不要它 —— 确认一条没看过的记忆是盲签，
           // 而它会进入之后每一次对话的上下文。生效行是开关，与记忆行同一语义：
           // 关 = 不再注入，条目保留。

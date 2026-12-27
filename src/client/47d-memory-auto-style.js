@@ -409,40 +409,72 @@
             React.createElement('span', { className: 'dsm-cap-unit' }, t('evo.rate.notes'))))
       }
 
-      /** 草案里的 id → 用户看得懂的名称；找不到（已归档 / 已删）才退回 id。 */
-      function evoNameById(id) {
-        var hit = (evo.entries || []).find(function (x) { return x.id === id })
-        return hit ? evolutionNameOf(hit) : String(id || '')
+      /** 一次整理结果 → 一句用户看得懂的话（成功给计数，后台语义失败给原因）。 */
+      function evoDreamResultText(res) {
+        if (!res || typeof res !== 'object') return ''
+        if (res.ok === false) {
+          var reason = String(res.reason || '')
+          if (reason === 'disabled') return t('evo.dream.reason.disabled')
+          if (reason === 'no-llm' || reason === 'no-model') return t('evo.dream.reason.noModel')
+          if (reason === 'bad-json') return t('evo.dream.reason.badJson')
+          if (reason === 'busy') return t('evo.dream.reason.busy')
+          return t('evo.dream.reason.failed')
+        }
+        if (res.reason === 'empty') return t('evo.dream.empty')
+        if (res.reason === 'no-ops') return t('evo.dream.noops')
+        var c = res.counts || {}
+        return t('evo.dream.summary', {
+          merged: Number(c.merged) || 0,
+          archived: Number(c.archived) || 0,
+          promoted: Number(c.promoted) || 0,
+          rewritten: Number(c.rewritten) || 0,
+        })
       }
 
       /**
-       * 整理结果：始终占一块位置。
+       * 整理结果区：始终占一块位置。
        *
-       * 没点过 → 一句范围提示；点过没草案 → 报扫描条数；有草案 → 逐条「应用」。
-       * 只飘一句「无需整理」会让用户以为按钮没生效。
+       * 优先显示本次弹窗内刚跑完的结果；没有时回退到 `status.auto.dream.lastSummary`
+       * （上次整理摘要，含可撤销入口）。只飘一句「没有需要改动的条目」会让用户以为按钮没生效。
        */
-      function renderEvolutionOrganize() {
-        if (!evoOrg) return React.createElement('p', { className: 'dsm-help' }, t('evo.organize.hint'))
-        if (evoOrg.busy) return React.createElement('p', { className: 'dsm-help' }, t('evo.organize.scanning'))
-        if (evoOrg.error) return React.createElement(Notice, { kind: 'err', text: evoOrg.error })
-        var drafts = evoOrg.drafts || []
-        if (drafts.length === 0) {
-          return React.createElement('p', { className: 'dsm-help' }, t('evo.organize.none', { scanned: Number(evoOrg.scanned) || 0 }))
+      function renderEvolutionDream() {
+        var st = evo.status
+        var dream = (st && st.auto && st.auto.dream) || {}
+        if (evoOrg && evoOrg.busy) return React.createElement('p', { className: 'dsm-help' }, t('evo.dream.running'))
+        if (evoOrg && evoOrg.error) return React.createElement(Notice, { kind: 'err', text: evoOrg.error })
+        var res = evoOrg && evoOrg.result ? evoOrg.result : null
+        var line = ''
+        var canUndo = false
+        var batchId = ''
+        var undone = false
+        if (res) {
+          line = evoDreamResultText(res)
+          batchId = String(res.batchId || '')
+          undone = res.undone === true
+          canUndo = res.ok !== false && batchId !== '' && !undone
+        } else if (dream.lastSummary && typeof dream.lastSummary === 'object') {
+          var sum = dream.lastSummary
+          line = t('evo.dream.last') + ' ' + t('evo.dream.summary', {
+            merged: Number(sum.counts && sum.counts.merged) || 0,
+            archived: Number(sum.counts && sum.counts.archived) || 0,
+            promoted: Number(sum.counts && sum.counts.promoted) || 0,
+            rewritten: Number(sum.counts && sum.counts.rewritten) || 0,
+          })
+          batchId = String(sum.batchId || '')
+          undone = sum.undone === true
+          canUndo = batchId !== '' && !undone
         }
+        if (line === '' && !dream.lastAt) return React.createElement('p', { className: 'dsm-help' }, t('evo.dream.hint'))
         return React.createElement('div', { className: 'dsm-evo-organize' },
-          React.createElement('div', { className: 'dsm-evo-detail-key' }, t('evo.organize.title', { count: drafts.length })),
-          drafts.map(function (d) {
-            var names = (d.ids || []).map(evoNameById)
-            var reason = String(d.reason || '')
-            return React.createElement('div', { key: d.id, className: 'dsm-evo-draft' },
-              React.createElement('span', { className: 'dsm-tag' }, t('evo.organize.action.' + d.action)),
-              React.createElement('span', { className: 'dsm-evo-draft-name', title: names.join(' + ') }, names.join(' + ')),
-              React.createElement('button', {
-                type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: !!evoOrg.busy,
-                onClick: function () { applyOrganizeDraft(d) },
-              }, t('evo.organize.apply')),
-              reason !== '' ? React.createElement('span', { className: 'dsm-evo-draft-reason', title: reason }, reason) : null)
-          }))
+          React.createElement('div', { className: 'dsm-evo-dream-line' },
+            React.createElement('span', { className: 'dsm-help' }, line !== '' ? line : t('evo.dream.hint')),
+            canUndo
+              ? React.createElement('button', {
+                  type: 'button', className: 'dsm-btn dsm-btn-quiet', disabled: !!(evoOrg && evoOrg.busy),
+                  onClick: function () { undoDream(batchId) },
+                }, t('evo.dream.undo'))
+              : null),
+          undone ? React.createElement('p', { className: 'dsm-help' }, t('evo.dream.undone')) : null)
       }
 
       function renderEvolutionModal() {
@@ -453,6 +485,7 @@
         var globalOn = eff.learnGlobal === true
         var workspaceOn = eff.learnWorkspace === true
         var autoConfirm = eff.autoConfirm === true
+        var autoDream = eff.autoDreamEnabled !== false
 
         // 当前频率：`evolution-list` 回的设置已归一化，字段一定在；拿不到时按出厂值兜底。
         var rateMinutes = evo.settings && typeof evo.settings.learnWindowMinutes === 'number' ? evo.settings.learnWindowMinutes : 10
@@ -466,9 +499,6 @@
           active: auto.active || 0,
           pending: auto.pending || 0,
         })
-        // 待复核只在非零时追加：它表示"需要你做什么"，恒显示一个 0 只会让这行变长。
-        var evoDue = Number(auto.reviewDue) || 0
-        if (evoDue > 0) statText += t('evo.stat.reviewDue', { due: evoDue })
         // 索引读坏：条目可能整块为空，而用户看到的是"我明明学过几条"。这一句必须显式
         // 说清是读不到，不是没有 —— 否则他会以为自己的记忆丢了。
         if (auto.broken === true) statText += t('evo.stat.broken')
@@ -499,6 +529,13 @@
                   on: autoConfirm,
                   disabled: evoBusy || (evo.loading && !st) || !overall,
                   onClick: function () { setEvolutionAutoConfirm(!autoConfirm) },
+                }),
+                renderEvolutionSwitchRow({
+                  sep: true,
+                  label: t('evo.switch.autoDream'),
+                  on: autoDream,
+                  disabled: evoBusy || (evo.loading && !st) || !overall,
+                  onClick: function () { setEvolutionAutoDream(!autoDream) },
                 }))),
             // 学习频率：全局 / 工作区共用一份设置；到量后拒绝新的 learn（合并 / 更新不受影响）。
             overall ? React.createElement('div', { className: 'dsm-evo-section' },
@@ -545,9 +582,9 @@
                   React.createElement('span', { className: 'dsm-evo-records-stat' }, statText),
                   React.createElement('button', {
                     key: 'org', type: 'button', className: 'dsm-btn dsm-btn-quiet',
-                    disabled: !!(evoOrg && evoOrg.busy) || auto.entries === 0, onClick: runOrganize,
-                  }, evoOrg && evoOrg.busy ? t('evo.organize.scanning') : t('evo.organize'))),
-                renderEvolutionOrganize())),
+                    disabled: !!(evoOrg && evoOrg.busy) || auto.entries === 0, onClick: runDream,
+                  }, evoOrg && evoOrg.busy ? t('evo.dream.running') : t('evo.dream'))),
+                renderEvolutionDream())),
             renderEvolutionReview(),
             evo.error ? React.createElement(Notice, { key: 'e', kind: 'err', text: evo.error }) : null,
             evo.loading && !st ? React.createElement('p', { key: 'l', className: 'dsm-help' }, t('loading')) : null))
