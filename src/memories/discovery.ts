@@ -14,6 +14,7 @@ import { MAX_SOURCE_DEPTH, MAX_DIRECTORIES, MAX_ENTRIES, DEFAULT_ORDER, GLOBAL_S
 import { pathExists } from './index-io.js'
 import type { RuleIndexEntry } from './index-io.js'
 import type { Rule } from './service.js'
+import { normalizeMemoryType } from '../evolution/types.js'
 
 /** 路径同一性比较用的归一化键：Windows 大小写不敏感，其余平台原样。 */
 export const identity = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p)
@@ -247,7 +248,9 @@ export function deriveFromDoc(entry: DiscoveredEntry, doc: ParsedSkillDoc): Deri
   // 也不要让它半自动半用户 —— 权威裁决靠这个字段。
   const rawOrigin = scalarOf(doc.map.origin)
   const origin: 'user' | 'auto' | undefined = rawOrigin === 'auto' ? 'auto' : rawOrigin === 'user' ? 'user' : undefined
-  const autoKind = scalarOf(doc.map.auto_kind)
+  // 旧四类（preference / fact / correction / procedure）在读取侧映射成新四类，
+  // 界面、合并与搜索统一看到 user / feedback / project / reference。
+  const autoKind = normalizeMemoryType(scalarOf(doc.map.auto_kind))
   const autoKey = scalarOf(doc.map.auto_key)
   const autoStatus = scalarOf(doc.map.auto_status)
   const autoWorkspace = scalarOf(doc.map.auto_workspace)

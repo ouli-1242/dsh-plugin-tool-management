@@ -173,12 +173,17 @@ export interface EntryState {
    * 上下文里消失了 —— 界面还显示"生效"、预算还把它算进去。提醒不该等于停用。
    */
   reviewDue?: string
-  /**
-   * 用户最后一次点「复核」的时间（ISO）。**不写进笔记文件**：复核不改正文，
-   * 所以文件里的 `auto_updated` 必须保持"正文最后一次被改写"的原义。
-   * 维护扫描拿它与 `auto_updated` 里较晚的一个当老化时钟。
-   */
+  /** 历史字段（旧版复核时间），保留读回以兼容旧数据，不再参与维护判定。 */
   reviewedAt?: string
+  /**
+   * 观察到这条内容的会话 id（去重，最多保留最近 32 个）。
+   *
+   * 候选晋升与清理看「跨会话复现」：只在 1 个会话里冒出来的推断 14 天没再出现就清进回收站；
+   * 在 ≥2 个不同会话出现的候选才具备 Dream 自动晋升资格。
+   */
+  observedSessions?: string[]
+  /** 最近一次在会话中观察到这条内容的时间（ISO）。 */
+  lastObservedAt?: string
   /** 只有 procedure 有：结构化步骤 + 成功/失败计数。 */
   procedure?: ProcedureState
 }
@@ -204,6 +209,13 @@ export interface Tombstone {
   actor: string
 }
 
+export interface DreamBatchSummary {
+  batchId: string
+  at: string
+  counts: { merged: number; archived: number; promoted: number; rewritten: number }
+  undone?: boolean
+}
+
 export interface Watermarks {
   /** 复习进度（P2 用）。 */
   lastReviewedTurn?: number
@@ -211,6 +223,8 @@ export interface Watermarks {
   lastDreamAt?: string
   /** 上次**尝试**整理的时间。失败也要记：否则模型一直返回坏 JSON 时每轮都会重烧一次钱。 */
   lastDreamTryAt?: string
+  /** 最近一次成功 Dream 整理的结果摘要（界面「上次整理」与撤销入口用）。 */
+  lastDreamSummary?: DreamBatchSummary
   /** 最近一次维护扫描（P3）。界面据此显示"上次体检：3 天前"。 */
   lastSweepAt?: string
   /**
@@ -239,6 +253,25 @@ export const emptyCounters = (): EntryCounters => ({ injected: 0, read: 0 })
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
 const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined)
+
+function normalizeDreamSummary(raw: unknown): DreamBatchSummary | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as Record<string, unknown>
+  const batchId = str(r.batchId)
+  if (batchId === '') return undefined
+  const c = (r.counts && typeof r.counts === 'object' ? r.counts : {}) as Record<string, unknown>
+  return {
+    batchId,
+    at: str(r.at),
+    counts: {
+      merged: Math.max(0, num(c.merged)),
+      archived: Math.max(0, num(c.archived)),
+      promoted: Math.max(0, num(c.promoted)),
+      rewritten: Math.max(0, num(c.rewritten)),
+    },
+    ...(bool(r.undone) === true ? { undone: true } : {}),
+  }
+}
 
 function normalizeEvidence(raw: any): EvidenceRef[] {
   if (!Array.isArray(raw)) return []
@@ -323,6 +356,10 @@ function normalizeEntry(raw: any): EntryState | null {
     ...(typeof raw.degraded === 'string' && raw.degraded !== '' ? { degraded: raw.degraded } : {}),
     ...(bool(raw.locked) === true ? { locked: true } : {}),
     ...splitReviewFields(raw),
+    ...(Array.isArray(raw.observedSessions)
+      ? { observedSessions: [...new Set(raw.observedSessions.filter((x: unknown): x is string => typeof x === 'string' && x !== ''))].slice(-32) }
+      : {}),
+    ...(typeof raw.lastObservedAt === 'string' && raw.lastObservedAt !== '' ? { lastObservedAt: raw.lastObservedAt } : {}),
     // 显式归一化：上面的 `...raw` 会把脏的 procedure 原样带进来，界面拿去渲染就会炸。
     ...(normalizeProcedure(raw.procedure) !== undefined ? { procedure: normalizeProcedure(raw.procedure)! } : {}),
   }
@@ -381,6 +418,7 @@ export function normalizeState(raw: any): { ok: true; state: EvolutionState } | 
         ...(typeof w.lastReviewAt === 'string' ? { lastReviewAt: w.lastReviewAt } : {}),
         ...(typeof w.lastDreamAt === 'string' ? { lastDreamAt: w.lastDreamAt } : {}),
         ...(typeof w.lastDreamTryAt === 'string' ? { lastDreamTryAt: w.lastDreamTryAt } : {}),
+        ...(normalizeDreamSummary(w.lastDreamSummary) !== undefined ? { lastDreamSummary: normalizeDreamSummary(w.lastDreamSummary)! } : {}),
         ...(typeof w.lastSweepAt === 'string' ? { lastSweepAt: w.lastSweepAt } : {}),
         ...(typeof w.autoRevision === 'number' && Number.isFinite(w.autoRevision) ? { autoRevision: w.autoRevision } : {}),
       },

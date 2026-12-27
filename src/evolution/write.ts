@@ -32,6 +32,7 @@ import type { EffectiveEvolutionConfig } from './config.js'
 import {
   runGates, sameThingText, tombstoneBlocked, type AutoKind, type ExistingEntry, type GateContext, type GateName, type GateOutcome, type ReviewCode,
 } from './gates.js'
+import { normalizeMemoryType, type MemoryType } from './types.js'
 import { deriveKey } from './gates.js'
 import { draftOrganize, type OrganizeAction, type OrganizeDraft } from './organize.js'
 import {
@@ -113,11 +114,8 @@ export interface LearnSuccess {
   tier: EvidenceTier
   merged: boolean
   supersedes: string[]
-  /**
-   * 最终落盘的类型（模型给了就用它，否则 `inferKind` 按措辞猜）。
-   * 工具回执要回显它：类型决定保质期，模型没传时无从知道被猜成了什么。
-   */
-  kind?: AutoKind
+  /** 最终落盘的类型（模型给了就用它，否则 `inferKind` 按措辞猜）。 */
+  kind?: MemoryType
   note?: string
   pendingReason?: string
   /** 按自动生效策略直接落 active（没有用户确认）。 */
@@ -146,13 +144,17 @@ export type LearnResult = LearnSuccess | LearnFailure
  */
 export interface LearnPreviewSuccess {
   ok: true
-  /** 当前生效的自动确认设置：为真时工具不弹卡，直接按模型给的层落盘。 */
+  /** 当前生效的原话免确认设置。 */
   autoConfirm: boolean
+  /** 若走原话免确认路径（不弹卡），这条实际会落的状态；非逐字原话恒为 `candidate`。 */
+  autoStatus: 'active' | 'candidate'
+  /** 本次 `quote` 是否逐字命中了本会话用户原话。 */
+  verbatimQuote: boolean
   /** 将要保存的正文（已按上限截断）。卡片展示它，而不是模型的原始入参。 */
   text: string
   boundary?: string
-  /** 门禁最终判定的类型（模型给了就用它，否则 `inferKind` 兜底）。卡片据此写明保质期。 */
-  kind?: 'preference' | 'fact' | 'correction' | 'procedure'
+  /** 门禁最终判定的四类类型（模型给了就用它，否则 `inferKind` 兜底）。 */
+  kind?: MemoryType
   layer: MemoryLayer
   allowedLayers: MemoryLayer[]
   status: 'active' | 'candidate'
@@ -392,6 +394,20 @@ export function createLearner(deps: LearnDeps) {
     // 用户记忆冲突是卡片也解不开的：不必再按推荐层跑一遍。
     const chosen = first.reviewCode === 'user-conflict' ? first : runGates(input(first.layer), ctx)
     if (!chosen.ok) return { ok: false, code: 'gate', error: chosen.error, gate: chosen.gate, detail: chosen.detail }
+    // 再按「不弹卡、原话免确认」实跑一次门禁，拿到这条真正不弹卡时会落的状态 ——
+    // 不能用 `chosen.status`（那是按 approved=true 算的，永远 active）。
+    const autoProbe = runGates(
+      {
+        text,
+        kind: chosen.kind,
+        key: chosen.key,
+        ...(req.quote !== undefined ? { quote: req.quote } : {}),
+        layer: chosen.layer,
+        ...(req.boundary !== undefined ? { boundary: req.boundary } : {}),
+        autoActive: true,
+      },
+      ctx,
+    )
 
     const allowed: MemoryLayer[] = []
     if (config.learnGlobal) allowed.push(LAYER_GLOBAL)
@@ -404,6 +420,8 @@ export function createLearner(deps: LearnDeps) {
     return {
       ok: true,
       autoConfirm: config.autoConfirm,
+      autoStatus: autoProbe.ok ? autoProbe.status : 'candidate',
+      verbatimQuote: chosen.verbatimQuote,
       text: chosen.text,
       ...(boundary !== '' ? { boundary } : {}),
       kind: chosen.kind,
@@ -455,7 +473,6 @@ export function createLearner(deps: LearnDeps) {
     const id = `${pass.group}/${name}`
 
     // ── ① 正文 ──
-    const ttl = ttlDaysOf(pass.kind, req.ttlDays)
     const title = titleOf(req.title)
     const fields: Record<string, string | boolean> = {
       name,
@@ -467,7 +484,6 @@ export function createLearner(deps: LearnDeps) {
       auto_basis: req.quote && req.quote.trim() !== '' ? req.quote.trim() : pass.text,
       auto_created: nowIso,
       auto_updated: nowIso,
-      auto_ttl_days: String(ttl),
     }
     if (pass.layer === LAYER_WORKSPACE && env.workspaceHash) fields.auto_workspace = env.workspaceHash
     if (pass.layer === LAYER_SCENE && env.scene) fields.auto_scene = env.scene
@@ -487,6 +503,7 @@ export function createLearner(deps: LearnDeps) {
       counters: prev?.counters ?? emptyCounters(),
       transitions: prev?.transitions ?? [],
       ...(pass.degraded !== undefined ? { degraded: pass.degraded } : {}),
+      ...observePatch(prev, env.sessionId, nowIso),
     }
     pushTransition(
       st.entries[id],
@@ -497,6 +514,14 @@ export function createLearner(deps: LearnDeps) {
       now.getTime(),
     )
     if (pass.pendingReason) st.entries[id].pendingReason = pass.pendingReason
+    // 同 slot 换措辞取代旧候选时继承它的跨会话观察记录：换个说法不代表「换了一件事」，
+    // 否则每换个说法就重置成 1 个会话，跨会话复现永远攒不起来。
+    for (const oldId of pass.supersedes) {
+      const old = st.entries[oldId]
+      if (!old?.observedSessions?.length) continue
+      const mergedSessions = [...new Set([...(st.entries[id].observedSessions ?? []), ...old.observedSessions])]
+      st.entries[id].observedSessions = mergedSessions.slice(-32)
+    }
 
     // ── ③ 索引（enabled=true：自动记忆学完就生效，否则等于没学） ──
     index.rules[id] = {
@@ -633,12 +658,9 @@ export function createLearner(deps: LearnDeps) {
     //
     // 只在**真的变了**时改写：`kind` 未变时不动 TTL，用户的显式 `ttlDays` 才不会被覆盖。
     // 显式 ttl 仍以本次调用为准（`req.ttlDays` 给了就用它，与新建路径同一口径）。
-    const prevKind = pickField(existing, 'auto_kind')
+    const prevKind = normalizeMemoryType(pickField(existing, 'auto_kind'))
     const nextKind = pass.kind
     const kindChanged = nextKind !== prevKind
-    const prevTtl = pickField(existing, 'auto_ttl_days')
-    const nextTtl = kindChanged ? String(ttlDaysOf(nextKind, req.ttlDays)) : prevTtl
-    const ttlChanged = nextTtl !== '' && nextTtl !== prevTtl
     const merged = rewriteFrontmatterFields(
       existing,
       {
@@ -649,7 +671,8 @@ export function createLearner(deps: LearnDeps) {
         ...(nextAlias !== prevAlias ? { auto_alias: nextAlias } : {}),
         ...(nextBoundary !== prevBoundary ? { auto_boundary: nextBoundary === '' ? null : nextBoundary } : {}),
         ...(kindChanged ? { auto_kind: nextKind } : {}),
-        ...(ttlChanged ? { auto_ttl_days: nextTtl } : {}),
+        // 长期记忆不设保质期：顺手清掉旧文件遗留的 `auto_ttl_days`，让磁盘格式与现行规则一致。
+        auto_ttl_days: null,
         // `auto_confidence` 已经没有任何读取方（排序改用证据档位）。它原本只在
         // `setStatus` 里清 —— 可候选条目长期不经过那条路径，于是旧字段一直留在文件里。
         // 合并是另一条常见写路径，一并清掉。
@@ -661,10 +684,17 @@ export function createLearner(deps: LearnDeps) {
     const evidence = collectEvidence(pass, env, {} as LearnRequest, nowIso)
     entry.evidence = [...entry.evidence, ...evidence].slice(-50)
     entry.counters = entry.counters ?? emptyCounters()
-    // 批准与自动确认都算「这条被确认过」：前者用户看过原文，后者由用户授权 agent 判断。
-    // 两条都必须升级证据 —— 只改状态不升级，界面显示生效而档位仍停在推断，
-    // 排序会把它排到最后，预算紧张时先被让位。
-    if (pass.approved || pass.autoActive) activateEvidence(entry, existing, nowIso)
+    Object.assign(entry, observePatch(entry, env.sessionId, nowIso))
+    // 只有用户真正看过原文（`approved`）才升级证据为 `user_approved`；原话免确认
+    // （`autoActive`）保留 `user_explicit` 原话证据，不冒充用户手动确认过。
+    if (pass.approved) activateEvidence(entry, existing, nowIso)
+    // 状态与 `pendingReason` 必须一致：`active` 若还挂着 `pendingReason`，注入侧会跳过它，
+    // 界面却显示「生效」（历史上真实踩过的静默失效）。candidate 则保留/补上待确认理由。
+    if (nextStatus === 'active') {
+      delete entry.pendingReason
+    } else if (entry.pendingReason === undefined && pass.pendingReason !== undefined) {
+      entry.pendingReason = pass.pendingReason
+    }
     pushTransition(
       entry,
       current,
@@ -1440,17 +1470,14 @@ export function createLearner(deps: LearnDeps) {
       if (keepEntry.locked === true) {
         return { ok: false, code: 'locked', error: `refused: "${keepId}" was edited by the user and is locked.` }
       }
-      // 类型不同的两条不能合并：`kind` 决定保质期（事实 / 做法 30 天后提醒复核，偏好 /
-      // 纠正不过期）。草案阶段已经拦过一次，这里再拦是因为「应用」回传的是客户端手里的
-      // 旧草案 —— 期间若有一条被改了类型，两道校验之间就有空档。合错了不会报错，
-      // 只会让一条做法悄悄变成永不过期。
-      const keepKind = pickField(keepText, 'auto_kind')
-      const dropKind = pickField(dropText, 'auto_kind')
-      if (keepKind !== '' && dropKind !== '' && keepKind !== dropKind) {
+      // 类型不同的两条不合并；旧四类按映射后类型比较（旧草案可能带着旧字面量）。
+      const keepKind = normalizeMemoryType(pickField(keepText, 'auto_kind'))
+      const dropKind = normalizeMemoryType(pickField(dropText, 'auto_kind'))
+      if (keepKind !== undefined && dropKind !== undefined && keepKind !== dropKind) {
         return {
           ok: false,
           code: 'kind-mismatch',
-          error: `refused: "${keepId}" is ${keepKind} but "${dropId}" is ${dropKind} — merging them would drop one of the two lifetimes. Re-run the organize pass to get a fresh draft.`,
+          error: `refused: "${keepId}" is ${keepKind} but "${dropId}" is ${dropKind} — merging them would mix two memory types. Re-run the organize pass to get a fresh draft.`,
         }
       }
       const nowIso = new Date().toISOString()
@@ -1516,7 +1543,7 @@ export function createLearner(deps: LearnDeps) {
       origin: pickField(text, 'origin') || 'auto',
       // 用户手改过（locked）的条目，自动路径不会改它 —— 读的时候要能看出来。
       status: pickField(text, 'auto_status') || 'active',
-      kind: pickField(text, 'auto_kind') || '',
+      kind: normalizeMemoryType(pickField(text, 'auto_kind')) || '',
       key: pickField(text, 'auto_key') || '',
       title: pickField(text, 'auto_title') || '',
       basis: pickField(text, 'auto_basis') || '',
@@ -1596,9 +1623,11 @@ export function createLearner(deps: LearnDeps) {
     return deps.withWriteLock(async () => {
       const split = splitId(id)
       if (!split) return { ok: false, code: 'bad-id', error: `not a memory id: ${id}` }
+      const normKind = kind !== undefined ? normalizeMemoryType(kind) : undefined
+      if (kind !== undefined && normKind === undefined) return { ok: false, code: 'bad-kind', error: `unknown memory type: ${String(kind)}` }
       // 只改类型时允许正文留空（调用方不必回传正文）；正文为空且没给 kind 才是错误。
       const body = String(text ?? '').trim()
-      if (body === '' && kind === undefined) return { ok: false, code: 'empty', error: 'the note body cannot be empty' }
+      if (body === '' && normKind === undefined) return { ok: false, code: 'empty', error: 'the note body cannot be empty' }
       // 与 learn 同一口径（显示宽度，而不是字符数）：编辑过的正文同样整条注入，
       // 不能比学习路径宽松一截 —— 否则中文能写进两倍于上限的内容。
       const bodyWidth = textWidthOf(body)
@@ -1632,22 +1661,17 @@ export function createLearner(deps: LearnDeps) {
       // 两处必须同源：用户在这里删掉 / 改写那一行，frontmatter 不跟着变的话，注入会继续
       // 显示用户刚删掉的条件 —— 而界面的正文里已经没有了。
       const nextBoundary = boundaryOfBody(nextBody)
-      // 类型改了要连带重算保质期，否则「改对了类型、过期时间还是错的」—— 与合并路径同口径。
-      const prevKind = pickField(raw, 'auto_kind')
-      const kindChanged = kind !== undefined && kind !== prevKind
-      // 改类型**故意按新类型重算保质期**，不保留旧的显式值：用户改类型的动机通常就是
-      // 「这条不该永不过期」。保留旧 TTL 会让这次修正只改标签、不改寿命。
-      // `learn` 路径的 `ttlDaysOf(kind, req.ttlDays)` 是另一回事 —— 那里显式 TTL 是本次
-      // 调用**新给的**意图，不是旧值。
-      // 不写 `description`：它是正文的有损副本，catalog 现在直接从正文生成注入行。
-      // 旧文件里残留的那一行读侧已忽略，这里也不顺手删（记忆文件是用户资产）。
+      // 类型改了只更新 `auto_kind`（类型不再影响保质期），并清掉旧文件遗留的 `auto_ttl_days`。
+      const prevKind = normalizeMemoryType(pickField(raw, 'auto_kind'))
+      const kindChanged = normKind !== undefined && normKind !== prevKind
       const next = rewriteFrontmatterFields(
         raw,
         {
           auto_updated: new Date().toISOString(),
           auto_boundary: nextBoundary === '' ? null : nextBoundary,
           ...(nextTitle !== undefined ? { auto_title: nextTitle === '' ? null : nextTitle } : {}),
-          ...(kindChanged ? { auto_kind: kind, auto_ttl_days: String(ttlDaysOf(kind)) } : {}),
+          ...(kindChanged ? { auto_kind: normKind! } : {}),
+          ...(pickField(raw, 'auto_ttl_days') !== '' ? { auto_ttl_days: null } : {}),
           // 旧版按 `auto_confidence` 排序，现在改用证据档位，这个键没有任何读取方。
           // 合并与状态变更两条路径都会清它，用户编辑这条路径此前漏了 —— 于是候选条目
           // 长期不经过那两条路，旧字段一直留在文件里。留着会让读代码的人以为它还在起作用。
@@ -1680,7 +1704,7 @@ export function createLearner(deps: LearnDeps) {
         size: Buffer.byteLength(next, 'utf8'),
         boundary: nextBoundary,
         ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-        ...(kindChanged ? { kind: kind as AutoKind } : {}),
+        ...(kindChanged ? { kind: normKind! } : {}),
       })
       deps.invalidateSnapshot()
       return {
@@ -1969,16 +1993,27 @@ export function pickField(text: string, key: string): string {
 
 const normalizeForCompare = (s: string): string => String(s ?? '').toLowerCase().replaceAll(/\s+/g, ' ').trim()
 
-/** 默认 TTL：偏好/纠正活得久，事实与做法会过期。 */
-export function ttlDaysOf(kind: AutoKind, explicit?: number): number {
-  // 下界取 1：`Math.round(0.4)` 会给出 0，而 0 天的 TTL 不是「立刻过期」而是让读侧的
-  // `Number(ttlDays) > 0` 判成"没配"，两处对同一条记忆的年龄判断就此分家。
-  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) return Math.max(1, Math.min(3650, Math.round(explicit)))
-  // 与 `maintenance.ts` 的 `REVIEW_DAYS` 同值：写进 frontmatter 的 `auto_ttl_days` 就是
-  // 「多久提醒一次复核」。偏好没有保质期（它只会被新偏好取代），这里仍给一个上限值 ——
-  // 字段必须有数，而扫描侧对 `kind === 'preference'` 直接跳过。
-  if (kind === 'fact' || kind === 'procedure') return 30
-  return 3650
+/**
+ * 观察池会话记录：把本次会话并入 `observedSessions`（去重，最多保留 32 个）并刷新 `lastObservedAt`。
+ *
+ * 只在真有会话 id 时追加；无会话来源（例如恢复、界面手动操作）不伪造会话数。
+ */
+function observePatch(prev: Pick<EntryState, 'observedSessions'> | undefined, sessionId: string | undefined, nowIso: string): Pick<EntryState, 'observedSessions' | 'lastObservedAt'> {
+  const sid = String(sessionId ?? '').trim()
+  const sessions = [...(prev?.observedSessions ?? [])]
+  if (sid !== '' && !sessions.includes(sid)) sessions.push(sid)
+  return {
+    ...(sessions.length > 0 ? { observedSessions: sessions.slice(-32) } : {}),
+    lastObservedAt: nowIso,
+  }
+}
+
+/**
+ * 自主记忆不设 TTL：保质期机制已由 Dream 整理与候选观察池取代。
+ * 保留函数签名只为兼容旧调用点，恒返回 `0`（表示无保质期，写入侧也不会再落 `auto_ttl_days`）。
+ */
+export function ttlDaysOf(_kind?: AutoKind, _explicit?: number): number {
+  return 0
 }
 
 /**

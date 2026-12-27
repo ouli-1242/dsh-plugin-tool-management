@@ -19,6 +19,7 @@ import { deriveFromDoc, discover, type ParsedSkillDoc } from './discovery.js'
 import { sceneOf } from './projection.js'
 import { excerptOf } from '../text-width.js'
 import type { RulesIndex } from './service.js'
+import { normalizeMemoryType } from '../evolution/types.js'
 
 /** hub 内相对路径。 */
 export const CATALOG_FILE = 'evolution/catalog.json'
@@ -202,7 +203,7 @@ export function normalizeCatalog(raw: any): CatalogFile {
       workspace: typeof v.workspace === 'string' ? v.workspace : '',
       scene: typeof v.scene === 'string' ? v.scene : '',
       session: typeof v.session === 'string' ? v.session : '',
-      kind: typeof v.kind === 'string' ? v.kind : '',
+      kind: normalizeMemoryType(v.kind) ?? '',
       key: typeof v.key === 'string' ? v.key : '',
       status: typeof v.status === 'string' ? v.status : 'candidate',
       // 旧 catalog 没有 `body`（那时注入的是 `oneLine`）：退回它，别让条目在升级后

@@ -9,6 +9,8 @@
 // 中文正文配中文卡片，英文正文配英文卡片。代价是「中文界面 + 英文笔记」会出英文卡片，
 // 这是宿主契约缺 locale 时能做到的最好一档。
 
+import { normalizeMemoryType } from './types.js'
+
 export type ScopeLayer = 'global' | 'workspace'
 export type CardLang = 'zh' | 'en'
 
@@ -31,12 +33,8 @@ export interface ScopeAskRequest {
   mergeInto?: string
   /** 会被取代的旧条目 id。 */
   supersedes?: string[]
-  /**
-   * 这条记忆的类型。决定保质期（`ttlDaysOf`：事实 / 做法 30 天后提醒复核，偏好 / 纠正
-   * 不过期），所以卡片必须写明 —— 用户在决定「要不要这条」时，看不到类型就不知道
-   * 自己批准的东西会不会过一阵被催着复核。
-   */
-  kind?: 'preference' | 'fact' | 'correction' | 'procedure'
+  /** 这条记忆的类型（四类或旧四类字面量；卡片展示映射后的中文/英文标签）。 */
+  kind?: string
   /**
    * 这条正文命中了墓碑（用户删过它）。卡片要写明：确认后会恢复。
    *
@@ -64,9 +62,7 @@ interface CardLabels {
   skipDesc: string
   reviseHint: string
   kindLabel: string
-  kindNames: Record<'preference' | 'fact' | 'correction' | 'procedure', string>
-  kindTtl30: string
-  kindTtlForever: string
+  kindNames: Record<string, string>
   /** `{at}` 换成删除日期。 */
   tombstoned: string
 }
@@ -84,9 +80,7 @@ const LABELS: Record<CardLang, CardLabels> = {
     skipDesc: '这次不记',
     reviseHint: '想改措辞？在下方输入你的说法，模型会按你的话重写后再问你一次。',
     kindLabel: '类型：',
-    kindNames: { preference: '偏好', fact: '事实', correction: '纠正', procedure: '做法' },
-    kindTtl30: '30 天后提醒复核',
-    kindTtlForever: '不会过期',
+    kindNames: { user: '用户画像与偏好', feedback: '协作规则', project: '项目背景', reference: '外部入口' },
     tombstoned: '这条你删过（{at}）；确认后会恢复它。',
   },
   en: {
@@ -101,9 +95,7 @@ const LABELS: Record<CardLang, CardLabels> = {
     skipDesc: 'Do not save this note',
     reviseHint: 'Want different wording? Type your version below; the model will rewrite it and ask again.',
     kindLabel: 'Type: ',
-    kindNames: { preference: 'preference', fact: 'fact', correction: 'correction', procedure: 'procedure' },
-    kindTtl30: 'review reminder after 30 days',
-    kindTtlForever: 'no expiry',
+    kindNames: { user: 'user profile', feedback: 'collaboration rule', project: 'project context', reference: 'reference' },
     tombstoned: 'You deleted this before ({at}); confirming will bring it back.',
   },
 }
@@ -187,11 +179,9 @@ export function buildScopeQuestion(req: ScopeAskRequest): {
   // 类型写在正文之后、边界之前：先看结论，再看它是什么类型，最后看适用条件。
   // 与复核卡片同一套措辞（`evo.review.kind`），两处说的是同一件事。
   if (req.kind !== undefined) {
-    const ttl = req.kind === 'fact' || req.kind === 'procedure' ? labels.kindTtl30 : labels.kindTtlForever
-    // 括号跟语言走：英文卡片用全角括号会与拉丁字母混排得很怪。
-    const open = lang === 'zh' ? '（' : ' ('
-    const close = lang === 'zh' ? '）' : ')'
-    lines.push('', labels.kindLabel + labels.kindNames[req.kind] + open + ttl + close)
+    const norm = normalizeMemoryType(req.kind)
+    const label = (norm !== undefined ? labels.kindNames[norm] : undefined) ?? labels.kindNames.project
+    lines.push('', labels.kindLabel + label)
   }
   if (req.tombstoned !== undefined) {
     lines.push('', labels.tombstoned.replace('{at}', req.tombstoned.at.slice(0, 10)))

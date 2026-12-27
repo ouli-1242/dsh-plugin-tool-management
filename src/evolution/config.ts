@@ -191,14 +191,18 @@ export interface EvolutionOverrides {
   /** 工作区层是否启用；语义同上。 */
   learnWorkspace?: boolean
   /**
-   * 自动确认：不再弹范围卡，层与内容全交给 agent 决定。
+   * 原话免确认：用户逐字原话核对通过的长期规则不弹范围卡、直接生效。
    *
-   * 关闭时（默认）交互式 learn 每次都弹卡，后台复习学到的条目落「待确认」。
-   * 开着时两条路都直接生效 —— 后台复习同样跟随这一位，**不是**恒为自动：
-   * 复习的输入是另一个模型写的转述，未经任何人过目就进入之后每一次对话的上下文，
-   * 与「没卡片时仍待确认」的承诺冲突（判定见 `review.ts` 的 `autoActive` 一处）。
+   * 关闭时（默认）交互式 learn 每次都弹卡；模型推断与后台复习转述**无论开关**都进「待确认」观察池，
+   * 在 ≥2 个不同会话出现后可由 Dream 晋升或用户手动批准。
    */
   autoConfirm?: boolean
+  /**
+   * 自动整理（Dream）：空闲时后台整理自主记忆（合并重复、清理一次性条目、晋升跨会话复现的观察项）。
+   *
+   * 只碰 `origin: 'auto'` 的条目，绝不改用户手写记忆；默认开启（学习层本身默认关闭，不开学习就不会触发）。
+   */
+  autoDreamEnabled?: boolean
   /**
    * 每会话在最近 24 小时内最多成功复习几次；0 = 不复习。
    *
@@ -238,6 +242,7 @@ export const DEFAULT_EVOLUTION_SETTINGS: EvolutionSettings = {
   learnGlobal: false,
   learnWorkspace: false,
   autoConfirm: false,
+  autoDreamEnabled: true,
   maxReviewsPerSession: 3,
   learnWindowMinutes: NOTE_RATE_DEFAULTS.minutes,
   maxLearnsPerWindow: NOTE_RATE_DEFAULTS.notes,
@@ -302,6 +307,7 @@ export function normalizeEvolutionSettings(raw: any): EvolutionSettings {
     learnGlobal: typeof r.learnGlobal === 'boolean' ? r.learnGlobal : (legacy?.global ?? d.learnGlobal),
     learnWorkspace: typeof r.learnWorkspace === 'boolean' ? r.learnWorkspace : (legacy?.workspace ?? d.learnWorkspace),
     autoConfirm: typeof r.autoConfirm === 'boolean' ? r.autoConfirm : d.autoConfirm,
+    autoDreamEnabled: typeof r.autoDreamEnabled === 'boolean' ? r.autoDreamEnabled : d.autoDreamEnabled,
     maxReviewsPerSession: intOf(r.maxReviewsPerSession, d.maxReviewsPerSession, 0, 20),
     learnWindowMinutes: intOf(r.learnWindowMinutes, d.learnWindowMinutes, NOTE_RATE_MINUTES_MIN, NOTE_RATE_MINUTES_MAX),
     maxLearnsPerWindow: intOf(r.maxLearnsPerWindow, d.maxLearnsPerWindow, NOTE_RATE_NOTES_MIN, NOTE_RATE_NOTES_MAX),
@@ -321,6 +327,7 @@ export function normalizeOverrides(raw: any): EvolutionOverrides {
   if (typeof r.learnWorkspace === 'boolean') out.learnWorkspace = r.learnWorkspace
   else if (legacy !== undefined) out.learnWorkspace = legacy.workspace
   if (typeof r.autoConfirm === 'boolean') out.autoConfirm = r.autoConfirm
+  if (typeof r.autoDreamEnabled === 'boolean') out.autoDreamEnabled = r.autoDreamEnabled
   if (typeof r.maxReviewsPerSession === 'number' && Number.isFinite(r.maxReviewsPerSession)) out.maxReviewsPerSession = intOf(r.maxReviewsPerSession, DEFAULT_EVOLUTION_SETTINGS.maxReviewsPerSession, 0, 20)
   if (typeof r.learnWindowMinutes === 'number' && Number.isFinite(r.learnWindowMinutes)) out.learnWindowMinutes = intOf(r.learnWindowMinutes, NOTE_RATE_DEFAULTS.minutes, NOTE_RATE_MINUTES_MIN, NOTE_RATE_MINUTES_MAX)
   if (typeof r.maxLearnsPerWindow === 'number' && Number.isFinite(r.maxLearnsPerWindow)) out.maxLearnsPerWindow = intOf(r.maxLearnsPerWindow, NOTE_RATE_DEFAULTS.notes, NOTE_RATE_NOTES_MIN, NOTE_RATE_NOTES_MAX)
@@ -375,6 +382,7 @@ export function resolveEffectiveConfig(
     learnGlobal,
     learnWorkspace,
     autoConfirm: pick('autoConfirm') ?? global.autoConfirm,
+    autoDreamEnabled: pick('autoDreamEnabled') ?? global.autoDreamEnabled,
     enabled,
     maxReviewsPerSession: pick('maxReviewsPerSession') ?? global.maxReviewsPerSession,
     learnWindowMinutes: pick('learnWindowMinutes') ?? global.learnWindowMinutes,

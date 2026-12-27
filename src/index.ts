@@ -4169,9 +4169,9 @@ export default {
           kind: e.kind,
           ...(e.workspace !== '' ? { workspace: e.workspace } : {}),
           ...(st?.locked === true ? { locked: true } : {}),
+          ...(st?.observedSessions !== undefined ? { observedSessions: st.observedSessions } : {}),
+          ...(typeof st?.lastObservedAt === 'string' && st.lastObservedAt !== '' ? { lastObservedAt: st.lastObservedAt } : {}),
           ...(typeof st?.reviewDue === 'string' && st.reviewDue !== '' ? { reviewDue: st.reviewDue } : {}),
-          // 复核时间与 `updatedAt` 取较晚者当老化时钟：复核没改正文，所以它不在 catalog 里。
-          ...(typeof st?.reviewedAt === 'string' && st.reviewedAt !== '' ? { reviewedAt: st.reviewedAt } : {}),
           counters: {
             injected: counters?.injected ?? 0,
             read: counters?.read ?? 0,

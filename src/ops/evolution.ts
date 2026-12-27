@@ -16,7 +16,7 @@ import type { ColdPathHandle } from '../evolution/cold.js'
 import type { SweepReport } from '../evolution/maintenance.js'
 import { isInjectableStatus } from '../memories/catalog.js'
 import { tierOf } from '../evolution/state.js'
-import { AUTO_KINDS } from '../evolution/gates.js'
+import { normalizeMemoryType } from '../evolution/types.js'
 import { workspaceCwdOfScopeKey, workspaceMemoryKeyOf } from '../scope/workspace-key.js'
 import { isValidTrashId } from '../hub.js'
 
@@ -282,6 +282,7 @@ export function buildEvolutionOps(deps: EvolutionOpDeps): Record<string, (args: 
         if (typeof patch.learnWorkspace === 'boolean') next.learnWorkspace = patch.learnWorkspace
         else if (typeof patch.enabled === 'boolean') next.learnWorkspace = patch.enabled
         if (typeof patch.autoConfirm === 'boolean') next.autoConfirm = patch.autoConfirm
+        if (typeof patch.autoDreamEnabled === 'boolean') next.autoDreamEnabled = patch.autoDreamEnabled
         if (typeof patch.maxReviewsPerSession === 'number') next.maxReviewsPerSession = patch.maxReviewsPerSession
         // 学习频率：窗口分钟数与每窗口条数；`null` = 回出厂值（空框语义）。
         // 越界值由 `normalizeEvolutionSettings` 统一夹取，这里不写第二份判据。
@@ -618,13 +619,13 @@ export function buildEvolutionOps(deps: EvolutionOpDeps): Record<string, (args: 
         const baseHash = typeof args?.baseHash === 'string' ? args.baseHash : ''
         // 不传 = 不改名称；传空串 = 清空名称（列表按正文首句兜底）。
         const title = typeof args?.title === 'string' ? args.title : undefined
-        // 类型：只认四个已知值。传了别的（拼错 / 旧数据里的 core）就拒绝，别静默忽略 ——
-        // 用户以为改成功了、其实没改，比直接报错更糟。
-        let kind: 'preference' | 'fact' | 'correction' | 'procedure' | undefined
+        // 类型：新四类与旧四类字面量都接受（旧值按映射归一）；传了别的就拒绝，别静默忽略。
+        let kind: ReturnType<typeof normalizeMemoryType>
         if (args?.kind !== undefined) {
           const raw = String(args.kind)
-          if (!AUTO_KINDS.includes(raw as never)) return { ok: false, error: 'unknown kind: ' + raw, code: 'bad-args' }
-          kind = raw as 'preference' | 'fact' | 'correction' | 'procedure'
+          const norm = normalizeMemoryType(raw)
+          if (norm === undefined) return { ok: false, error: 'unknown kind: ' + raw, code: 'bad-args' }
+          kind = norm
         }
         const result = await learner.update(id, text, baseHash, title, kind)
         if (result && result.ok) runtime.invalidate()

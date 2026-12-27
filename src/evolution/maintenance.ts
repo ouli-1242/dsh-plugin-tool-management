@@ -1,44 +1,33 @@
-// 维护扫描（P3）：把"记忆会自己变老"这件事从比喻变成一条可复现的规则。
+// 维护扫描：零模型成本的机械清理（TTL 已取消，长期价值判断交给 Dream）。
 //
-// 四件事，按代价从低到高：
-//   1. episode / outbox 裁剪 —— 30 天前的轮次摘要没人会再看，这两个目录里的**派生数据**
+// 四件事：
+//   1. episode / outbox 裁剪 —— 30 天前的轮次摘要没人会再看，这两个目录里的派生数据
 //      是真删的（`EPISODE_KEEP_DAYS`）；记忆正文不在其中。
-//   2. TTL 到期 —— 事实会过期（端口号、包管理器）：先**提醒**（30 天，继续注入），
-//      再久没人理才归档（90 天）。提醒不停用，是这一层的核心取舍，见 `planSweep`。
-//   3. 工作区失效 —— 目录拔了 90 天（移动硬盘 / 删了仓库），记忆留着只会占注入名额。
-//   4. 孤儿条目 —— 笔记文件被用户手动删掉后，catalog 里那条只剩一个指向空文件的记录。
+//   2. 候选观察池清理 —— 只在 1 个会话里出现过、且 14 天没再被观察到的 candidate 移进回收站
+//      （`learner.discard`：不写墓碑、可恢复，不阻止将来重新学到）。
+//   3. 工作区失效 —— 目录拔了 90 天（移动硬盘 / 删了仓库），记忆停用归档；目录回来会还原。
+//   4. 孤儿状态回收 —— 笔记文件被用户手动删掉后，清掉 state 里残留的证据与计数。
 //
-// 一条纪律：**扫描不删记忆正文**。裁剪只动 episode / outbox 这类可再生的原料；记忆条目
-// 一律改成 `archived`（可恢复），真删只有 `forget`（带墓碑与回收站）。把两者混在一起，
-// 用户迟早会遇到"我的记忆自己消失了"。
-//
-// 另一个纪律：**纯函数先出计划，再执行**。判断写在 `planSweep` 里，好测、可解释；
-// 执行只是把计划翻译成 `setStatus` 调用。否则"为什么它把我的记忆归档了"永远说不清。
-//
-// 已经删掉的三条，别再按"看起来该有"加回来：
-//   - **会话层 GC**：写入路由只剩全局 / 工作区（见 `evolution/route.ts`），门禁第九道
-//     还会把残留的 session 层改写成工作区 —— 新数据里根本没有会话层条目。
-//   - **衰减**：它读的注入计数只在**渲染文本变化**时 +1，量的是"这个文件多久没被改过"，
-//     与"有没有被用"无关。照它归档，等于把一直在干活的记忆按文件年龄清掉。
-//   - **配额**：只对 session 50 / scene 100 生效，而这两层正是废弃的那两层。
+// 纪律：
+//   - **生效中的记忆不因时间变老而失效**。长期记忆没有 TTL，不挂「待复核」、不按年龄归档；
+//     过时与否由 Dream 语义整理或用户判断。
+//   - **扫描不真删记忆正文**。候选超期走 `discard`（进回收站、不写墓碑），工作区失效走 `archived`。
+//   - **手写用户记忆不动**：只处理 `origin === 'auto'` 且未锁定（`locked !== true`）的条目。
 
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { MemoryLayer } from '../memories/constants.js'
 import type { EvolutionStateStore } from './state.js'
 import type { EpisodeStore } from './episodes.js'
 import type { Learner } from './write.js'
-import { pickField } from './write.js'
 
 /**
- * 事实 / 流程多久提醒一次复核（天）。到点只挂「待复核」，**继续注入**。
+ * 候选观察池的超期天数：只在 1 个会话出现过、且距上次观察满 14 天的候选移进回收站。
  *
- * 为什么是 30 而不是 180：动作从"停用"变成了"提醒"，早提醒的成本几乎为零 ——
- * 用户扫一眼就能判断，而晚提醒的代价是一条已经过时的记忆被当成事实用了半年。
+ * 给足两周窗口是为了让它有机会在「下一次相关会话」里复现（复现后 `observedSessions`
+ * 变成 ≥2，就脱离机械清理、进入 Dream 晋升池）。生效中的条目绝不适用这条。
  */
-export const REVIEW_DAYS = 30
-/** 提醒之后再过多久仍没人理就归档（天）。到期停用一条可能还在用的记忆，代价太大。 */
-export const ARCHIVE_DAYS = 90
+export const STALE_CANDIDATE_DAYS = 14
 /** 工作区目录消失多久之后归档它的记忆（设计文档：90 天）。 */
 export const WORKSPACE_MISSING_DAYS = 90
 /** episode / outbox 保留天数。 */
@@ -50,47 +39,41 @@ export interface SweepEntry {
   key: string
   status: string
   origin: 'user' | 'auto'
-  /** 证据档位。确认过的条目老化得慢：用户已经看过它，再问一遍是打扰。 */
+  /** 证据档位。 */
   tier: 'confirmed' | 'quoted' | 'inferred'
   tokens: number
   locked?: boolean
-  /** `auto_updated`（catalog 的 mtime）；**空串 = 读不到时间**，老化按"从没老过"处理。 */
+  /** `auto_updated`（catalog 的 mtime）；候选超期计时用它与 `lastObservedAt` 的较晚者。 */
   updatedAt: string
-  /** 用户最后一次点「复核」的时间（state 里的 `reviewedAt`）。与 `updatedAt` 取较晚者当老化时钟。 */
-  reviewedAt?: string
-  /** 显式 TTL；0 / 缺失 = 按 kind 的默认值（见 `ttlDaysOf`）。 */
-  ttlDays?: number
   kind?: string
   workspace?: string
+  /** 观察到这条内容的会话 id（来自 state，去重）。 */
+  observedSessions?: string[]
+  /** 最近一次被观察到的时刻（ISO）。 */
+  lastObservedAt?: string
+  /** 已创建时长对应的最早诞生时刻（ISO，可选；缺省用 `updatedAt`）。 */
+  createdAt?: string
   counters: {
     injected: number
     read: number
     lastInjectedAt?: string
     lastUsedAt?: string
   }
-  /**
-   * 已挂着的复核提醒（state 里的 `reviewDue`）。空 = 从没提醒过。
-   *
-   * 归档**只对提醒过的条目**生效：没提醒过就归档等于跳过用户，而模块承诺是
-   * 「先提醒、后归档」。此前判据只有年龄，一条从未被提醒过的旧记忆会在第一次扫描时
-   * 直接停用 —— 用户完全没看到「待复核」，它就从上下文里消失了。
-   */
+  /** 历史遗留的 `reviewDue`：新扫描不再产生，只在扫描时顺手清掉。 */
   reviewDue?: string
 }
 
-export type SweepBucket = 'review' | 'ttl' | 'workspace'
+export type SweepBucket = 'stale' | 'workspace'
 
 export type SweepAction =
-  /** 只挂「待复核」，**不改状态、不停注入**。 */
-  | { kind: 'flag'; id: string; bucket: 'review'; reason: string; reviewDue: string }
+  /** 候选观察满 14 天未复现：移进回收站（`discard`，不写墓碑），不真删。 */
+  | { kind: 'discard'; id: string; bucket: 'stale'; reason: string }
   | { kind: 'archive'; id: string; bucket: SweepBucket; reason: string }
 
 export interface SweepOptions {
   now?: number
-  /** 多久提醒一次复核；默认 `REVIEW_DAYS`。 */
-  reviewDays?: number
-  /** 提醒后多久归档；默认 `ARCHIVE_DAYS`。 */
-  archiveDays?: number
+  /** 候选超期天数；默认 `STALE_CANDIDATE_DAYS`。 */
+  staleCandidateDays?: number
   /** hash → 目录已消失多少天（只含确实不存在的）。 */
   workspaceMissingDays?: Map<string, number>
   /** 只出计划，不改任何状态（界面的「预览」）。 */
@@ -111,38 +94,9 @@ const ageDaysOf = (iso: string | undefined, now: number): number => {
   return Number.isFinite(t) ? Math.max(0, (now - t) / day) : 0
 }
 
-/**
- * 老化时钟：正文改写时间与用户复核时间取**较晚**者。
- *
- * 复核不改正文，所以它不写文件的 `auto_updated`（那会变成假话：内容明明没改）；
- * 它只重置"该再看一眼"的计时。两者的时间戳都在这里合流 —— 任一读不到就忽略它，
- * 两个都读不到仍然按"从没老过"处理（与 `ageDaysOf` 同一条保守方向）。
- */
-const agingDaysOf = (e: SweepEntry, now: number): number => {
-  const stamps = [e.updatedAt, e.reviewedAt]
-    .map((iso) => (iso ? Date.parse(iso) : Number.NaN))
-    .filter((t) => Number.isFinite(t))
-  if (stamps.length === 0) return 0
-  return Math.max(0, (now - Math.max(...stamps)) / day)
-}
-
-// playbook 有意排除：它是旧数据里"验证过 3 次 + 用户确认链"的成果，自动老化不该把它降回候选。
-// 要下线由用户手动归档。
-//
-// 这个判据只管「这条还算不算活着」（统计口径、tokens 估算）。**TTL 老化另有一条判据**
-// （`agesByTtl`）：候选也在这里算活着，但它不参与老化 —— 见那边的理由。
+// playbook 有意排除：它是旧数据里用户确认过的成果，机械清理不动它，由用户或 Dream 处理。
 const isLive = (e: SweepEntry): boolean =>
   e.origin === 'auto' && e.locked !== true && (e.status === 'active' || e.status === 'core' || e.status === 'candidate')
-
-/**
- * 这条会不会被 TTL 老化（提醒 / 归档）。
- *
- * 候选**不参与**：它本来就在等用户裁决，去处只有两个 —— 用户确认（→ active）或用户否决
- * （→ archived）。让 TTL 替用户归档，等于静默丢掉一条他从没看过的记忆；而给它挂「该复核了」
- * 又是把两个不同的问题混在一起（复核问的是「这条还成立吗」，候选问的是「这条要不要」）。
- * 候选因此会一直留着，直到用户处理 —— 界面有批量确认入口，这是有意的。
- */
-const agesByTtl = (e: SweepEntry): boolean => e.status !== 'candidate'
 
 /**
  * 出计划。纯函数：同一份输入永远给同一份输出（`now` 显式传入）。
@@ -152,94 +106,64 @@ const agesByTtl = (e: SweepEntry): boolean => e.status !== 'candidate'
  */
 export function planSweep(entries: SweepEntry[], opts: SweepOptions = {}): { actions: SweepAction[]; counts: Record<SweepBucket, number> } {
   const now = opts.now ?? Date.now()
-  const reviewDays = opts.reviewDays ?? REVIEW_DAYS
-  const archiveDays = opts.archiveDays ?? ARCHIVE_DAYS
+  const staleDays = opts.staleCandidateDays ?? STALE_CANDIDATE_DAYS
   const actions: SweepAction[] = []
-  /** id → 它在 `actions` 里的下标。同一个 id 至多一条动作，后来的决定会覆盖前面的。 */
-  const at = new Map<string, number>()
-  const counts: Record<SweepBucket, number> = { review: 0, ttl: 0, workspace: 0 }
+  const at = new Set<string>()
+  const counts: Record<SweepBucket, number> = { stale: 0, workspace: 0 }
 
   const push = (a: SweepAction): void => {
-    at.set(a.id, actions.length)
+    at.add(a.id)
     actions.push(a)
     counts[a.bucket]++
   }
 
-  // 1. TTL：**先提醒，后归档**。
+  // 1. 候选观察池清理：只在 1 个会话出现过、从未被用户确认（tier !== 'confirmed'）、
+  //    且最后一次观察距今满 staleDays 的候选，移进回收站（不写墓碑）。
   //
-  //    提醒（`flag`）只挂 `reviewDue`，状态与注入都不动 —— 一条记忆突然从上下文里
-  //    消失，比它稍微旧一点危险得多。用户看到「待复核」自己判断，点一下「复核」就重置计时。
-  //
-  //    归档（`archive`）只对**提醒过仍然没人理**的条目：`age >= archiveDays`，且
-  //    `archiveDays > reviewDays`。没提醒过就归档等于跳过用户，那正是这一层要修掉的。
-  //
-  //    时钟取「正文改写」与「用户复核」里较晚的那个（`agingDaysOf`）：前者是内容变了，
-  //    后者是用户确认这条仍然对 —— 两件事都不用再催。复核不改正文，所以它不写
-  //    `auto_updated`（那会让文件里的时间说谎），只记在 state 的 `reviewedAt` 里。
+  //    判据用 `observedSessions` 去重后的会话数，而不是 `counters.injected`：注入次数只在
+  //    文本变化时 +1，量的是文件改动而不是「在别的会话里又被学到」。跨会话复现 ≥2 的候选
+  //    永不在这里清理 —— 它们正是长期信号，交给 Dream 晋升或用户确认。
   for (const e of entries) {
-    if (!isLive(e) || at.has(e.id)) continue
-    // 偏好与纠正都没有保质期：它们只会被新的偏好 / 新的纠正取代，时间不是判据。
-    // 三年前说的「用中文」今天照样成立；「你刚才不该那样写」也不会因为放久了就失效。
-    // 判据必须与 `expiredNow` 一致，否则界面上的「过期」数与扫描实际提醒的条数对不上。
-    if (e.kind === 'preference' || e.kind === 'correction') continue
-    // 候选不参与 TTL 老化：它的去处是用户裁决，不是时间（理由见 `agesByTtl`）。
-    if (!agesByTtl(e)) continue
-    // **真被用过的条目老化得慢**：模型主动拉过全文（`read > 0`）说明它在干活，
-    // 时间对它不是证据。只有从没被读过、却一直占着注入位置的条目才值得催。
-    //
-    // 这一条把扫描从「按文件年龄清」变成「按有没有用清」。原来的判据只有年龄，
-    // 一条每天都在用的记忆和一条从来没人看的记忆会在同一天收到同样的提醒。
-    const usedAtLeastOnce = e.counters.read > 0
-    // 用户确认过的同样放宽：他已经看过这条原文并点了同意，再问一遍是打扰。
-    const trusted = e.tier === 'confirmed'
-    const baseReview = Number(e.ttlDays) > 0 ? Number(e.ttlDays) : reviewDays
-    const baseArchive = Number(e.ttlDays) > 0 ? baseReview * 3 : archiveDays
-    // 倍数只放大不缩小：被用过 / 被确认过是「再等等」的理由，不是「更早清理」的理由。
-    const factor = (usedAtLeastOnce ? 2 : 1) * (trusted ? 2 : 1)
-    const reviewAt = baseReview * factor
-    const archiveAt = baseArchive * factor
-    const age = agingDaysOf(e, now)
-    // **没提醒过就只提醒，不归档**。模块承诺是「先提醒、后归档」，而此前的判据只有年龄：
-    // 一条从没被提醒过的 400 天旧记忆，第一次扫描就被停用 —— 用户没看到「待复核」，
-    // 它就静默从上下文里消失了。现在只有已经挂着 `reviewDue` 的条目才够格归档。
-    const reminded = typeof e.reviewDue === 'string' && e.reviewDue !== ''
-    if (reminded && age >= archiveAt && archiveAt > reviewAt) {
-      push({ kind: 'archive', id: e.id, bucket: 'ttl', reason: `not reviewed for ${Math.floor(age)} days` })
-    } else if (age >= reviewAt) {
-      push({
-        kind: 'flag',
-        id: e.id,
-        bucket: 'review',
-        reason: `not reviewed for ${Math.floor(age)} days`,
-        reviewDue: 'ttl',
-      })
-    }
+    if (!isLive(e) || e.status !== 'candidate' || at.has(e.id)) continue
+    if (e.tier === 'confirmed') continue
+    const sessions = new Set(e.observedSessions ?? [])
+    if (sessions.size >= 2) continue
+    // 旧数据可能没有 `observedSessions`：回退用 `updatedAt`（文件最后修改时间）当最后观察时刻，
+    // 但前提同样是「没在任何其它会话里出现过」——旧条目本会话可能反复合并过，满 14 天清掉合理。
+    const stamps = [e.lastObservedAt, e.updatedAt]
+      .map((iso) => (iso ? Date.parse(iso) : Number.NaN))
+      .filter((t) => Number.isFinite(t))
+    const last = stamps.length > 0 ? Math.max(...stamps) : 0
+    if (last === 0 || now - last < staleDays * day) continue
+    push({
+      kind: 'discard',
+      id: e.id,
+      bucket: 'stale',
+      reason: `candidate observed in only ${sessions.size || 1} session(s) and not seen again for ${Math.floor((now - last) / day)} days`,
+    })
   }
 
   // 2. 工作区失效：目录拔了 90 天（移动硬盘 / 删了仓库）。记忆留着，但不该继续占注入
   //    名额 —— 它对应的路径已经不存在了。
   //
-  // 这一轮**能覆盖上一轮的提醒**：目录都没了，再提醒「这条有点旧了」没有意义 —— 该停用。
-  // 早先这里用「已被任何动作拿过就跳过」，于是被 TTL 挂上提醒的条目永远轮不到这一支，
-  // 而事实类 / 流程类条目**必然**先被 TTL 拿一次：工作区失效的归档对它们完全失效。
+  // 工作区失效优先级高于候选超期：目录都没了，按目录失效归档（目录回来可随目录还原）。
   const missing = opts.workspaceMissingDays ?? new Map<string, number>()
   for (const e of entries) {
     if (!isLive(e)) continue
     if (e.layer !== 'workspace' || !e.workspace) continue
     const days = missing.get(e.workspace)
     if (days === undefined || days < WORKSPACE_MISSING_DAYS) continue
-    const action: SweepAction = { kind: 'archive', id: e.id, bucket: 'workspace', reason: `workspace directory missing for ${Math.floor(days)} days` }
-    const idx = at.get(e.id)
-    const prev = idx === undefined ? undefined : actions[idx]
-    if (prev !== undefined && prev.kind === 'archive') continue
-    if (idx !== undefined && prev !== undefined) {
-      // 覆盖：把上一轮那条提醒从计数里撤回，再写归档。
-      counts[prev.bucket]--
-      actions[idx] = action
-      counts[action.bucket]++
+    if (at.has(e.id)) {
+      const idx = actions.findIndex((a) => a.id === e.id)
+      if (idx >= 0) {
+        const prev = actions[idx]!
+        counts[prev.bucket]--
+        actions[idx] = { kind: 'archive', id: e.id, bucket: 'workspace', reason: `workspace directory missing for ${Math.floor(days)} days` }
+        counts.workspace++
+      }
       continue
     }
-    push(action)
+    push({ kind: 'archive', id: e.id, bucket: 'workspace', reason: `workspace directory missing for ${Math.floor(days)} days` })
   }
 
   return { actions, counts }
@@ -257,6 +181,8 @@ export interface SweepReport {
   orphans: { removed: number }
   workspaces: { checked: number; missing: number; back: number; archived: number }
   actions: { id: string; bucket: SweepBucket; kind: string; reason: string; ok: boolean; error?: string }[]
+  /** 本次清掉的候选观察池条目数（进回收站、不写墓碑）。 */
+  staleDiscarded: number
   counts: Record<SweepBucket, number>
   tokensBefore: number
   tokensAfter: number
@@ -264,7 +190,7 @@ export interface SweepReport {
 }
 
 export interface SweepDeps {
-  /** 现有自动条目（含正文路径，TTL 从文件里读）。 */
+  /** 现有自动条目。 */
   entries(): Promise<(SweepEntry & { filePath?: string })[]>
   learner: Learner
   episodes: EpisodeStore
@@ -307,18 +233,6 @@ const exists = async (p: string): Promise<boolean> => {
   }
 }
 
-/** TTL 在 frontmatter 里（`auto_ttl_days`）；读不到就交给 `planSweep` 按 kind 取默认值。 */
-async function ttlOf(filePath: string | undefined): Promise<number | undefined> {
-  if (!filePath) return undefined
-  try {
-    const text = await readFile(filePath, 'utf8')
-    const raw = Number(pickField(text, 'auto_ttl_days'))
-    return Number.isFinite(raw) && raw > 0 ? raw : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * 跑一遍维护。返回的报告要能解释每一条动作 —— 它会原样出现在界面上。
  *
@@ -337,7 +251,8 @@ export async function runSweep(deps: SweepDeps, opts: SweepOptions = {}): Promis
     orphans: { removed: 0 },
     workspaces: { checked: 0, missing: 0, back: 0, archived: 0 },
     actions: [],
-    counts: { review: 0, ttl: 0, workspace: 0 },
+    staleDiscarded: 0,
+    counts: { stale: 0, workspace: 0 },
     tokensBefore: 0,
     tokensAfter: 0,
     errors: [],
@@ -444,9 +359,8 @@ export async function runSweep(deps: SweepDeps, opts: SweepOptions = {}): Promis
   const raw = await deps.entries()
   const entries: SweepEntry[] = []
   for (const e of raw) {
-    const ttlDays = await ttlOf(e.filePath)
     const { filePath: _drop, ...rest } = e
-    entries.push(ttlDays === undefined ? rest : { ...rest, ttlDays })
+    entries.push(rest)
   }
   report.tokensBefore = entries.filter(isLive).reduce((n, e) => n + e.tokens, 0)
 
@@ -460,21 +374,21 @@ export async function runSweep(deps: SweepDeps, opts: SweepOptions = {}): Promis
       continue
     }
     try {
-      // `flag` 走 `markReview`（只挂 `reviewDue`，状态与注入都不动）；`archive` 才是停用。
-      const r = a.kind === 'archive'
-        ? await deps.learner.setStatus(a.id, 'archived', 'sweep', { reason: a.reason })
-        : await deps.learner.markReview(a.id, a.reviewDue)
+      const r = a.kind === 'discard'
+        ? await deps.learner.discard(a.id, { actor: 'sweep', reason: a.reason })
+        : await deps.learner.setStatus(a.id, 'archived', 'sweep', { reason: a.reason })
       const ok = Boolean(r && r.ok)
       const err = (r as { error?: string } | undefined)?.error
       report.actions.push({ id: a.id, bucket: a.bucket, kind: a.kind, reason: a.reason, ok, ...(ok ? {} : { error: err }) })
       if (a.bucket === 'workspace' && ok) report.workspaces.archived++
+      if (a.kind === 'discard' && ok) report.staleDiscarded++
     } catch (e) {
       report.actions.push({ id: a.id, bucket: a.bucket, kind: a.kind, reason: a.reason, ok: false, error: deps.message(e) })
     }
   }
 
-  // 归档之后的估算：只有被归档的不再进注入（`flag` 仍然注入，所以不计入 `changed`）。
-  const changed = new Set(report.actions.filter((x) => x.ok && x.kind === 'archive').map((x) => x.id))
+  // 归档与丢弃的候选都不再留在生效/待确认池里。
+  const changed = new Set(report.actions.filter((x) => x.ok && (x.kind === 'archive' || x.kind === 'discard')).map((x) => x.id))
   report.tokensAfter = entries.filter((e) => isLive(e) && !changed.has(e.id)).reduce((n, e) => n + e.tokens, 0)
 
   if (!dry) {
@@ -506,8 +420,18 @@ export async function runSweep(deps: SweepDeps, opts: SweepOptions = {}): Promis
     // 上面的 `markReview` / `setStatus` 各自有锁，只有这一笔漏在外面。
     try {
       const doomed = new Set(orphans)
+      const staleIds = new Set(report.actions.filter((a) => a.kind === 'discard' && a.ok).map((a) => a.id))
       const r = await deps.withWriteLock(() => deps.state.update((st) => {
         st.watermarks.lastSweepAt = at
+        // 清掉历史 TTL 留下的 `reviewDue` 标记（现已不再产生），避免老数据永远挂着「待复核」。
+        for (const entry of Object.values(st.entries)) {
+          if (entry.reviewDue !== undefined) delete entry.reviewDue
+        }
+        for (const id of staleIds) {
+          // 已进回收站的候选清掉待确认理由，避免恢复后残留过期说明。
+          const e = st.entries[id]
+          if (e && e.transitions.at(-1)?.to === 'archived') delete e.pendingReason
+        }
         for (const id of doomed) {
           // 锁内再确认一次：算列表到拿锁之间可能有人刚写了这条。
           if (st.entries[id] === undefined) continue
@@ -548,38 +472,13 @@ export function shouldSweepNow(lastSweepAt: string | undefined, now = Date.now()
  * `now` 显式传入（默认当前时间）：与 `planSweep` 同一条纪律 —— 纯统计函数不自己看表，
  * 否则测试只能按真实时钟构造数据。
  */
-/**
- * 这条现在算不算「该提醒复核了」。`healthOf` 与 `planSweep` 共用，两处口径不许分叉。
- *
- * 与 `planSweep` 第 1 步逐条对应：只看会进扫描的条目（自动、未锁、active/core/candidate）、
- * 跳过偏好与纠正（都没有保质期）、已经挂着 `reviewDue` 的不重复计（它已经提醒过了，界面上另有计数）。
- */
-function expiredNow(e: SweepEntry, reviewDue: string | undefined, now: number): boolean {
-  if (!isLive(e)) return false
-  // 偏好与纠正都没有保质期：它们只会被新的偏好 / 新的纠正取代，不会「过期」。
-  // 两者的 `auto_ttl_days` 都写 3650（字段必须有数），但那个数**不是**复核周期 ——
-  // 早先只跳过 `preference`，于是 `correction` 会在第 3650 天触发一次毫无意义的复核提醒。
-  // 判据与 `ttlDaysOf` 的注释同源：只有 `fact` / `procedure` 会过期。
-  if (e.kind === 'preference' || e.kind === 'correction') return false
-  // 候选不参与老化（与 `planSweep` 同口径）：它不注入，提醒「复核」问的是另一件事。
-  if (!agesByTtl(e)) return false
-  if (typeof reviewDue === 'string' && reviewDue !== '') return false
-  const usedAtLeastOnce = e.counters.read > 0
-  const trusted = e.tier === 'confirmed'
-  const baseReview = Number(e.ttlDays) > 0 ? Number(e.ttlDays) : REVIEW_DAYS
-  const factor = (usedAtLeastOnce ? 2 : 1) * (trusted ? 2 : 1)
-  return agingDaysOf(e, now) >= baseReview * factor
-}
-
-export function healthOf(entries: SweepEntry[], state: { entries: Record<string, { pendingReason?: string; reviewDue?: string }> }, now = Date.now()) {
+export function healthOf(entries: SweepEntry[], state: { entries: Record<string, { pendingReason?: string }> }, _now = Date.now()) {
   const byLayer: Record<string, { active: number; candidate: number; archived: number; tokens: number }> = {}
   for (const layer of ['session', 'scene', 'workspace', 'global'] as MemoryLayer[]) {
     byLayer[layer] = { active: 0, candidate: 0, archived: 0, tokens: 0 }
   }
   let tokens = 0
   let awaitingReview = 0
-  let reviewDue = 0
-  let expired = 0
   for (const e of entries) {
     const row = byLayer[e.layer]
     if (!row) continue
@@ -590,23 +489,8 @@ export function healthOf(entries: SweepEntry[], state: { entries: Record<string,
     } else if (e.status === 'archived' || e.status === 'superseded') row.archived++
     else row.candidate++
     if (state.entries[e.id]?.pendingReason) awaitingReview++
-    if (state.entries[e.id]?.reviewDue) reviewDue++
-    // 「过期」= **这一轮真的会被提醒**的条数。判据必须与 `planSweep` 逐条对齐，否则界面上
-    // 那个数字无法与维护动作对账 —— 用户看到「3 条过期」，点进去扫描却只提醒了 1 条。
-    //
-    // 三处早先的偏差：已归档 / 已取代的也数（它们本来就不在扫描范围里）、候选也数
-    // （候选压根不注入，提醒它没有意义）、锁定条目也数（扫描跳过锁定条目）。
-    if (expiredNow(e, state.entries[e.id]?.reviewDue, now)) expired++
   }
-  // 「冲突」= 同 slot 但说法不同、且都还生效的条目。它回答的是"有没有两条互相矛盾的
-  // 说法在同时注入"，而这个数字此前**恒为 0**（声明了却从不累加）—— 界面上一格永远是 0
-  // 的统计，比不显示更糟：用户会以为"没有冲突"。
-  //
-  // 判据与写入侧同源：同 `key` 视为同一件事（`gates.ts` 的冲突门）。只数都生效的
-  // （归档 / 候选不算），因为只有它们会同时进上下文。
-  // 判据只看 id 个数：`SweepEntry` 不带正文，为了一个统计去扩接口不值得（正文会随
-  // 条目数量把这份报告撑大）。同 key 下有两个以上**同时生效**的条目，就已经是
-  // 注入侧无法解释的状态 —— 该让用户看见。
+  // 同 slot 多条生效 = 互相矛盾的说法同时进上下文，提示用户处理。
   const liveByKey = new Map<string, string[]>()
   for (const e of entries) {
     if (e.key === '') continue
@@ -617,5 +501,6 @@ export function healthOf(entries: SweepEntry[], state: { entries: Record<string,
   }
   let conflicts = 0
   for (const ids of liveByKey.values()) if (ids.length > 1) conflicts += ids.length
-  return { byLayer, tokens, conflicts, awaitingReview, reviewDue, expired, total: entries.length }
+  // `reviewDue` / `expired` 保留恒 0 字段兼容旧消费者，不再产生非零值。
+  return { byLayer, tokens, conflicts, awaitingReview, reviewDue: 0, expired: 0, total: entries.length }
 }

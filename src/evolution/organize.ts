@@ -18,6 +18,7 @@
 // 今天算出 3 条建议、明天算出 5 条，用户会不敢点。相似度阈值偏保守（宁可漏合并）正是为此。
 
 import { MERGE_SIMILARITY, similarity, type ExistingEntry } from './gates.js'
+import { normalizeMemoryType } from './types.js'
 import { tierOf, type EntryState } from './state.js'
 import type { MemoryLayer } from '../memories/constants.js'
 
@@ -99,9 +100,12 @@ export function draftOrganize(input: OrganizeInput): OrganizeDraft[] {
       if (taken.has(b.id) || b.layer !== a.layer || b.key === a.key) continue
       if (b.text.trim() === '') continue
       // 类型不同的两条不合并：相似度高只说明说法像，不说明它们是同一类东西。
-      // 把 `procedure` 并进 `preference` 会让「30 天后提醒复核」凭空消失（偏好不过期）。
-      // 两边都缺 kind（旧数据）时放行 —— 那种情况下没有可丢的类型信息。
-      if (a.kind !== undefined && b.kind !== undefined && a.kind !== b.kind) continue
+      // 旧四类按 `normalizeMemoryType` 映射后比较；两边都缺 kind（旧数据）时放行。
+      if (a.kind !== undefined && b.kind !== undefined) {
+        const ka = normalizeMemoryType(a.kind)
+        const kb = normalizeMemoryType(b.kind)
+        if (ka !== undefined && kb !== undefined && ka !== kb) continue
+      }
       const sim = similarity(a.text, b.text)
       if (sim < MERGE_SIMILARITY) continue
       const keep = tierRankOf(b.id) > tierRankOf(a.id) ? b : a

@@ -19,9 +19,11 @@ import {
   LAYER_GLOBAL, LAYER_SCENE, LAYER_SESSION, LAYER_WORKSPACE, TRUNCATION_MARKER,
   type MemoryLayer,
 } from './constants.js'
+import { AUTO_INDEX_MAX_BYTES, AUTO_INDEX_MAX_ENTRIES, AUTO_INDEX_SUMMARY_WIDTH } from './constants.js'
 import { isInjectableStatus, isoOfMtime, type CatalogEntry } from './catalog.js'
-import { itemBlock } from './projection.js'
 import { scoreOf, tierOf, type EntryCounters, type EvolutionState } from '../evolution/state.js'
+import { normalizeMemoryType } from '../evolution/types.js'
+import { truncateToWidth } from '../text-width.js'
 
 /** 自动记忆的两个注入层。 */
 export type AutoLayer = 'global' | 'workspace'
@@ -36,7 +38,7 @@ export interface AutoRenderInput {
   entries: CatalogEntry[]
   state: EvolutionState
   scope: AutoRenderScope
-  /** 共享注入总盘（字节）：手写记忆 + 自主笔记共用这一个数。 */
+  /** 共享注入总盘（字节）：仅作为上限保护；本层自身受 `AUTO_INDEX_MAX_BYTES` 硬顶约束。 */
   totalBytes: number
   /**
    * 已被更高优先级内容占掉的字节。
@@ -86,33 +88,28 @@ const zeroByLayer = (): Record<MemoryLayer, number> => ({ global: 0, workspace: 
 export function remainingBytesOf(totalBytes: number, reservedBytes: number): number {
   const total = Number.isFinite(totalBytes) ? totalBytes : 0
   const used = Number.isFinite(reservedBytes) ? reservedBytes : 0
-  return Math.max(0, total - used)
+  return Math.min(AUTO_INDEX_MAX_BYTES, Math.max(0, total - used))
 }
 
+/** 索引行里展示的类型短标签（旧四类按映射显示，不在上下文里暴露旧词）。 */
+const TYPE_TAG: Record<string, string> = { user: 'user', feedback: 'feedback', project: 'project', reference: 'reference' }
+
 /**
- * 一条笔记的注入块：与手写记忆同构（`itemBlock`），正文**完整**进上下文。
+ * 一条自主笔记的**索引行**（不是全文）：
+ * `- [feedback] 提交风格 — 提交信息用全角冒号前缀 (note:global/commit-style)`
  *
- * 不带类型标签，也**不带 id**：模型不需要知道内部分类；而 id（`_ws/<hash16>/<slug>`）
- * 是磁盘目录，对模型和用户都没有意义 —— 真要按引用定位，`memory_manager_get` 已经支持
- * id / slot / 名称 / 注入行首句四种写法。
- *
- * 边界不再另附：正文落盘时就把 `边界：…` 拼在了末尾（`renderBody`），再附一次会让同一句话
- * 在上下文里出现两遍。
- *
- * **playbook 只放标题**：它带着十几个步骤，整段塞进每轮上下文会吃掉大半预算，而且模型在
- * 没决定执行之前根本用不上。这里只告诉它"有这么一份已验证流程"，真要执行时再 `memory_manager_get`。
+ * 末尾带 `note:<group>/<name>` 引用，模型在相关时用 `memory_manager_get` 的 `id` 参数原样
+ * 读取完整正文（`noteReadText` 支持直接传 `note:...`）。旧版 playbook 也只给一行索引，
+ * 不再把步骤全文塞进上下文。
  */
 export function lineOf(entry: CatalogEntry): string {
   const fallback = entry.id.slice(entry.id.lastIndexOf('/') + 1)
   const name = (entry.title ?? '').trim() || entry.key || ''
-  const body = entry.body || entry.oneLine
-  if (entry.status === 'playbook') {
-    const title = name || fallback
-    return `- **${title}** — playbook; read the full note for steps\n`
-  }
-  // 没有名称的旧条目（`auto_title` 与 `auto_key` 都缺）：只输出正文，不留一对空加粗。
-  if (name === '') return `- ${body.trim()}\n`
-  return itemBlock(name, body).text
+  const label = name || fallback
+  const type = TYPE_TAG[normalizeMemoryType(entry.kind) ?? 'project'] ?? 'project'
+  const summary = truncateToWidth((entry.oneLine || entry.body || '').replaceAll(/\s+/g, ' ').trim(), AUTO_INDEX_SUMMARY_WIDTH)
+  const ref = `note:${entry.id}`
+  return `- [${type}] ${label}${summary !== '' ? ' — ' + summary : ''} (${ref})\n`
 }
 
 const countersOf = (state: EvolutionState, id: string): EntryCounters =>
@@ -216,8 +213,8 @@ export function renderAutoLayer(layer: AutoLayer, input: AutoRenderInput): AutoR
   const picked: CatalogEntry[] = []
   let spent = 0
   for (const cand of candidates) {
-    // 只按字节停：装不下就跳过这一条、继续试更短的，直到预算用尽。
-    // 不设条数上限 —— 条数多到读不动的问题由字节预算自己解决（正文越长装得越少）。
+    // 同时受条数硬顶与字节硬顶约束（索引常驻，两个上限防止「行很短但几百条」撑爆列表）。
+    if (picked.length >= AUTO_INDEX_MAX_ENTRIES) break
     const cost = costOf(cand.entry)
     // 预留 `fixed`：真出现截断时标记要放得下，不截断时那几个字节就是安全余量。
     if (fixed + spent + cost > usable) continue
@@ -231,8 +228,7 @@ export function renderAutoLayer(layer: AutoLayer, input: AutoRenderInput): AutoR
     return { ...empty, text, body, truncated: true, tokens: Math.ceil(Buffer.byteLength(text, 'utf8') / 3), budget, dropped: candidates.length }
   }
 
-  // 单层内按正文排序：先总则后特例在这里没有意义（层已经分开了），稳定才是第一位的。
-  picked.sort((a, b) => a.oneLine.localeCompare(b.oneLine) || a.id.localeCompare(b.id))
+  // 单层内按一句话摘要稳定排序：同一份候选永远给同一顺序（增量注入按行比对的前提）。
 
   const dropped = candidates.length - picked.length
   // 每条块的结尾已经带换行（`itemBlock` 如此），拼起来不再补 `\n`。

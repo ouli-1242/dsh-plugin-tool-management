@@ -21,10 +21,14 @@ import { checkQuote } from './evidence.js'
 import { NOTE_RATE_DEFAULTS } from './limits.js'
 import { DEGRADE_NOTE, routeLayer, type DegradeReason, type RouteAllowed } from './route.js'
 import { textHashOf, tierOf, tombstoneActive, type EvidenceRef, type EvidenceSource, type EvidenceTier, type Tombstone } from './state.js'
+import { normalizeMemoryType, type MemoryType } from './types.js'
 
-export type AutoKind = 'preference' | 'fact' | 'correction' | 'procedure'
+export type { MemoryType }
+/** 旧 `kind` 字段类型（`preference` / `fact` / `correction` / `procedure`），入参兼容用。 */
+export type AutoKind = MemoryType | 'preference' | 'fact' | 'correction' | 'procedure'
 
-export const AUTO_KINDS: readonly AutoKind[] = ['preference', 'fact', 'correction', 'procedure']
+/** 可写入的类型全集（新四类；旧值经 `normalizeMemoryType` 映射后再进这里）。 */
+export const AUTO_KINDS: readonly MemoryType[] = ['user', 'feedback', 'project', 'reference']
 
 export type GateName = 'source' | 'novelty' | 'durability' | 'safety' | 'scope' | 'conflict' | 'quota' | 'evidence' | 'layer'
 
@@ -33,7 +37,7 @@ export type GateName = 'source' | 'novelty' | 'durability' | 'safety' | 'scope' 
  * 只有 `user-conflict` 是卡片批准或自动确认也解不开的（用户手写的记忆永远优先），
  * 其余都能被用户批准 / 自动确认清掉。
  */
-export type ReviewCode = 'inference' | 'no-cache' | 'ambiguous' | 'procedure' | 'active-conflict' | 'user-conflict'
+export type ReviewCode = 'inference' | 'no-cache' | 'ambiguous' | 'active-conflict' | 'user-conflict'
 
 /** 每道门拒绝时给模型的一句话（英文：与其余五个域的工具回执同语言，且它要读得懂）。 */
 export interface GateReject {
@@ -63,7 +67,7 @@ export interface GateRejectExtra {
 export interface GatePass {
   ok: true
   text: string
-  kind: AutoKind
+  kind: MemoryType
   key: string
   source: EvidenceSource
   quote: string
@@ -74,7 +78,9 @@ export interface GatePass {
   tier: EvidenceTier
   /** 用户在对话卡片上批准过这条原文（不等于最终一定 active：与用户记忆冲突时仍是 candidate）。 */
   approved: boolean
-  /** 按自动生效策略直接落 active（没有用户确认，不改变证据来源）。 */
+  /** 本次 `quote` 是否逐字命中了本会话真实的用户消息（核对结果，不是模型自报）。 */
+  verbatimQuote: boolean
+  /** 满足原话免确认条件（`autoActive` 请求 + 逐字原话 + 非歧义）。 */
   autoActive?: boolean
   /** 被降级的原因（路由压窄 / 模糊时降级）。 */
   degraded?: DegradeReason
@@ -110,9 +116,8 @@ export interface ExistingEntry {
   /** scene 层的场景名；用户记忆没有这个字段（对所有场景可见）。 */
   scene?: string
   /**
-   * 记忆类型。`merge` 只合并同类型的两条 —— 类型决定保质期（事实 / 做法 30 天后提醒
-   * 复核，偏好 / 纠正不过期），把一条做法并进一条偏好会让它的过期时间凭空消失。
-   * 缺省 = 旧数据没写，按「未知」处理：不拦合并（那时两边都没有可丢的类型信息）。
+   * 记忆类型（新四类或历史旧四类字面量）。合并只合并映射后同类型的两条，避免把用户画像
+   * 与协作规则混成一句。缺省 = 旧数据没写，按「未知」处理：不拦合并。
    */
   kind?: string
   locked?: boolean
@@ -168,8 +173,8 @@ export interface GateInput {
    */
   approved?: boolean
   /**
-   * 自动确认：调用方已获授权，不弹卡直接落 active。与 `approved` 的区别：
-   * 没有用户看过原文，所以不把证据升成 `user_approved`；用户手写记忆冲突仍候选。
+   * 原话免确认请求：只有 `quote` 经逐字核对命中本会话用户原话、且表述非一次性/非歧义时才生效；
+   * 模型推断与转述即使带这个标记也落 `candidate`。不会把证据升成 `user_approved`。
    */
   autoActive?: boolean
 }
@@ -322,18 +327,12 @@ function meaningfulOf(text: string): string {
 }
 
 /**
- * 从正文推 kind。推不准时给 `fact`（最保守：fact 不改变行为，只是信息）。
+ * 模型没给类型时按措辞推断四类。推不准给 `project`（最保守：陈述信息，不强加行为规则）。
  *
- * `kind` 决定保质期（见 `ttlDaysOf`）：`fact` / `procedure` 30 天后提醒复核，
- * `preference` / `correction` 不过期。所以这里错判的代价是「一条会过期的做法永久驻留」。
- *
- * **先判做法再判纠正**：早先把「不要 / 必须 / 一律」这类约束词直接当 `correction`，
- * 而中文里几乎任何偏好或做法都会带一个这样的词 —— 「提交信息一律用中文」「改完源码必须
- * 跑完整 build」全被判成 `correction`，拿到不过期的保质期。
- * `correction` 的判据是「用户在纠正你已经做过的事」，它通常带第一人称或明确的「刚才 /
- * 之前 / 别再」，而不只是「必须」。带做法形状的句子即使有约束词也归 `procedure`。
+ * 先判协作规则（做法序列 / 纠正），再判用户偏好，最后落 `project`；外部固定入口
+ * （链接 / 看板 / 文档地址）由显式 `type: 'reference'` 或 Dream 判断，字面推断不猜。
  */
-export function inferKind(text: string): AutoKind {
+export function inferKind(text: string): MemoryType {
   const t = String(text ?? '')
   // 做法先判：有先后顺序、有可复用的步骤，就是 procedure，哪怕句子里带「必须」。
   // 「先 X 再 Y」是有序步骤；「遇到 A 时先 B」也是 —— 后者没有「再」，但同样是「什么时候
@@ -341,12 +340,12 @@ export function inferKind(text: string): AutoKind {
   // 「改完源码必须跑完整 build」：没有「先 / 再 / 步骤」，但「必须 + 动作」就是要求你去做
   // 一件事 —— 那是做法，不是偏好。偏好说的是「怎么答 / 用什么」，做法说的是「去执行什么」。
   // 动作词要挑明确是「跑 / 执行 / 提交 / 部署」这一类的，否则「不要用 emoji」也会被吞进来。
-  if (/步骤|流程|先.{0,12}再|然后.{0,12}最后|(?:时|前|之前|的话).{0,6}先|\bthen\b.*\bsteps?\b|run .* then /i.test(t)) return 'procedure'
-  if (/(?:必须|务必|一定要|记得|别忘|不要忘).{0,20}(?:跑|执行|运行|提交|部署|推送|打包|构建|看|读|检查|打开|build|test|push|commit|deploy|read|check|open)/i.test(t)) return 'procedure'
+  if (/步骤|流程|先.{0,12}再|然后.{0,12}最后|(?:时|前|之前|的话).{0,6}先|\bthen\b.*\bsteps?\b|run .* then /i.test(t)) return 'feedback'
+  if (/(?:必须|务必|一定要|记得|别忘|不要忘).{0,20}(?:跑|执行|运行|提交|部署|推送|打包|构建|看|读|检查|打开|build|test|push|commit|deploy|read|check|open)/i.test(t)) return 'feedback'
   // 「必须把 X 写进 Y」「发布前必须把版本号改掉」：`把 / 将` 引出一个**宾语**，后面的动作
   // 作用在它身上 —— 这是操作序列，不是「该怎么答」。早先只认固定动作词表，于是这类全判成
   // 偏好而拿到永久保质期。注意不能吞掉「必须用中文回复」：那句说的是怎么答，不是去做什么。
-  if (/(?:必须|务必|一定要).{0,16}[把将].{1,24}(?:写|改|放|加|删|移|换|填|设|写进|改成|改成)/.test(t)) return 'procedure'
+  if (/(?:必须|务必|一定要).{0,16}[把将].{1,24}(?:写|改|放|加|删|移|换|填|设|写进|改成|改成)/.test(t)) return 'feedback'
   // 「这个字段必须是字符串」「版本号必须是三段」：`必须` 后面跟**系动词**（是 / 为 / 有 / 由）
   // 再跟一个名词或类型，讲的是代码本身的性质，不是「该怎么答」也不是「去执行什么」。
   // 缺这一条时它们落到下面的偏好分支（那里把 `必须` 当约束词），拿到不过期的保质期 ——
@@ -356,18 +355,18 @@ export function inferKind(text: string): AutoKind {
   // 缺这几个词时它们落到下面的偏好分支（`必须` 被当约束词），拿到不过期 —— 而项目一改
   // 就不成立。它们没有动作序列（不满足上面的 procedure 判据），所以只能在这里接。
   if (/(?:必须|务必|一定要)(?:是|为|有|由|保持|等于|包含|支持|属于|唯一|一致|相同|不同|非空|为空|存在|有效|保留|加锁|不变|锁住|幂等|串行|兼容)[^。；;]{0,24}$/u.test(t)
-    && !/(?:跑|执行|运行|提交|部署|推送|打包|构建|检查|build|test|push|commit|deploy)/i.test(t)) return 'fact'
+    && !/(?:跑|执行|运行|提交|部署|推送|打包|构建|检查|build|test|push|commit|deploy)/i.test(t)) return 'project'
   // 否定形式同理：「这个字段不能为空」「lib 目录禁止手改」讲的是这条代码 / 这份目录的性质。
   // `不能 / 禁止` 后面跟**系动词或状态词**时按事实算；跟动作词（「禁止提交 lib 目录」）
   // 仍是行为约束，留给下面的偏好分支。两者都会过期，区别只在 30 天还是永不过期。
   if (/(?:不能|不可|禁止|不允许)(?:是|为|有|被|包含|含有|为空|为空值|重复|并存|手改|手动改)[^。；;]{0,20}$/u.test(t)
-    && !/(?:跑|执行|运行|提交|部署|推送|打包|构建|检查|提交|build|test|push|commit|deploy)/i.test(t)) return 'fact'
+    && !/(?:跑|执行|运行|提交|部署|推送|打包|构建|检查|提交|build|test|push|commit|deploy)/i.test(t)) return 'project'
   // 「这个接口不能并发调用」「这个库不能在浏览器里跑」：`这个 / 该` + 代码构件作主语时，
   // `不能` 讲的是**技术能力**（做不到），不是「不许这样做」。裸 `不能改 lib 目录` 没有主语，
   // 仍是行为约束 —— 两者都会过期，区别只在 30 天还是永不过期。
   // 主语可能是「上次的接口」「之前的配置」这类带时间指代的形态：时间词只是限定语，
   // 句子讲的仍是构件性质。缺这一支时它们落到偏好分支，拿到不过期的保质期。
-  if (/(?:这个|该|此|上次的|之前的|原来的|现有的)(?:接口|库|函数|方法|组件|方案|类|模块|配置|参数|字段|实现|服务|端点|脚本|工具)[^。；;]{0,8}(?:不能|不可|无法|改成|改成了|已改|变成了)/u.test(t)) return 'fact'
+  if (/(?:这个|该|此|上次的|之前的|原来的|现有的)(?:接口|库|函数|方法|组件|方案|类|模块|配置|参数|字段|实现|服务|端点|脚本|工具)[^。；;]{0,8}(?:不能|不可|无法|改成|改成了|已改|变成了)/u.test(t)) return 'project'
   // `correction` 只在「纠正已发生的事」时成立：指向你刚才做错的动作，或明说「别再 / 以后不要」。
   //
   // ⚠️ 这里的判据与 `blamesYou` 是同一条防线，都要求「指向**对话里发生的事**」。
@@ -394,11 +393,11 @@ export function inferKind(text: string): AutoKind {
   // 但那个动作只可能是这个 agent 做的。缺这一条时它被判成 `fact`（30 天后过期），
   // 于是一条纠正会在一个月后自己消失。
   const judgesPast = /刚才|刚刚|上次|之前/.test(t) && /不对|错了|有问题|不行|不该|不好/.test(t)
-  if (judgesPast) return 'correction'
+  if (judgesPast) return 'feedback'
   // 「改回来」「这不是我要的」「不对，重做」：没有时间词，但指向的仍是**已经做出来的东西** ——
   // 要求还原、或直接否定当前结果，就是在纠正。缺这一条时它们被判成 `fact`（30 天后过期），
   // 于是一条「不要这样做」的纠正会在一个月后自己消失，agent 重新犯同样的错。
-  if (/改回来|改回去|还原成|还原到|退回(?:到|原)|这不是我要|不是我想要|不是我要的|不对[，,].{0,8}(?:重做|重来|改)|重做一遍/iu.test(t)) return 'correction'
+  if (/改回来|改回去|还原成|还原到|退回(?:到|原)|这不是我要|不是我想要|不是我要的|不对[，,].{0,8}(?:重做|重来|改)|重做一遍/iu.test(t)) return 'feedback'
   // 「你总是忘记跑 lint」是纠正，但它不带约束词 —— 早先要求「指向过去」**且**「有约束词」
   // 两条都成立，于是一句明确的指责被判成 `fact`（30 天后过期）。指向「你」的过去动作本身
   // 就够判纠正了：那不是关于项目的事实，是在说这个 agent 做错了什么。
@@ -424,8 +423,8 @@ export function inferKind(text: string): AutoKind {
   const blameDid = /你(?:之前|上次|刚才)(?:用|选|写|改|跑|执行|加|删|动|提交)的/i.test(t)
   const blamesYou = blameVerb || blameMissed || blameAlways || blameDid
     || /\b(?:you (?:just|again|always|keep|forgot|missed)|instead of|stop doing)\b/i.test(t)
-  if (blamesYou) return 'correction'
-  if (correctsPrior && /不要|别|禁止|不能|必须|一律|绝(?:不|对)|never\b|do not\b|don't\b|must not\b/i.test(t)) return 'correction'
+  if (blamesYou) return 'feedback'
+  if (correctsPrior && /不要|别|禁止|不能|必须|一律|绝(?:不|对)|never\b|do not\b|don't\b|must not\b/i.test(t)) return 'feedback'
   // 回复风格：`回答 / 回复 / 输出 / 说话 / 语气 / 措辞` + 一个形容词或要求 —— 说的是
   // 「该怎么答」。早先只认「不要 / 必须 / 偏好」这类显式约束词，于是「回答要简洁」
   // 「回复要详细」「语气正式一点」全被判成 `fact`（30 天后过期），而它们是最基础、
@@ -434,7 +433,7 @@ export function inferKind(text: string): AutoKind {
   // 「输出行为词 + 短距离内出现风格形容词 / 程度词」，不再要求必须有个「要」。
   // 这些词既可作动词也可作名词：「回复队列的实现用 Redis」讲的是队列，不是「该怎么回复」。
   // 要求风格词出现在**输出行为词之后 12 字内**，把技术名词组合排除在外。
-  if (/(?:回答|回复|输出|答复|响应|说话|语气|措辞|表述|表达|文案|答案)[^。；;]{0,12}(?:简洁|简短|简单|详细|具体|完整|直接|正式|随意|口语|啰嗦|废话|一点|些)/.test(t)) return 'preference'
+  if (/(?:回答|回复|输出|答复|响应|说话|语气|措辞|表述|表达|文案|答案)[^。；;]{0,12}(?:简洁|简短|简单|详细|具体|完整|直接|正式|随意|口语|啰嗦|废话|一点|些)/.test(t)) return 'user'
   // 代码风格：`注释 / 缩进 / 命名 / 格式 / 风格` 这类**风格对象** + 一个取值或形容词，
   // 说的是「代码该怎么写」，与「该怎么答」同类 —— 都不该过期。
   // 早先只认输出行为词，于是「保持中文注释」「缩进保持 2 空格」被判成 `fact`（30 天后过期），
@@ -443,26 +442,26 @@ export function inferKind(text: string): AutoKind {
   // 判据要求风格对象与取值 / 风格词同现，把「配置保持在 config 目录」这类位置陈述排除在外。
   const styleObject = /注释|缩进|命名|格式|风格|排版|换行|引号|分号|空格|大小写|文件名|变量名|函数名/u.test(t)
   const styleValue = /中文|英文|小写|大写|驼峰|camel|snake|kebab|2 空格|4 空格|两个空格|四个空格|tab|prettier|eslint|统一|一致|保持/u.test(t)
-  if (styleObject && styleValue && !/(?:配置文件|配置项|目录|路径|这个值|该值)[^。；;]{0,6}(?:保持|放在|位于)/u.test(t)) return 'preference'
+  if (styleObject && styleValue && !/(?:配置文件|配置项|目录|路径|这个值|该值)[^。；;]{0,6}(?:保持|放在|位于)/u.test(t)) return 'user'
   // 产出物 + `要 / 别 / 写` + 形容词：「错误信息要具体」「日志别太啰嗦」「提交信息写清楚」——
   // 说的是产出该长什么样，与「该怎么答」同类，不该过期。
   // 要求形容词而非具体取值：`错误码要是 400`「日志写在 logs 目录」是陈述，仍按事实算。
-  if (/(?:错误信息|日志|回复|测试|提交信息|PR|描述|文档|注释|命名|文案|提示|报错)[^。；;]{0,8}(?:要|别|写|保持|用)[^。；;]{0,8}(?:具体|详细|清楚|简洁|简短|简短|啰嗦|长|短|清晰|完整|覆盖|规范|一致)/u.test(t)) return 'preference'
+  if (/(?:错误信息|日志|回复|测试|提交信息|PR|描述|文档|注释|命名|文案|提示|报错)[^。；;]{0,8}(?:要|别|写|保持|用)[^。；;]{0,8}(?:具体|详细|清楚|简洁|简短|简短|啰嗦|长|短|清晰|完整|覆盖|规范|一致)/u.test(t)) return 'user'
   // 偏好：说的是「该怎么答 / 用什么」，不是某个可复用的操作序列。
   // `别` 只算祈使用法：单字匹配会把「级别 / 类别 / 区别 / 分别 / 性别 / 派别 / 另一个」
   // 这些名词里的 `别` 一起吞掉，于是「日志级别是 info」这种配置事实拿到不过期的保质期。
   // 判据两条：前面不能是名词构词成分（级 / 类 / 区 / 分 / 性 / 派 / 特 / 个），
   // 且后面要紧跟动作词（加 / 用 / 动 / 改 / 写 / 跑…）或「再 / 人」，才算「别这样做」。
-  if (/不要|禁止|不能|必须|一律|绝(?:不|对)|(?<![级类区性派特个分])别(?=[再人加用改动写跑删提推装放看读查试问我])|never\b|do not\b|don't\b|must not\b/i.test(t)) return 'preference'
-  if (/偏好|喜欢|倾向|习惯|统一|一律|prefer\b|always\b/i.test(t)) return 'preference'
+  if (/不要|禁止|不能|必须|一律|绝(?:不|对)|(?<![级类区性派特个分])别(?=[再人加用改动写跑删提推装放看读查试问我])|never\b|do not\b|don't\b|must not\b/i.test(t)) return 'user'
+  if (/偏好|喜欢|倾向|习惯|统一|一律|prefer\b|always\b/i.test(t)) return 'user'
   // `用` 是动词还是别的成分，看**后面跟什么**：
   //   · `用户 / 用途 / 用于` 是名词或介词 —— 早先单字匹配把「用户叫 ouli」判成了偏好；
   //   · `用的 / 用了 / 用过` 是**过去式的动词**，整句在陈述一件事（「之前用的那个库已经废弃
   //     了」），不是「请用某个东西」的偏好；
   //   · `用 pnpm` / `用中文` 才是「用某个东西」。
-  if (/用(?![户途于的了过])/u.test(t)) return 'preference'
-  if (/\buse\b|\bprefer\b/i.test(t)) return 'preference'
-  return 'fact'
+  if (/用(?![户途于的了过])/u.test(t)) return 'user'
+  if (/\buse\b|\bprefer\b/i.test(t)) return 'user'
+  return 'project'
 }
 
 /** key 缺省时从正文派生：取前 3 个词的 slug（同 key 的机会小，靠相似度兜）。 */
@@ -784,12 +783,19 @@ export function runGates(input: GateInput, ctx: GateContext): GateOutcome {
   if (pre.length > 0) return rejectMany(pre)
 
   // ── 门 5：范围（路由）──
-  const kind = input.kind && AUTO_KINDS.includes(input.kind) ? input.kind : inferKind(rawText)
+  const kind = normalizeMemoryType(input.kind) ?? inferKind(rawText)
   const key = (input.key ?? '').trim() !== '' ? String(input.key).trim() : deriveKey(rawText)
+  // 引句核对提前到这里算：路由升全局层与后面的证据门必须用**同一次核对结果**，
+  // 否则「给了一句编造的 quote」会因 `source` 初值是 `user_explicit` 而被路由当成有原话依据。
+  const quoteCheck = quote !== ''
+    ? (ctx.sessionId ? checkQuote(ctx.sessionId, quote) : { ok: false as const, reason: 'no-cache' as const })
+    : null
+  const verbatimQuote = quoteCheck?.ok === true
+  const durableEnough = !ambiguousDurability && durability !== 'transient'
   const routedBy = routeLayer({
     text: rawText,
-    // 有核对过的原话依据才可能升全局层：没有依据的推断只属于当前项目。
-    quoted: quote !== '' && source !== 'model_inference',
+    // 只有核对通过的逐字原话才可能升全局层；模型推断只属于当前项目。
+    quoted: verbatimQuote,
     allowed: ctx.allowed,
     ...(ctx.workspaceHash !== undefined ? { workspaceHash: ctx.workspaceHash } : {}),
     ...(ctx.scene !== undefined ? { scene: ctx.scene } : {}),
@@ -828,15 +834,13 @@ export function runGates(input: GateInput, ctx: GateContext): GateOutcome {
   // 用户看过这条原文点了同意，那本身就是一份比推断强得多的证据。
   const approved = input.approved === true
   /**
-   * 自动确认：agent 已获授权，不再弹卡。
+   * 原话免确认：只有逐字核对通过且表述长期明确的规则才免弹卡直接生效。
    *
-   * 与 `approved` 一样能清掉待确认理由，但**不冒充用户看过原文** —— 证据来源不会升成
-   * `user_approved`。唯一不能越过的是用户手写记忆冲突：那条永远等用户裁决。
-   *
-   * 它也只免掉「弹卡」，不免层校验：落到全局层仍要有逐字引句，且仍受两个层开关的
-   * `allowed` 约束。用户打开这个开关，就是把「选层」这件事也授权给了 agent。
+   * 模型自己的推断、核对不上的引句、后台压缩复习的转述，即使调用方传了 `autoActive`
+   * 也不能跳过待确认 —— 未经任何人过目就进入之后每次对话的上下文，正是自主记忆
+   * 「爱记无关紧要东西」的根因。它同样不能把证据升成 `user_approved`。
    */
-  const autoActive = input.autoActive === true
+  const autoActive = input.autoActive === true && verbatimQuote && durableEnough
   const decided = approved || autoActive
   const evidence: EvidenceRef[] = []
   const nowIso = new Date().toISOString()
@@ -844,7 +848,6 @@ export function runGates(input: GateInput, ctx: GateContext): GateOutcome {
   let reviewCode: ReviewCode | undefined
   /** 第一条理由胜出；`user-conflict` 是唯一会覆盖已有理由的（用户手写记忆永远优先）。 */
   const setReview = (code: ReviewCode, text: string): void => {
-    // 自动确认下由 agent 承担判断；用户手写记忆冲突仍然必须由用户裁决。
     if (autoActive && code !== 'user-conflict') return
     if (reviewCode === 'user-conflict') return
     if (reviewCode === undefined || code === 'user-conflict') {
@@ -853,7 +856,7 @@ export function runGates(input: GateInput, ctx: GateContext): GateOutcome {
     }
   }
   if (quote !== '') {
-    const checked = ctx.sessionId ? checkQuote(ctx.sessionId, quote) : { ok: false as const, reason: 'no-cache' as const }
+    const checked = quoteCheck!
     if (checked.ok) {
       evidence.push({ session: ctx.sessionId ?? '', turn: 0, seq: -1, source, quote, at: nowIso })
       if (approved) {
@@ -905,23 +908,31 @@ export function runGates(input: GateInput, ctx: GateContext): GateOutcome {
     // 用户选的是「记不记、记在哪层」，不是「覆盖我手写的那条」。
     setReview('user-conflict', `与你自己写的记忆「${userConflict.id}」冲突，等你在记忆页确认`)
   } else {
-    // 合并要求**同类型**：类型决定保质期（事实 / 做法会过期，偏好 / 纠正不会），
-    // 把一条做法并进一条偏好，等于把它的复核计时凭空抹掉。旧数据可能没写 `kind`，
-    // 此时没有可丢的类型信息，按"未知不拦"处理（与 `ExistingEntry.kind` 的约定一致）。
-    const kindCompatible = (e: ExistingEntry): boolean => (typeof e.kind === 'string' && e.kind !== '' ? e.kind === kind : true)
+    // 合并要求映射后同类型：旧 `preference` 与新 `user` 是同一类，不能因为字面不同而拒绝合并。
+    const kindCompatible = (e: ExistingEntry): boolean => {
+      if (typeof e.kind !== 'string' || e.kind === '') return true
+      const ek = normalizeMemoryType(e.kind)
+      return ek === undefined || ek === kind
+    }
     const autoSame = [...ownKey, ...similar].filter((e) => e.origin === 'auto')
     const seen = new Set<string>()
     for (const e of autoSame) {
       if (seen.has(e.id)) continue
       seen.add(e.id)
-      const sameThing = sameThingText(e.text, rawText)
+      const sameSlot = e.key !== '' && e.key === key
+      // 同 slot 是同一件事的身份：只有**字面完全一致**才当作重复强化合并；
+      // 措辞变了（哪怕只换了取值，如 npm → pnpm，字面相似度 0.85）按「slot 更新」走取代
+      // 或待确认，绝不把新值塞进旧正文的别名里造成正文与别名自相矛盾。
+      // 不同 slot 才用相似度去重（跨 slot 的同一件事）。
+      const sameThing = sameSlot ? normalizeText(e.text) === normalizeText(rawText) : sameThingText(e.text, rawText)
       // 批准后层是用户选的：跨层目标不合并，改为取代 —— 否则用户选了工作区，
       // 这条却被并进全局那条，选择等于没生效。
       // 停用的条目也不能当合并目标：并进去仍是停用，新说法等于没记下来。
       if (sameThing && kindCompatible(e) && e.enabled !== false && mergeableStatus(e.status) && (!decided || e.layer === layer)) {
         mergeInto = e.id
-      } else if (e.status === 'candidate') {
-        // 候选之间同 key 不同说法：直接取代旧的，收件箱里只留最新说法。
+      } else if (e.status === 'candidate' && (!sameSlot || kindCompatible(e))) {
+        // 候选之间同 slot 不同说法（或高度同义但换了 slot）：直接取代旧的，收件箱里只留最新说法。
+        // 观察会话数会在 write.ts 里从被取代候选继承，不会因为换了措辞丢掉跨会话复现计数。
         supersedes.push(e.id)
       } else if (injectableStatus(e.status) && e.enabled !== false) {
         // 已经**停用**（`enabled === false`）的旧说法不替换：它没在注入，不构成"两条矛盾的
@@ -978,12 +989,8 @@ export function runGates(input: GateInput, ctx: GateContext): GateOutcome {
     notes.push('表述有歧义（一次性 vs 长期），先按候选保存')
   }
   if (degraded) notes.push(DEGRADE_NOTE[degraded])
-  if (kind === 'procedure' && !decided) {
-    // 做法类记忆影响"怎么做"，确认时更该让用户看一眼；卡片批准本身就是那一眼。
-    setReview('procedure', '做法类记忆先按候选保存，确认后再启用')
-  }
 
-  // 有理由就不生效：卡片批准或自动确认授权，且一条待确认理由都不剩时才 active。
+  // 有理由就不生效：卡片批准或原话免确认授权，且一条待确认理由都不剩时才 active。
   const status: 'active' | 'candidate' = decided && review === undefined ? 'active' : 'candidate'
   const note = notes.length > 0 ? notes.join('；') : undefined
   return {
@@ -1007,6 +1014,7 @@ export function runGates(input: GateInput, ctx: GateContext): GateOutcome {
     status,
     tier,
     approved,
+    verbatimQuote,
     ...(autoActive ? { autoActive: true } : {}),
     ...(degraded !== undefined ? { degraded } : {}),
     ...(review !== undefined ? { pendingReason: review } : {}),

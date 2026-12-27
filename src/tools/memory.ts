@@ -23,6 +23,7 @@
 import { GLOBAL_SCENE, MAX_GROUP_SEGMENT_LENGTH, SHARED_GROUP } from '../memories/constants.js'
 import { MAX_AUTO_TEXT_WIDTH, MAX_AUTO_TITLE_WIDTH } from '../evolution/write.js'
 import { textContains } from '../evolution/gates.js'
+import { normalizeMemoryType } from '../evolution/types.js'
 import { textWidthOf, truncateToWidth } from '../text-width.js'
 import type { ScopeAskRequest, ScopeChoice, ScopeLayer } from '../evolution/scope-card.js'
 import { LIST_LIMIT_MAX, effectiveScope, existingNote, globalActionNote, globalUnchangedNote, isolationOffNote, listLimit, moreNotShown, scopeOnlyNote, scopeSessionDesc, sessionScopeOf, text, toolOrNeutral, type ToolDomainDeps } from './deps.js'
@@ -297,14 +298,12 @@ export function buildMemoryTools(deps: MemoryToolDeps): MemoryToolsHandle {
         lines.push('- ' + noteRefOf(String(e.id)) + ' · ' + String(e.status || 'active') +
           (e.key && String(e.key) !== String(e.id).slice(String(e.id).lastIndexOf('/') + 1) ? ' · slot ' + String(e.key) : '') +
           (e.title ? ' · ' + String(e.title) : '') +
-          // 类型决定保质期，也是「这条是做法还是偏好」的唯一机器可读标记：
-          // 模型要靠它决定该不该照着做、值不值得 `memory_manager_get` 读全文。
-          // `evolution-list` 一直在返回 `kind`，这里此前没读。
+          // 四类类型是「这条记忆怎么用」的机器可读标记：user=用户画像/偏好、feedback=协作规则、
+          // project=项目背景、reference=外部入口。
           (e.kind ? ' · ' + String(e.kind) : '') +
           ' · ' + String(e.tier || 'inferred') +
           ' · ' + (e.injects ? 'injects' : 'not injected') +
           (e.pendingReason ? ' · pending: ' + String(e.pendingReason) : '') +
-          (e.reviewDue ? ' · review due: ' + String(e.reviewDue) : '') +
           (e.oneLine ? ' — ' + String(e.oneLine) : ''))
       }
     }
@@ -481,10 +480,10 @@ export function buildMemoryTools(deps: MemoryToolDeps): MemoryToolsHandle {
 
   register(defineTool({
     name: 'memory_manager_get',
-    description: 'Look up user-written memories and agent notes. No id → catalog (what exists and what injects); `id` → full body; `query` → filtered catalog with snippets. Agent note ids start with `note:`. Use this for ids and for entries not already in your context. Does not modify any memory; reading an agent note does count as a use, which keeps a note that is actually needed from aging out.',
+    description: 'Look up user-written memories and agent notes. No id → catalog (what exists and what injects); `id` → full body; `query` → filtered catalog with snippets. Agent note ids start with `note:`; a note\'s slot (its stable topic key) also works as `id`. The learned-notes lines injected in your context are only an index — use this tool to read the full note when a line is relevant. Use this for ids and for entries not already in your context. Does not modify any memory; reading an agent note does count as a use.',
     parameters: {
-      id: { type: 'string', description: 'Read one entry: a user memory id (<scene>/<name>) or an agent note id (note:...).' },
-      query: { type: 'string', description: 'Filter the catalog by words in id, scene, tags, body or type; every word must match (case-insensitive). For agent notes the type is one of preference / fact / correction / procedure, so `query: "procedure"` lists the repeatable ones.' },
+      id: { type: 'string', description: 'Read one entry: a user memory id (<scene>/<name>), an agent note id (note:...), or an agent note slot name.' },
+      query: { type: 'string', description: 'Filter the catalog by words in id, scene, tags, body or type; every word must match (case-insensitive). For agent notes the type is one of user / feedback / project / reference.' },
       kind: { type: 'string', enum: ['memory', 'note'], description: 'Limit the catalog to user-written memories or agent notes.' },
       scene: { type: 'string', description: 'Only user memories in this scene; `global` is the always-on scene.' },
       all: { type: 'boolean', description: 'Catalog only: include entries that are off, in an inactive scene, or archived (default false). Search always covers everything.' },
@@ -921,29 +920,34 @@ export function buildMemoryTools(deps: MemoryToolDeps): MemoryToolsHandle {
   //
   // 与用户记忆分开的另一点是**对象**：笔记是一句话、按层（global / workspace）走；
   // 用户记忆是多段、按场景走。读取统一走 `memory_manager_get`，这里只保留写入与删除。
-  // 弹卡策略：自动确认关 → 每次都问；开 → 不弹卡，由 agent 决定。生效判断在 gates 的 `autoActive`。
+  // 弹卡策略：原话免确认关 → 每次都问；开 → 逐字原话且长期规则不弹卡直接生效，
+  // 模型推断落候选观察池（不进上下文）。生效判断在 gates 的 `autoActive`。
   if (!deps.evolutionOps || !deps.autoLearnEnabled) return { refreshNoteSchema() {} }
   const noteOps = deps.evolutionOps
 
   const noteToolDef = defineTool({
     name: PROACTIVE_MEMORY_TOOL,
-    description: 'Agent notes (autonomous memory) — one-line notes YOU decided are worth keeping across conversations: a preference, a fact, a correction of your behaviour, or a repeatable procedure. Use this for your own judgement; when the user explicitly asks you to remember something, use memory_manager_remember instead (that is their asset, this is your cache).\n\nWrite it in one call and move on. If a call is refused, the reply names every problem at once — fix them in one retry, or drop the note and get back to the task. Do not reword the same idea repeatedly: a note that keeps failing is one the user did not need.\n\nRecord what will still hold in a different conversation, and nothing else:\n- A one-off ("this time", "for now", "next step") is not a note.\n- Something re-derivable from the code or config (dependency versions, file lists, config values) is not a note — read the file instead.\n- Say the thing itself, in words. Fragments, markup, and pure punctuation are refused.\n\nlearn: `title` (2-8 words) + `text` (<=1200 Chinese chars / 2400 letters; 1-2 clear sentences, or follow the style line in the learned-notes section); `kind` — preference / fact / correction / procedure (it sets the review interval: fact and procedure are re-checked after 30 days, preference and correction never expire, so a procedure filed as a correction stays forever); pass `slot` (a stable name) when you may update or forget it later; pass `quote` (their exact words) when you are recording something the user actually said — it is checked verbatim against this conversation, and if it does not match the note is still saved but with weaker evidence, so quote exactly when you can.\n\nEvery note shows the user a card unless they turned auto-confirm on. Check for an existing note on the same thing first (the memory read tool with kind=note lists them) — two notes saying the same thing in different words are both injected into every later conversation, and the duplicate check compares wording, not meaning. forget: `note` = id (note:...), slot, title, or the first line as it was injected. Inspect notes with the memory read tool.',
+    description: 'Agent notes (autonomous memory) — short long-term notes YOU decided are worth keeping across conversations. Use this for your own judgement; when the user explicitly asks you to remember something, use memory_manager_remember instead (that is their asset, this is their cache).\n\nWrite it in one call and move on. If a call is refused, the reply names every problem at once — fix them in one retry, or drop the note and get back to the task. Do not reword the same idea repeatedly: a note that keeps failing is one the user did not need.\n\nRecord ONLY what will still help in a different conversation weeks from now:\n- A one-off ("this time", "for now", "next step"), task progress, bug fixes, or debugging steps are not notes.\n- Anything re-derivable from the code, config, or git history (dependency versions, file lists, architecture, config values) is not a note — read the file instead.\n- Say the thing itself, in words. Fragments, markup, and pure punctuation are refused.\n- Only the injected index lines are always in context; the full note is read on demand with the memory read tool.\n\nlearn: `title` (2-8 words) + `text` (<=1200 Chinese chars / 2400 letters; 1-2 clear sentences, conclusion first, or follow the style line in the learned-notes section); `type` — one of user (who the user is, their preferences and working style) / feedback (a reusable collaboration rule or confirmed correction) / project (project context or decision rationale that code and git cannot explain) / reference (a durable external pointer such as a dashboard or doc URL); pass `slot` (a short stable kebab-case topic key, e.g. "reply-language" — learning again with the same slot reinforces or updates that one note instead of creating a duplicate); pass `quote` (their exact words) when recording something the user actually said — it is checked verbatim against this conversation, and only a matching quote can auto-activate without a card when the user enabled that.\n\nWithout verbatim user words a note goes to the pending pool (not injected) until the user confirms it or it recurs across conversations; notes that never recur are cleaned up automatically. forget: `note` = id (note:...), slot, title, or the first line as it was injected. Inspect notes with the memory read tool.',
     parameters: {
       action: { type: 'string', enum: ['learn', 'forget'], required: true, description: 'learn or forget.' },
       // ── learn ──
       title: { type: 'string', description: 'learn: a short name for the row (2-8 words, <=50 Chinese chars / 100 letters), in the user\'s language.' },
       text: { type: 'string', description: 'learn: the note itself (<=1200 Chinese chars / 2400 letters), in the user\'s language; by default 1-2 clear sentences, conclusion first, key reason only when it matters. Follow the style shown in the learned-notes section when present. `note` is accepted as an alias.' },
-      quote: { type: 'string', description: 'learn: the user\'s exact words, copied verbatim, when you are recording something they said. Checked against this conversation; a quote that does not match does not fail the call — the note is kept with weaker evidence. Omit it for your own inferences.' },
-      slot: { type: 'string', description: 'learn: optional stable slot name; learning again with the same slot merges when it says the same thing, and replaces the old note when it conflicts.' },
+      quote: { type: 'string', description: 'learn: the user\'s exact words, copied verbatim, when you are recording something they said. Checked against this conversation; a quote that does not match does not fail the call — the note is kept as an unconfirmed candidate. Omit it for your own inferences.' },
+      slot: { type: 'string', description: 'learn: stable kebab-case topic key (e.g. "reply-language", "commit-style"). Always pass it: the same slot is treated as the same memory and updates/reinforces it instead of creating near-duplicates.' },
       boundary: { type: 'string', description: 'learn: optional; when it may not hold.' },
-      ttlDays: { type: 'number', description: 'learn: optional; re-check after N days.' },
-      // `kind` 决定保质期（事实 / 做法 30 天后提醒复核，偏好 / 纠正不过期）。不给时由
-      // `inferKind` 按措辞猜，而它只能看字面 —— 「必须 / 不要」这类约束词会把做法误判成
-      // 纠正，于是一条会过期的做法被永久固化。模型知道这句话是什么，就让它自己说。
+      // 兼容旧参数：长期记忆不再有保质期，`ttlDays` 忽略不报错。
+      ttlDays: { type: 'number', description: 'learn: ignored (long-term notes no longer expire).' },
+      type: {
+        type: 'string',
+        enum: ['user', 'feedback', 'project', 'reference'],
+        description: 'learn: memory category — user (who the user is, preferences, style), feedback (reusable collaboration rule / confirmed correction), project (project context or decision code cannot explain), reference (durable external pointer). Omit only when unsure.',
+      },
+      // 旧名兼容：`kind` 与 `type` 等价（旧四类字面量按映射归入新四类）。
       kind: {
         type: 'string',
-        enum: ['preference', 'fact', 'correction', 'procedure'],
-        description: 'learn: how this note changes your future behaviour — preference (how to answer / which tool / which style), fact (a stable fact about the user or project), procedure (a repeatable sequence of steps), correction (the user fixing something you already did). Omit only when unsure.',
+        enum: ['user', 'feedback', 'project', 'reference', 'preference', 'fact', 'correction', 'procedure'],
+        description: 'learn: deprecated alias for `type`.',
       },
       // ── forget ──
       note: { type: 'string', description: 'forget: the note — id (note:...), slot, title, or the first line of the note as it was injected (trailing punctuation ignored; the full body is not required). learn: alias for text (the note body).' },
@@ -1030,15 +1034,18 @@ export function buildMemoryTools(deps: MemoryToolDeps): MemoryToolsHandle {
       if (covered !== null) {
         return 'Already covered by the user memory ' + covered + ', so nothing was recorded. That memory is permanent and always injected — update it with memory_manager_remember (id=' + covered + ', content=...) if the wording needs to change. Do not keep a second copy as a note.'
       }
-      // 非法 TTL 不能静默落默认值：调用方会以为"30 天后重查"生效了。
-      if (args && args.ttlDays !== undefined) {
-        const ttl = Number(args.ttlDays)
-        if (!Number.isFinite(ttl) || ttl <= 0) throw new Error('ttlDays must be a positive number of days')
-      }
+      // 长期记忆不再有保质期：旧调用传 `ttlDays` 时静默忽略，不报错也不落盘。
       const payload: any = { text }
       // 没有 `source`：证据档位由门禁按 `quote` 的逐字核对结果判定，模型无从声明。
-      for (const key of ['title', 'quote', 'boundary', 'layer', 'ttlDays', 'kind'] as const) {
+      for (const key of ['title', 'quote', 'boundary', 'layer'] as const) {
         if (args && args[key] !== undefined && args[key] !== '') payload[key] = args[key]
+      }
+      // 类型统一归一到新四类：`type` 优先，`kind` 兼容旧名（旧四类字面量按映射转换）。
+      const rawType = args && args.type !== undefined && args.type !== '' ? args.type : args && args.kind
+      if (rawType !== undefined && rawType !== '') {
+        const normType = normalizeMemoryType(rawType)
+        if (normType === undefined) throw new Error('unknown type: ' + String(rawType) + ' (expected user / feedback / project / reference)')
+        payload.kind = normType
       }
       // 只剩一层时替模型定层：schema 里没有 `layer`，路由与卡片都需要一个确定值。
       if (onlyLayer !== undefined && (args.layer === undefined || args.layer === '')) payload.layer = onlyLayer
@@ -1067,18 +1074,21 @@ export function buildMemoryTools(deps: MemoryToolDeps): MemoryToolsHandle {
       // 先只读预演：拿到「弹卡后会发生什么」（层、是否合并 / 取代、会不会直接生效）。
       const preview: any = await previewOp(payload)
       if (!preview || preview.ok === false) throw gateError(preview)
-      // 自动确认：不弹卡，模型给的层就是最终层；后台复习也走这条授权。
+      // 原话免确认（autoConfirm）：不弹卡。只有逐字核对通过且长期的原话会直接生效
+      // （`preview.autoStatus === 'active'`）；模型推断 / 核对不上的引句由门禁落候选观察池
+      // （`candidate`，不进上下文，14 天不再出现会自动清理，跨会话复现由 Dream 晋升）。
       if (preview.autoConfirm === true) {
         const r: any = await opOf(noteOps, 'evolution-learn')({ ...payload, autoActive: true })
         if (!r || r.ok === false) throw gateError(r)
-        return learnReceipt(r, 'auto', payload)
+        return learnReceipt(r, preview.autoStatus === 'active' ? 'auto' : 'auto-candidate', payload)
       }
 
       const layerProvided = payload.layer === 'global' || payload.layer === 'workspace'
       const layer: ScopeLayer = preview.layer === 'global' ? 'global' : 'workspace'
-      // 合并进一条已生效的记忆：层已经定了，结果也仍是 active，不必再问一次。
-      // 命中墓碑的例外：恢复一条删过的记忆必须由用户确认，不能走这条免卡片通道。
-      if (!preview.tombstoned && typeof preview.mergeInto === 'string' && preview.mergeInto !== '' && preview.status === 'active') {
+      // 合并进已有记忆（同义 / 同 slot 强化）：层已定，不新建条目，不必再问一次。
+      // 合并只追加证据与别名（正文不变，候选保持候选、生效保持生效），同时也是跨会话观察
+      // 计数的来源；命中墓碑的例外仍必须由用户确认。
+      if (!preview.tombstoned && typeof preview.mergeInto === 'string' && preview.mergeInto !== '') {
         const r: any = await opOf(noteOps, 'evolution-learn')(payload)
         if (!r || r.ok === false) throw new Error(String((r && r.error) || 'failed to record it'))
         return learnReceipt(r, 'none', payload)
@@ -1160,7 +1170,7 @@ function gateErrorText(r: any, fallback: string): string {
 }
 
 /** learn 回执。状态（active / pending）以 learn 的返回为准，`card` 只补充「卡片 / 自动路径那一侧发生了什么」。 */
-function learnReceipt(r: any, card: 'approved' | 'unavailable' | 'pending-conflict' | 'pending' | 'none' | 'auto', payload?: any): string {
+function learnReceipt(r: any, card: 'approved' | 'unavailable' | 'pending-conflict' | 'pending' | 'none' | 'auto' | 'auto-candidate', payload?: any): string {
   const parts = ['OK: recorded ' + noteRefOf(String(r.id))]
   // 回执要给出之后能原样引用的东西：id 与 slot 都在，模型就不必猜 title/quote 哪个是键。
   if (payload && typeof payload.key === 'string' && payload.key !== '') parts.push('slot: ' + payload.key)
@@ -1171,12 +1181,11 @@ function learnReceipt(r: any, card: 'approved' | 'unavailable' | 'pending-confli
   } else if (r.status === 'active') {
     parts.push('saved as active')
   } else {
-    parts.push('saved as pending review — not injected until the user confirms it on the Memory page')
+    parts.push('saved as pending — not injected until the user confirms it or it recurs across conversations')
   }
   if (r.merged !== true && typeof r.tier === 'string') parts.push('tier ' + r.tier)
-  // 类型要回显：它是保质期的来源（事实 / 做法 30 天后提醒复核，偏好 / 纠正不过期）。
-  // 模型没传 `kind` 时这里是 `inferKind` 按措辞猜的结果 —— 不回显，它无从知道猜成了什么。
-  if (typeof r.kind === 'string' && r.kind !== '') parts.push('kind ' + r.kind)
+  // 类型要回显：模型没传 `type` 时这里是 `inferKind` 按措辞猜的结果 —— 不回显，它无从知道猜成了什么。
+  if (typeof r.kind === 'string' && r.kind !== '') parts.push('type ' + r.kind)
   if (Array.isArray(r.supersedes) && r.supersedes.length) parts.push('replaced ' + r.supersedes.join(', '))
   if (r.note) parts.push(String(r.note))
   if (r.pendingReason) parts.push('needs review: ' + String(r.pendingReason))
@@ -1186,6 +1195,7 @@ function learnReceipt(r: any, card: 'approved' | 'unavailable' | 'pending-confli
   if (card === 'unavailable') parts.push('no interactive card was available, so it stayed pending')
   if (card === 'pending-conflict') parts.push('it conflicts with a memory the user wrote; they can resolve it on the Memory page')
   if (card === 'pending') parts.push('it stayed pending for the reason above')
+  if (card === 'auto-candidate') parts.push('no verbatim user words matched, so it stays in the pending pool (not injected)')
   // 层要说出来：用户以为"只在这个项目里"，实际它进了全局（别的项目也会出现）——
   // 这个误读比记错内容更难发现。
   const layerNote: Record<string, string> = {

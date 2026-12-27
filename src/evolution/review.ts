@@ -24,6 +24,7 @@ import type { OutboxItem, ReviewLearnedItem } from './episodes.js'
 import { MAX_AUTO_TITLE_WIDTH, type Learner } from './write.js'
 import { truncateToWidth } from '../text-width.js'
 import { normalizeNoteStyle, noteStyleGuideOf, type CustomNoteStyle, type EffectiveEvolutionConfig } from './config.js'
+import { normalizeMemoryType, type MemoryType } from './types.js'
 
 /** 一次复习最多落几条。多了就是在把摘要改写成记忆库，那不是复习。 */
 export const MAX_ITEMS_PER_REVIEW = 3
@@ -45,7 +46,7 @@ export interface ReviewItem {
   text: string
   /** 行名 / 注入行的加粗名；缺省时列表按正文首句兜底。 */
   title?: string
-  kind?: 'preference' | 'fact' | 'correction' | 'procedure'
+  kind?: MemoryType
   /**
    * 复习模型声称的用户原话。**不是证据档位**：写入管线会拿它做逐字核对，
    * 核不上降级为推断。`source` 字段已删除 —— 来源由核对结果决定。
@@ -57,7 +58,7 @@ export interface ReviewItem {
   ttlDays?: number
 }
 
-const KINDS = new Set(['preference', 'fact', 'correction', 'procedure'])
+const KINDS = new Set<string>(['preference', 'fact', 'correction', 'procedure', 'user', 'feedback', 'project', 'reference'])
 const LAYERS = new Set(['global', 'workspace', 'scene', 'session'])
 
 /**
@@ -107,7 +108,7 @@ export function parseReviewItems(raw: unknown): ReviewItem[] {
     const item: ReviewItem = { text }
     const title = typeof r.title === 'string' ? truncateToWidth(r.title.trim(), MAX_AUTO_TITLE_WIDTH) : ''
     if (title !== '') item.title = title
-    if (typeof r.kind === 'string' && KINDS.has(r.kind)) item.kind = r.kind as ReviewItem['kind']
+    if (typeof r.kind === 'string' && KINDS.has(r.kind)) item.kind = normalizeMemoryType(r.kind)
     if (typeof r.quote === 'string' && r.quote.trim() !== '') item.quote = r.quote.trim().slice(0, 2000)
     if (typeof r.key === 'string' && r.key.trim() !== '') item.key = r.key.trim().slice(0, 80)
     if (typeof r.boundary === 'string' && r.boundary.trim() !== '') item.boundary = r.boundary.trim().slice(0, 500)
@@ -163,36 +164,38 @@ export function buildReviewPrompt(episode: Episode, catalogLines: string[]): str
  * 对话都会注入。不点名这件事，模型会照着 checkpoint 里的说法再写一条几乎一样的笔记
  * （真实数据：「gh cli已经登录」被重学成「GitHub CLI 已登录」）。
  */
+const KIND_GUIDE = [
+  '`kind` is the memory category — pick by what the note is:',
+  '- `user` — durable facts or preferences about the user (role, expertise, language, working style).',
+  '- `feedback` — a reusable rule for how you should collaborate (a correction the user confirmed, a do/don\'t rule, a repeatable workflow constraint).',
+  '- `project` — non-obvious project context or decision rationale that CANNOT be derived by reading the code or git log (why a constraint exists, an external deadline or stakeholder requirement).',
+  '- `reference` — a durable external pointer (a fixed dashboard URL, runbook location, canonical doc link), never a temporary local file path.',
+].join('\n')
+
 const CHECKPOINT_FILTER = [
   'The input is a host-compiled conversation checkpoint meant for resuming the current task, not for long-term memory.',
-  'Keep ONLY what will still be true in a different conversation: user preferences, corrections of your behaviour, durable constraints, project facts that cannot be read from the code, and repeatable procedures.',
-  'DISCARD everything task-local: Current Work, Next Step, Pending Jobs, Files and Code, Errors and Fixes, file paths, commands, error strings, dependency versions, and one-off instructions.',
-  'The checkpoint is a paraphrase, not the user\'s words: never invent a `quote`. Leave it out entirely.',
-  'The list at the end of the user message holds what is ALREADY in every conversation (the user\'s own memories and their global instructions, not just earlier notes). Do not restate any of it in other words — only add what that list does not already say. Saying the same thing with different wording is still a duplicate: the write path compares wording, not meaning, so it will not catch it for you.',
+  'Be extremely selective: most checkpoints contain ZERO durable long-term memories. Returning {"memories":[]} is the normal, preferred result.',
+  'Keep ONLY facts that will still matter in a different, unrelated conversation weeks from now: who the user is, a lasting collaboration preference they explicitly stated, or a project constraint/decision that code and git cannot explain.',
+  'DISCARD all task state and one-off work: Current Work, Next Step, Pending Jobs, what you just implemented or fixed, bugs found, error messages, debugging steps, files touched, branch names, file paths, commands run, test results, dependency versions, and anything about "this task".',
+  'Never record code structure, architecture summaries, or fixes — the next conversation can read the code and git history.',
+  'The checkpoint is a paraphrase written by a model, NOT the user\'s words: never invent a `quote`. Leave `quote` out entirely.',
+  'The list at the end of the user message holds what is ALREADY in every conversation (the user\'s own memories and global instructions, plus existing notes). Do not restate any of it in other words.',
+  'Every item needs a stable `key` (short kebab-case topic slot, e.g. "reply-language", "commit-style") so future sessions can reinforce or update the same slot.',
 ].join(' ')
 
-/** 旧版按轮次复习的提示：那份 episode 里是用户逐字原话，可以要求引句核对。 */
+/** 按轮次复习的提示（兼容旧队列数据）：同样只收四类长期记忆。 */
 const TURN_SYSTEM_PROMPT = [
-  'You extract durable memories from one finished conversation turn.',
-  'Record only what will still matter in a different conversation: a stated preference, a correction of your behaviour, a project fact that cannot be read from the code, or a repeatable procedure.',
-  'Do NOT record: one-off instructions ("this time", "for now"), anything derivable from package.json / config / git, or your own reasoning.',
-  'For every item, `quote` must be an exact substring of what the user said in this turn. Do not paraphrase it.',
+  'You extract durable long-term memories from one finished conversation turn. Most turns contain nothing worth keeping — returning an empty list is the right answer whenever in doubt.',
+  'Record only what will still help in a different conversation weeks from now. Never record task progress, bug fixes, file paths, commands, code facts, or one-off instructions.',
+  'For every item, `quote` must be an exact substring of what the user said in this turn. Omit `quote` if the item is your own inference.',
   '`layer`: "global" only when it applies to every project or to the user personally; otherwise "workspace". Always pass it.',
   'Write every `text` in the user\'s language.',
   'Give every item a short `title` (2-8 words) in the user\'s language; it becomes the row name.',
-  'At most 3 items. When in doubt, return fewer — a wrong memory is injected into every later conversation.',
-  'The list at the end holds what is already in every conversation. Do not restate it in other words: the write path compares wording, not meaning, so a paraphrase will not be caught as a duplicate.',
-  // 与压缩那条**同一套判据**：两条路径都要求输出 `kind`，只给其中一条判据等于让另一条按字面猜。
-  // `kind` 决定保质期（见 `ttlDaysOf`）：`fact` / `procedure` 30 天后提醒复核，
-  // `preference` / `correction` 不过期。猜错方向的代价不对称 —— 做法被判成偏好会永久驻留，
-  // 纠正被判成事实会在一个月后自己消失。
-  '`kind` decides how long the note lives, so pick by what the sentence IS:',
-  '- `preference` — how you should behave or answer (tone, format, language, what to avoid).',
-  '- `correction` — the user fixing a mistake you already made; it names no reusable method.',
-  '- `fact` — something true about this project or machine that cannot be read from the code.',
-  '- `procedure` — a repeatable way of doing something ("when X, do Y first").',
-  'If it tells you how to act in a future situation, it is `procedure`, not `correction`.',
-  'Output strict JSON: {"memories":[{"title":"Reply style","text":"the note","kind":"preference|fact|correction|procedure","quote":"exact user words","key":"kebab-case-slot","layer":"workspace","boundary":"when it might not hold"}]}',
+  'Give every item a stable `key` (kebab-case slot) identifying the topic.',
+  'At most 3 items.',
+  'The list at the end holds what is already in every conversation. Do not restate it in other words.',
+  KIND_GUIDE,
+  'Output strict JSON: {"memories":[{"title":"Reply style","text":"the note","kind":"user|feedback|project|reference","quote":"exact user words","key":"kebab-case-slot","layer":"workspace","boundary":"when it might not hold"}]}',
 ].join('\n')
 
 /** 系统提示按 episode 来源分叉：压缩那份必须明确排除任务态章节。 */
@@ -211,18 +214,9 @@ export function reviewSystemPromptFor(episode: Episode, cfg: {
     ? CHECKPOINT_FILTER + '\n' + [
       '`layer`: "global" only when it applies to every project or to the user personally; otherwise "workspace". Always pass it.',
       'Write every `text` in the user\'s language. Give every item a short `title` (2-8 words).',
-      'At most 3 items. When in doubt, return fewer — a wrong memory is injected into every later conversation.',
-      // `kind` 决定保质期（见 `ttlDaysOf`）：`fact` / `procedure` 30 天后提醒复核，
-      // `preference` / `correction` 不过期。不给判据时模型会按字面猜 —— 真实数据里
-      // 「必须重开子代理时先把结论写成简报」被标成 `correction`，于是一条会过期的做法
-      // 永久留在每次对话的上下文里。这里只说四者的分界，不重复上面已说的取舍。
-      '`kind` decides how long the note lives, so pick by what the sentence IS:',
-      '- `preference` — how you should behave or answer (tone, format, language, what to avoid).',
-      '- `correction` — the user fixing a mistake you already made; it names no reusable method.',
-      '- `fact` — something true about this project or machine that cannot be read from the code.',
-      '- `procedure` — a repeatable way of doing something ("when X, do Y first").',
-      'If it tells you how to act in a future situation, it is `procedure`, not `correction`.',
-      'Output strict JSON: {"memories":[{"title":"Reply style","text":"the note","kind":"preference|fact|correction|procedure","key":"kebab-case-slot","layer":"workspace","boundary":"when it might not hold"}]}',
+      'At most 3 items.',
+      KIND_GUIDE,
+      'Output strict JSON: {"memories":[{"title":"Reply style","text":"the note","kind":"user|feedback|project|reference","key":"kebab-case-slot","layer":"workspace","boundary":"when it might not hold"}]}',
     ].join('\n')
     : TURN_SYSTEM_PROMPT
   return guide === '' ? base : base + '\nWrite every `text` field in this style: ' + guide
@@ -540,14 +534,9 @@ export function createReviewer(deps: ReviewDeps): {
               ...(item.layer !== undefined ? { layer: item.layer } : {}),
               ...(item.boundary !== undefined ? { boundary: item.boundary } : {}),
               ...(item.ttlDays !== undefined ? { ttlDays: item.ttlDays } : {}),
-              // 后台没有人可弹卡，所以「要不要直接生效」跟随用户自己的授权：
-              // `autoConfirm` 开着 = 用户已同意由 agent 决定，直接落 active；
-              // 关着（默认）= 落候选，在记忆页逐条确认。
-              //
-              // 这里**不能恒为 true**：复习的输入是另一个模型写的转述，未经任何人过目就进入
-              // 之后每一次对话的上下文，与「没卡片时仍待确认」的承诺直接冲突。两种情况都
-              // 越不过用户手写记忆的冲突（门禁里 `user-conflict` 永远等用户裁决）。
-              ...(cfg.autoConfirm === true ? { autoActive: true } : {}),
+              // 后台复习的输入是模型写的 checkpoint 转述（或非当前热缓存里的片段），没有人逐字核对过：
+              // 一律落 candidate 观察池，不传 `autoActive`。跨会话复现 ≥2 次后由 Dream 晋升，
+              // 或由用户在记忆页批准。
             },
             cfg,
             {
