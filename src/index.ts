@@ -62,6 +62,8 @@ import { createEvolutionRuntime } from './evolution/runtime.js'
 import { attachColdPath } from './evolution/cold.js'
 import { createEpisodeStore } from './evolution/episodes.js'
 import { createReviewBudget, createReviewer } from './evolution/review.js'
+// 自动整理（Dream）：空闲时后台合并 / 清理 / 晋升自主记忆，替代 TTL 老化。
+import { createDreamer, shouldDreamNow, type DreamEntryInput } from './evolution/dream.js'
 // 维护扫描：TTL / 会话 GC / 配额。
 import { healthOf, runSweep, shouldSweepNow, type SweepEntry, type SweepReport } from './evolution/maintenance.js'
 // 真源状态（证据 / 计数器 / 墓碑）：读坏就停写，不静默覆盖。
@@ -69,8 +71,9 @@ import { createEvolutionState, tierOf } from './evolution/state.js'
 // 写入管线：九道门 + 六步落盘。
 import { createLearner } from './evolution/write.js'
 import type { IncrementalSnapshot } from './context-inject-contract.js'
-import { GLOBAL_SCENE, isReservedGroup, layerOfGroup } from './memories/constants.js'
-import { isoOfMtime } from './memories/catalog.js'
+import { AUTO_INDEX_MAX_BYTES, AUTO_INDEX_MAX_ENTRIES, GLOBAL_SCENE, isReservedGroup, layerOfGroup } from './memories/constants.js'
+import { lineOf } from './memories/render-auto.js'
+import { isInjectableStatus, isoOfMtime } from './memories/catalog.js'
 import { workspaceMemoryKeyOf } from './scope/workspace-key.js'
 import { buildEvolutionOps, type InjectBytesReport } from './ops/evolution.js'
 // 改名 / 进场景 / 存档案的联动（op 重包，从本文件 apply 闭包整段抽出）。
@@ -3823,6 +3826,9 @@ export default {
     // 轮末与启动都可能同时想跑扫描；lastSweepAt 要到扫描结束才写，光看它会并发跑两遍。
     let sweepInFlight = false
     let healthRunner: (() => Promise<ReturnType<typeof healthOf>>) | null = null
+    // 自动整理（Dream）同样晚于 op 表创建：可变槽 + 互斥标志。
+    let dreamRunner: ((opts?: { manual?: boolean }) => Promise<Record<string, unknown>>) | null = null
+    let dreamInFlight = false
     const evolutionOpsTable = buildEvolutionOps({
       config: evolutionConfig,
       runtime: evolutionRuntime,
@@ -3986,6 +3992,10 @@ export default {
         if (!healthRunner) throw new Error('health is not wired yet')
         return healthRunner()
       },
+      dream: async (opts) => {
+        if (!dreamRunner) throw new Error('dream is not wired yet')
+        return dreamRunner(opts)
+      },
       // 总开关一拨，那条工具要**这一轮**就跟着出现 / 消失：restrict 名单是按 agent 缓存的，
       // 不通知就得等下一次无关的 tools/change（用户会看到"开关开了，模型还摸不到工具"）。
       onSettingsChanged: () => {
@@ -4089,6 +4099,41 @@ export default {
       log: evolutionLog,
       message,
     })
+
+    /** 收集可整理的自主条目（只含 `origin: 'auto'`；手写用户记忆不在此列）。 */
+    const collectDreamEntries = async (): Promise<DreamEntryInput[]> => {
+      const view = evolutionRuntime.view()
+      const out: DreamEntryInput[] = []
+      for (const e of Object.values(view.catalog.entries)) {
+        if (e.status !== 'active' && e.status !== 'candidate' && e.status !== 'core' && e.status !== 'playbook') continue
+        const st = view.state.entries[e.id]
+        out.push({
+          id: e.id,
+          layer: e.layer === 'global' ? 'global' : 'workspace',
+          workspace: e.layer === 'workspace' ? e.workspace : '',
+          key: e.key,
+          kind: e.kind || 'project',
+          status: e.status === 'candidate' ? 'candidate' : 'active',
+          title: e.title ?? '',
+          body: e.body || e.oneLine,
+          locked: st?.locked === true,
+          sessions: new Set(st?.observedSessions ?? []).size,
+          updatedAt: isoOfMtime(e.mtime),
+        })
+      }
+      return out
+    }
+    const dreamer = createDreamer({
+      llm: (() => {
+        try { return typeof (ctx as any).get === 'function' ? (ctx as any).get('llm') : undefined } catch { return undefined }
+      })(),
+      entries: collectDreamEntries,
+      referenceLines: async () => [...(await userMemoryLines()), ...globalInstructionLines()],
+      apply: (ops, at) => autoLearner.applyDreamBatch(ops, at),
+      noteTry: (at) => autoLearner.noteDreamTry(at),
+      log: evolutionLog,
+      message,
+    })
     /**
      * 每日维护：轮末与启动共用。`sweepInFlight` 挡住并发轮末的重复扫描 ——
      * `lastSweepAt` 要到扫描结束才写，只查它的话两个会话同时轮末会各跑一遍。
@@ -4111,6 +4156,75 @@ export default {
       }
       return false
     }
+
+    /** 取最近活跃会话的模型路由（`cfg.model` 为空时给 Dream 兜底）。 */
+    const pickDreamRoute = (): { provider: string; model: string } | null => {
+      try {
+        const sessions = evolutionRuntime.view().sessions.sessions
+        const ordered = Object.entries(sessions).sort((a, b) => String(b[1]?.lastSeenAt || '').localeCompare(String(a[1]?.lastSeenAt || '')))
+        for (const [sid] of ordered) {
+          const r = coldHandle?.routeOf(sid)
+          if (r) return r
+        }
+      } catch { /* 拿不到最近路由就退回 cfg.model */ }
+      return null
+    }
+
+    /**
+     * 自动整理（Dream）：手动「立即整理」跳过 12 小时冷却与触发阈值，自动触发走 `shouldDreamNow`。
+     *
+     * 互斥：同一时间只跑一批；任何失败都不抛给调用方（后台触发会吞掉），手动触发按结果回执。
+     */
+    const dreamIfDue = async (manual: boolean): Promise<Record<string, unknown>> => {
+      if (dreamInFlight) return { ok: false, reason: 'busy' }
+      const view = evolutionRuntime.view()
+      if (!anyEvolutionLayerOn(view)) return { ok: false, reason: 'disabled' }
+      const settings = await evolutionConfig.readSettings()
+      if (!manual && settings.autoDreamEnabled !== true) return { ok: false, reason: 'disabled' }
+      const entries = await collectDreamEntries()
+      if (entries.length === 0) return { ok: true, reason: 'empty' }
+      if (!manual) {
+        const now = Date.now()
+        const wm = view.state.watermarks
+        const lastAt = typeof wm.lastDreamAt === 'string' ? wm.lastDreamAt : undefined
+        const lastTry = typeof wm.lastDreamTryAt === 'string' ? wm.lastDreamTryAt : undefined
+        const lastMs = lastAt !== undefined ? Date.parse(lastAt) : Number.NaN
+        const changedCount = entries.filter((e) => !Number.isFinite(lastMs) || Date.parse(e.updatedAt) > lastMs).length
+        const daysSince = Number.isFinite(lastMs) ? (now - lastMs) / 86400_000 : Number.POSITIVE_INFINITY
+        // 索引压力：各层（全局 / 每个工作区）按条目数与索引行字节数相对 4 KiB / 32 条上限取最大比例。
+        const buckets = new Map<string, { n: number; bytes: number }>()
+        for (const e of Object.values(view.catalog.entries)) {
+          if (!e.enabled || !isInjectableStatus(e.status)) continue
+          const st = view.state.entries[e.id]
+          if (st && typeof st.pendingReason === 'string' && st.pendingReason !== '') continue
+          const key = e.layer === 'global' ? 'global' : `ws:${e.workspace}`
+          const b = buckets.get(key) ?? { n: 0, bytes: 0 }
+          b.n += 1
+          b.bytes += Buffer.byteLength(lineOf(e), 'utf8')
+          buckets.set(key, b)
+        }
+        let indexPressure = 0
+        for (const b of buckets.values()) indexPressure = Math.max(indexPressure, b.n / AUTO_INDEX_MAX_ENTRIES, b.bytes / AUTO_INDEX_MAX_BYTES)
+        const decision = shouldDreamNow({
+          ...(lastAt !== undefined ? { lastDreamAt: lastAt } : {}),
+          ...(lastTry !== undefined ? { lastDreamTryAt: lastTry } : {}),
+          changedCount,
+          daysSince,
+          indexPressure,
+          now,
+        })
+        if (!decision.due) return { ok: true, reason: decision.reason }
+      }
+      dreamInFlight = true
+      try {
+        const result = await dreamer.run({ model: settings.model }, { manual, route: pickDreamRoute() })
+        evolutionRuntime.invalidate()
+        return result as unknown as Record<string, unknown>
+      } finally {
+        dreamInFlight = false
+      }
+    }
+    dreamRunner = (opts) => dreamIfDue(opts?.manual === true)
 
     const sweepIfDue = async (): Promise<void> => {
       if (sweepInFlight) return
@@ -4139,7 +4253,8 @@ export default {
         return key ? workspaceHashOf(key) : undefined
       },
       // 维护扫描每天最多一次，挂在轮末：用户真的在用的时候才跑，启动时那次只是补跑。
-      afterReview: async () => { await sweepIfDue() },
+      // 复习完成后顺手检查 Dream 是否到期（刚压缩完通常处于空闲，适合后台整理）。
+      afterReview: async () => { await sweepIfDue(); void dreamIfDue(false).catch(() => undefined) },
       log: evolutionLog,
       message,
     })
@@ -4218,6 +4333,11 @@ export default {
     void sweepIfDue().catch(() => {
       /* 维护失败不影响启动：它本来就只是清理 */
     })
+    // 启动后稍等再检查 Dream（等会话路由 / 模型清单就绪），失败静默。
+    const dreamBootTimer = setTimeout(() => {
+      void dreamIfDue(false).catch(() => { /* 后台整理失败不影响启动 */ })
+    }, 20_000)
+    dreamBootTimer.unref?.()
 
     const linkageOps = buildLinkageOps({
       store: linkageStore,

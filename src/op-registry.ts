@@ -186,6 +186,10 @@ export const OP_REGISTRY: Readonly<Record<string, OpClass>> = Object.freeze({
   'evolution-replay': { write: true, frozen: true },
   // 维护扫描会归档 / 降级条目（改正文 frontmatter），与 apply 同权。
   'evolution-maintain': { write: true, frozen: true },
+  // 自动整理（Dream）会改写 / 合并 / 晋升 / 归档自主记忆条目，与 maintain 同权。
+  'evolution-dream': { write: true, frozen: true },
+  // 撤销 Dream 整理会恢复正文与状态，与 restore 同权。
+  'evolution-dream-undo': { write: true, frozen: true },
   // 健康度只是统计。
   'evolution-health': { readonly: true },
 

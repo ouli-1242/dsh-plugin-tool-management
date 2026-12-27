@@ -12,12 +12,12 @@
 //   与 `writeFileAtomically`，把差异限制在本文件内。
 
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hubPath } from '../hub.js'
 import { writeFileAtomically, readIndex, writeIndex } from '../memories/index-io.js'
-import { catalogEntryOf, catalogPathOf, estimateTokens, isInjectableStatus, normalizeCatalog, oneLineOf, type CatalogFile } from '../memories/catalog.js'
+import { catalogEntryOf, catalogPathOf, estimateTokens, isInjectableStatus, normalizeCatalog, oneLineOf, type CatalogEntry, type CatalogFile } from '../memories/catalog.js'
 import {
   GLOBAL_SCENE, LAYER_GLOBAL, LAYER_SCENE, LAYER_SESSION, LAYER_WORKSPACE, SHARED_GROUP,
   isValidGroupPath, isValidGroupSegment, layerOfGroup, type MemoryLayer,
@@ -33,6 +33,7 @@ import {
   runGates, sameThingText, tombstoneBlocked, type AutoKind, type ExistingEntry, type GateContext, type GateName, type GateOutcome, type ReviewCode,
 } from './gates.js'
 import { normalizeMemoryType, type MemoryType } from './types.js'
+import type { DreamOp } from './dream.js'
 import { deriveKey } from './gates.js'
 import { draftOrganize, type OrganizeAction, type OrganizeDraft } from './organize.js'
 import {
@@ -1937,9 +1938,353 @@ export function createLearner(deps: LearnDeps) {
     })
   }
 
+  // ── Dream 批次：执行与撤销 ─────────────────────────────────────────────────
+  //
+  // 批次快照存「改动前」的整份 .md、state 条目、索引项与 catalog 项：撤销 = 按快照字节级写回，
+  // 比反向重放操作可靠（合并 / 改写 / 晋升 / 归档混合的一批也能一键回到原样）。
+  // 只保留最近 3 份快照，避免目录无限增长。
+
+  const dreamBackupDir = (): string => join(deps.stateDir, 'evolution', 'dream-backups')
+  const dreamBackupKeep = 3
+
+  interface DreamBatchSnapshot {
+    version: 1
+    batchId: string
+    at: string
+    status: 'applying' | 'done'
+    files: Record<string, string | null>
+    states: Record<string, EntryState | null>
+    indexRules: Record<string, unknown | null>
+    catalog: Record<string, CatalogEntry | null>
+    counts: { merged: number; archived: number; promoted: number; rewritten: number }
+    undone?: boolean
+  }
+
+  async function writeDreamSnapshot(snap: DreamBatchSnapshot): Promise<boolean> {
+    try {
+      const dir = dreamBackupDir()
+      await mkdir(dir, { recursive: true })
+      await writeFileAtomically(join(dir, snap.batchId + '.json'), JSON.stringify(snap, null, 2) + '\n', { mode: 0o600 })
+      try {
+        const names = (await readdir(dir)).filter((n) => n.endsWith('.json')).sort()
+        for (const n of names.slice(0, Math.max(0, names.length - dreamBackupKeep))) {
+          if (n === snap.batchId + '.json') continue
+          await rm(join(dir, n), { force: true })
+        }
+      } catch { /* 清理旧快照失败不影响本次 */ }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function readDreamSnapshot(batchId: string): Promise<DreamBatchSnapshot | null> {
+    if (!/^[A-Za-z0-9-]+$/.test(batchId)) return null
+    try {
+      const raw = JSON.parse(await readFile(join(dreamBackupDir(), batchId + '.json'), 'utf8'))
+      if (!raw || typeof raw !== 'object' || raw.version !== 1 || raw.batchId !== batchId) return null
+      return raw as DreamBatchSnapshot
+    } catch {
+      return null
+    }
+  }
+
+  /** 同状态审计记录（`pushTransition` 在 from === to 时会直接返回，Dream 改写不改状态但要留痕）。 */
+  function pushDreamAudit(entry: EntryState, status: string, reason: string, nowMs: number): void {
+    entry.transitions.push({ at: new Date(nowMs).toISOString(), from: status, to: status, actor: 'dream', reason })
+    if (entry.transitions.length > 50) entry.transitions.splice(0, entry.transitions.length - 50)
+  }
+
+  /**
+   * 应用一批 Dream 操作（`dream.ts` 已做白名单与安全校验，这里在写锁内二次核对并落盘）。
+   *
+   * 任何单条操作失败只跳过并记入 `skipped`，不中断整批；`locked` 条目、非 `origin: auto`
+   * 条目、状态已变（归档 / 取代）的条目在写锁内再查一次。
+   */
+  async function applyDreamBatch(
+    ops: DreamOp[],
+    at: string,
+  ): Promise<
+    | { ok: true; batchId: string; counts: { merged: number; archived: number; promoted: number; rewritten: number }; skipped: Array<{ id: string; reason: string }> }
+    | { ok: false; code: string; error: string }
+  > {
+    return deps.withWriteLock(async () => {
+      const read = await state.readFresh()
+      if (!read.ok) return { ok: false, code: 'state-unreadable', error: read.error }
+      const st = read.state
+      const nowIso = at
+      const nowMs = Number.isFinite(Date.parse(nowIso)) ? Date.parse(nowIso) : Date.now()
+      const batchId = 'dream-' + nowMs.toString(36) + '-' + createHash('sha256').update(JSON.stringify(ops) + nowIso).digest('hex').slice(0, 6)
+      const counts = { merged: 0, archived: 0, promoted: 0, rewritten: 0 }
+      const skipped: Array<{ id: string; reason: string }> = []
+      const index = await readIndex(indexDir)
+
+      // 先采集涉及条目的「改动前」快照：哪怕执行中途失败，也保留可回滚的原文与状态。
+      const touched = new Set<string>()
+      for (const op of ops) {
+        if (op.op === 'merge') {
+          touched.add(op.keep)
+          for (const d of op.drop) touched.add(d)
+        } else {
+          touched.add(op.id)
+        }
+      }
+      let catalog: CatalogFile | null = null
+      try { catalog = normalizeCatalog(JSON.parse(await readFile(catalogPathOf(deps.stateDir), 'utf8'))) } catch { catalog = null }
+      const snap: DreamBatchSnapshot = {
+        version: 1, batchId, at: nowIso, status: 'applying',
+        files: {}, states: {}, indexRules: {}, catalog: {}, counts,
+      }
+      for (const id of touched) {
+        const sp = splitId(id)
+        if (!sp) continue
+        let raw: string | null = null
+        try { raw = await readFile(join(notesRoot, sp.group, sp.name + '.md'), 'utf8') } catch { raw = null }
+        snap.files[id] = raw
+        snap.states[id] = st.entries[id] ? JSON.parse(JSON.stringify(st.entries[id])) as EntryState : null
+        snap.indexRules[id] = index.rules[id] ? JSON.parse(JSON.stringify(index.rules[id])) as unknown : null
+        snap.catalog[id] = catalog?.entries[id] ? JSON.parse(JSON.stringify(catalog.entries[id])) as CatalogEntry : null
+      }
+      await writeDreamSnapshot(snap)
+
+      const readAutoNote = async (id: string): Promise<{ split: NonNullable<ReturnType<typeof splitId>>; raw: string; status: string } | { reason: string }> => {
+        const sp = splitId(id)
+        if (!sp) return { reason: 'bad-id' }
+        let raw: string
+        try { raw = await readFile(join(notesRoot, sp.group, sp.name + '.md'), 'utf8') } catch { return { reason: 'missing' } }
+        if (pickField(raw, 'origin') !== 'auto') return { reason: 'not-auto' }
+        if (st.entries[id]?.locked === true) return { reason: 'locked' }
+        const status = pickField(raw, 'auto_status') || 'active'
+        if (status !== 'active' && status !== 'candidate') return { reason: 'inactive' }
+        return { split: sp, raw, status }
+      }
+
+      for (const op of ops) {
+        try {
+          if (op.op === 'merge') {
+            const keep = await readAutoNote(op.keep)
+            if ('reason' in keep) { skipped.push({ id: op.keep, reason: keep.reason }); continue }
+            const validDrops: Array<{ id: string; split: NonNullable<ReturnType<typeof splitId>>; raw: string; status: string }> = []
+            for (const dropId of op.drop) {
+              const drop = await readAutoNote(dropId)
+              if ('reason' in drop) continue
+              // 只合并同层同工作区（同 group）：跨层合并会把可见范围搞混。
+              if (drop.split.group !== keep.split.group) continue
+              validDrops.push({ id: dropId, split: drop.split, raw: drop.raw, status: drop.status })
+            }
+            if (validDrops.length === 0) { skipped.push({ id: op.keep, reason: 'no-valid-drop' }); continue }
+            const prevAlias = pickField(keep.raw, 'auto_alias')
+            let nextAlias = prevAlias
+            for (const d of validDrops) {
+              nextAlias = dedupeAlias(nextAlias, bodyOf(d.raw).replaceAll(/\s+/g, ' ').trim().slice(0, 160))
+            }
+            const keepBoundary = pickField(keep.raw, 'auto_boundary')
+            const keepFields: Record<string, string | null> = {
+              auto_updated: nowIso,
+              auto_ttl_days: null,
+              ...(nextAlias !== prevAlias ? { auto_alias: nextAlias } : {}),
+              ...(op.kind !== undefined ? { auto_kind: op.kind } : {}),
+              ...(op.title !== undefined ? { auto_title: op.title } : {}),
+            }
+            const nextKeep = op.text !== undefined
+              ? rewriteFrontmatterFields(keep.raw, keepFields, renderBody(op.text, keepBoundary))
+              : rewriteFrontmatterFields(keep.raw, keepFields)
+            await writeFileAtomically(join(notesRoot, keep.split.group, keep.split.name + '.md'), nextKeep)
+
+            const keepEntry = st.entries[op.keep] ?? { evidence: [], counters: emptyCounters(), transitions: [] }
+            const seenEv = new Set(keepEntry.evidence.map((e) => e.session + '\u0000' + e.quote))
+            const sessions = new Set(keepEntry.observedSessions ?? [])
+            for (const d of validDrops) {
+              const de = st.entries[d.id]
+              if (!de) continue
+              for (const ev of de.evidence) {
+                const k = ev.session + '\u0000' + ev.quote
+                if (seenEv.has(k)) continue
+                seenEv.add(k)
+                keepEntry.evidence.push(ev)
+              }
+              for (const sid of de.observedSessions ?? []) sessions.add(sid)
+            }
+            keepEntry.evidence = keepEntry.evidence.slice(-50)
+            if (sessions.size > 0) keepEntry.observedSessions = [...sessions].slice(-32)
+            keepEntry.counters = keepEntry.counters ?? emptyCounters()
+            pushDreamAudit(keepEntry, keep.status, `dream: merged ${validDrops.length} duplicate(s) into this note`, nowMs)
+            st.entries[op.keep] = keepEntry
+
+            for (const d of validDrops) {
+              const nextDrop = rewriteFrontmatterFields(d.raw, { auto_status: 'superseded', auto_superseded_by: op.keep, auto_updated: nowIso, auto_ttl_days: null })
+              await writeFileAtomically(join(notesRoot, d.split.group, d.split.name + '.md'), nextDrop)
+              if (index.rules[d.id]) index.rules[d.id] = { ...index.rules[d.id], enabled: false, updatedAt: nowIso }
+              const de = st.entries[d.id]
+              if (de) pushTransition(de, d.status, 'superseded', 'dream', `dream: merged into ${op.keep}`, nowMs)
+              await demoteCatalog(d.id, 'superseded')
+            }
+            index.rules[op.keep] = { ...(index.rules[op.keep] ?? { order: 1000 }), enabled: true, updatedAt: nowIso }
+            const bodyNow = (op.text !== undefined ? renderBody(op.text, keepBoundary) : bodyOf(keep.raw)).trim()
+            const bytesNow = Buffer.byteLength(bodyNow, 'utf8')
+            await patchCatalogEntry(op.keep, {
+              body: bodyNow,
+              oneLine: oneLineOf(bodyNow),
+              bytes: bytesNow,
+              estTokens: estimateTokens(bytesNow),
+              hash: textHashOf(nextKeep),
+              mtime: nowMs,
+              size: Buffer.byteLength(nextKeep, 'utf8'),
+              ...(op.title !== undefined ? { title: op.title } : {}),
+              ...(op.kind !== undefined ? { kind: op.kind } : {}),
+            })
+            counts.merged += validDrops.length
+          } else if (op.op === 'rewrite') {
+            const cur = await readAutoNote(op.id)
+            if ('reason' in cur) { skipped.push({ id: op.id, reason: cur.reason }); continue }
+            const boundary = pickField(cur.raw, 'auto_boundary') || boundaryOfBody(bodyOf(cur.raw))
+            const nextBody = renderBody(op.text, boundary)
+            const next = rewriteFrontmatterFields(cur.raw, {
+              auto_updated: nowIso,
+              auto_ttl_days: null,
+              ...(op.title !== undefined ? { auto_title: op.title } : {}),
+              ...(op.kind !== undefined ? { auto_kind: op.kind } : {}),
+              ...(boundary !== '' ? { auto_boundary: boundary } : {}),
+            }, nextBody)
+            await writeFileAtomically(join(notesRoot, cur.split.group, cur.split.name + '.md'), next)
+            const entry = st.entries[op.id] ?? { evidence: [], counters: emptyCounters(), transitions: [] }
+            pushDreamAudit(entry, cur.status, 'dream: rewritten', nowMs)
+            st.entries[op.id] = entry
+            const bodyNow = nextBody.trim()
+            const bytesNow = Buffer.byteLength(bodyNow, 'utf8')
+            await patchCatalogEntry(op.id, {
+              body: bodyNow,
+              oneLine: oneLineOf(bodyNow),
+              bytes: bytesNow,
+              estTokens: estimateTokens(bytesNow),
+              hash: textHashOf(next),
+              mtime: nowMs,
+              size: Buffer.byteLength(next, 'utf8'),
+              ...(op.title !== undefined ? { title: op.title } : {}),
+              ...(op.kind !== undefined ? { kind: op.kind } : {}),
+              ...(boundary !== '' ? { boundary } : {}),
+            })
+            counts.rewritten += 1
+          } else if (op.op === 'promote') {
+            const cur = await readAutoNote(op.id)
+            if ('reason' in cur) { skipped.push({ id: op.id, reason: cur.reason }); continue }
+            if (cur.status !== 'candidate') { skipped.push({ id: op.id, reason: 'not-candidate' }); continue }
+            const sessions = new Set(st.entries[op.id]?.observedSessions ?? []).size
+            if (sessions < 2) { skipped.push({ id: op.id, reason: 'not-recurrent' }); continue }
+            const next = rewriteFrontmatterFields(cur.raw, { auto_status: 'active', auto_updated: nowIso, auto_ttl_days: null })
+            await writeFileAtomically(join(notesRoot, cur.split.group, cur.split.name + '.md'), next)
+            const entry = st.entries[op.id] ?? { evidence: [], counters: emptyCounters(), transitions: [] }
+            delete entry.pendingReason
+            pushTransition(entry, 'candidate', 'active', 'dream', `dream: promoted after recurring in ${sessions} sessions`, nowMs)
+            st.entries[op.id] = entry
+            index.rules[op.id] = { ...(index.rules[op.id] ?? { order: 1000 }), enabled: true, updatedAt: nowIso }
+            await patchCatalogEntry(op.id, { status: 'active', enabled: true })
+            counts.promoted += 1
+          } else if (op.op === 'archive') {
+            const cur = await readAutoNote(op.id)
+            if ('reason' in cur) { skipped.push({ id: op.id, reason: cur.reason }); continue }
+            // 归档 = 移进统一回收站（不写墓碑、可恢复、不阻止将来重学）。
+            const moved = await moveAutoNoteToTrash(notesRoot, deps.stateDir, op.id, cur.split.layer)
+            if (moved === null) { skipped.push({ id: op.id, reason: 'trash-failed' }); continue }
+            const entry = st.entries[op.id] ?? { evidence: [], counters: emptyCounters(), transitions: [] }
+            pushTransition(entry, cur.status, 'archived', 'dream', `dream: archived (${op.reason})`, nowMs)
+            delete entry.pendingReason
+            st.entries[op.id] = entry
+            delete index.rules[op.id]
+            await dropCatalogEntry(op.id)
+            counts.archived += 1
+          }
+        } catch (e) {
+          skipped.push({ id: op.op === 'merge' ? op.keep : op.id, reason: 'error: ' + deps.message(e) })
+        }
+      }
+
+      st.watermarks.lastDreamAt = nowIso
+      st.watermarks.lastDreamTryAt = nowIso
+      st.watermarks.lastDreamSummary = { batchId, at: nowIso, counts }
+      bumpRevision(st)
+      const written = await state.write(st)
+      if (!written.ok) return { ok: false, code: 'state-write-failed', error: written.error }
+      await writeIndex(indexDir, index)
+      snap.status = 'done'
+      await writeDreamSnapshot(snap)
+      deps.invalidateSnapshot()
+      return { ok: true, batchId, counts, skipped }
+    })
+  }
+
+  /** 撤销一批 Dream 整理：按快照字节级恢复文件、state、索引与 catalog。 */
+  async function undoDreamBatch(batchId?: string): Promise<{ ok: true; batchId: string; restored: number } | { ok: false; code: string; error: string }> {
+    return deps.withWriteLock(async () => {
+      const read = await state.readFresh()
+      if (!read.ok) return { ok: false, code: 'state-unreadable', error: read.error }
+      const st = read.state
+      const id = batchId !== undefined && batchId !== '' ? batchId : st.watermarks.lastDreamSummary?.batchId
+      if (id === undefined || id === '') return { ok: false, code: 'no-batch', error: '没有可撤销的整理批次' }
+      const snap = await readDreamSnapshot(id)
+      if (snap === null) return { ok: false, code: 'missing', error: `找不到整理批次快照：${id}` }
+      if (snap.status !== 'done') return { ok: false, code: 'incomplete', error: '该批次未完整执行，不能撤销' }
+      if (snap.undone === true) return { ok: false, code: 'already-undone', error: '这一批整理已经撤销过了' }
+      const index = await readIndex(indexDir)
+      let catalog: CatalogFile | null = null
+      try { catalog = normalizeCatalog(JSON.parse(await readFile(catalogPathOf(deps.stateDir), 'utf8'))) } catch { catalog = null }
+      let restored = 0
+      for (const [noteId, raw] of Object.entries(snap.files)) {
+        const sp = splitId(noteId)
+        if (!sp) continue
+        const docPath = join(notesRoot, sp.group, sp.name + '.md')
+        if (raw === null) {
+          await rm(docPath, { force: true })
+        } else {
+          await mkdir(join(notesRoot, sp.group), { recursive: true })
+          await writeFileAtomically(docPath, raw)
+          // Dream 归档时正文进了回收站；撤销把原文恢复到原位后清掉那份副本，避免回收站留幽灵。
+          const trashId = await findAutoTrashByNoteId(deps.stateDir, noteId)
+          if (trashId !== null) await dropAutoTrashEntry(deps.stateDir, trashId)
+        }
+        const prevState = snap.states[noteId]
+        if (prevState === null || prevState === undefined) delete st.entries[noteId]
+        else st.entries[noteId] = JSON.parse(JSON.stringify(prevState)) as EntryState
+        const prevRule = snap.indexRules[noteId]
+        if (prevRule === null || prevRule === undefined) delete index.rules[noteId]
+        else index.rules[noteId] = prevRule as (typeof index.rules)[string]
+        if (catalog !== null) {
+          const prevCat = snap.catalog[noteId]
+          if (prevCat === null || prevCat === undefined) delete catalog.entries[noteId]
+          else catalog.entries[noteId] = prevCat
+        }
+        restored++
+      }
+      await writeIndex(indexDir, index)
+      if (catalog !== null) {
+        catalog.builtAt = new Date().toISOString()
+        await writeFileAtomically(catalogPathOf(deps.stateDir), JSON.stringify(catalog, null, 2) + '\n', { mode: 0o600 })
+      }
+      if (st.watermarks.lastDreamSummary?.batchId === id) {
+        st.watermarks.lastDreamSummary = { ...st.watermarks.lastDreamSummary, undone: true }
+      }
+      bumpRevision(st)
+      const written = await state.write(st)
+      if (!written.ok) return { ok: false, code: 'state-write-failed', error: written.error }
+      snap.undone = true
+      await writeDreamSnapshot(snap)
+      deps.invalidateSnapshot()
+      return { ok: true, batchId: id, restored }
+    })
+  }
+
+  /** 记录一次 Dream 尝试（失败 / 无操作也记，避免冷却期内反复烧模型）。 */
+  async function noteDreamTry(at: string): Promise<void> {
+    await deps.withWriteLock(async () => {
+      const r = await state.update((st) => { st.watermarks.lastDreamTryAt = at })
+      if (!r.ok) return
+    })
+  }
+
   return {
     learn, preview, forget, discard, approve, setStatus, setEnabled, promote, organize, applyOrganize, describe, update,
     restoreFromTrash, purgeTrash, backfillTrash, noteInjected, noteRead, markReview, markReviewed,
+    applyDreamBatch, undoDreamBatch, noteDreamTry,
     /** 目录最近一次没更新成功的原因；`undefined` = 最近一笔写入没有留下降级。 */
     catalogDegraded: (): string | undefined => catalogDegraded,
   }

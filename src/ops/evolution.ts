@@ -75,8 +75,10 @@ export interface EvolutionOpDeps {
    * "先建一份空队列、真正跑起来的是另一份"的错位。
    */
   cold?(): ColdPathHandle | null
-  /** 维护扫描：TTL 复核提醒 / 归档 + 工作区失效。 */
+  /** 维护扫描：候选超期清理 + 工作区失效归档。 */
   sweep?(opts?: { dry?: boolean }): Promise<SweepReport>
+  /** 立即整理（Dream）：手动触发不受 12 小时间隔限制，返回批次摘要。 */
+  dream?(opts?: { manual?: boolean }): Promise<Record<string, unknown>>
   /** 健康度（只读统计）。 */
   health?(): Promise<{
     byLayer: Record<string, { active: number; candidate: number; archived: number; tokens: number }>
@@ -260,6 +262,13 @@ export function buildEvolutionOps(deps: EvolutionOpDeps): Record<string, (args: 
             // 冲突数并进 status：界面只在记忆页显示这个数字，而记忆页不调 `evolution-health`
             // （那是维护扫描的诊断入口）。放在这里，页头一格才有数据来源。
             conflicts: await (deps.conflictsOf?.() ?? 0),
+            // 自动整理（Dream）状态：开关、上次成功 / 尝试时间、最近一批摘要（含可撤销标记）。
+            dream: {
+              enabled: effective.autoDreamEnabled === true,
+              lastAt: typeof view.state.watermarks.lastDreamAt === 'string' ? view.state.watermarks.lastDreamAt : '',
+              lastTryAt: typeof view.state.watermarks.lastDreamTryAt === 'string' ? view.state.watermarks.lastDreamTryAt : '',
+              lastSummary: view.state.watermarks.lastDreamSummary ?? null,
+            },
           },
         }
       } catch (e) {
@@ -937,6 +946,31 @@ export function buildEvolutionOps(deps: EvolutionOpDeps): Record<string, (args: 
         return { ok: true, ...report }
       } catch (e) {
         return { ok: false, error: message(e), code: 'maintain-failed' }
+      }
+    },
+
+    /** 立即整理（Dream）：只处理自主记忆，不碰用户手写记忆；返回批次摘要与可撤销批次号。 */
+    'evolution-dream': async (args: any) => {
+      if (!learner) return { ok: false, error: '自主记忆尚未启用', code: 'unavailable' }
+      if (!deps.dream) return { ok: false, error: '自动整理尚未接线', code: 'no-dream' }
+      try {
+        const result = await deps.dream({ manual: args?.manual === true })
+        runtime.invalidate()
+        return result && typeof result === 'object' ? result : { ok: true, result }
+      } catch (e) {
+        return { ok: false, error: message(e), code: 'dream-failed' }
+      }
+    },
+
+    /** 撤销最近一批（或指定批次）Dream 整理：按批次快照恢复文件、状态、索引与 catalog。 */
+    'evolution-dream-undo': async (args: any) => {
+      if (!learner) return { ok: false, error: '自主记忆尚未启用', code: 'unavailable' }
+      try {
+        const result = await learner.undoDreamBatch(typeof args?.batchId === 'string' && args.batchId !== '' ? args.batchId : undefined)
+        if (result && result.ok) runtime.invalidate()
+        return result
+      } catch (e) {
+        return { ok: false, error: message(e), code: 'dream-undo-failed' }
       }
     },
 

@@ -591,7 +591,7 @@ function pickCallConfig(c: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** `cfg.model` 支持 `provider/model` 与裸 model（provider 沿用会话的）。 */
-function routeOf(configured: string, fallback: { provider: string; model: string } | null): { provider: string; model: string } | null {
+export function routeOf(configured: string, fallback: { provider: string; model: string } | null): { provider: string; model: string } | null {
   const raw = String(configured ?? '').trim()
   if (raw !== '') {
     const slash = raw.indexOf('/')
