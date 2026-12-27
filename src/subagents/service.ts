@@ -275,7 +275,14 @@ export function createSubagentService(ctx: any, opts?: {
   // 正文 整段搬到 ./run-provider.js（一字未改，只把 ctx / req / message 三个
   // 闭包名字改走 deps）。`req` 由**这里**造好再传过去：provider 包是按 service.js 自己的
   // 位置解析的，把 createRequire 那行搬走等于换解析基准。
-  const { runSerial, continueSerial } = createRunProvider({ ctx, req, message })
+  const { runSerial, continueSerial, warmPresets } = createRunProvider({ ctx, req, message })
+  // 启动预热固定 id 子人设预设：重启 DSH 后从官方会话面板继续旧子会话时，预设已可挂载。
+  // 延迟一拍避免与宿主启动期注册表初始化抢锁；预热失败只记日志，不影响插件主流程。
+  if (typeof warmPresets === 'function') {
+    setTimeout(() => {
+      list().then((docs) => warmPresets(docs)).catch((e) => ctx.logger?.warn?.(`persona preset warm-up skipped: ${message(e)}`))
+    }, 3000)
+  }
 
   /** 写操作 op 名集合（HTTP 端 WRITE_OPS 由它派生）。 */
   const writeOps = new Set([

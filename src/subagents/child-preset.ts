@@ -77,9 +77,9 @@ function removePersonaRows(rows: unknown[]): unknown[] {
 
 /** 人设名对应的稳定预设 id（ASCII 短串直接用，含中文等再哈希兜底；重启后可重现）。 */
 export function personaPresetId(personaName: string): string {
-  const safe = personaName.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)
-  if (safe) return CHILD_PRESET_PREFIX + safe
-  return CHILD_PRESET_PREFIX + createHash('sha256').update(personaName).digest('hex').slice(0, 24)
+  const safe = personaName.replace(/[^A-Za-z0-9_-]/g, '').toLowerCase().slice(0, 32)
+  const hash = createHash('sha256').update(personaName).digest('hex').slice(0, 8)
+  return CHILD_PRESET_PREFIX + (safe ? safe + '-' + hash : hash)
 }
 
 /** 预设组合内容指纹：父预设正文 + 人设提示词，判断固定 id 预设是否需要更新。 */
@@ -156,5 +156,31 @@ export async function childPresetFromRoster(
       plugins: withPersonaRow(parsed, persona),
     },
     fingerprint: presetFingerprint(parentPresetId, document.content, renderPersonaPrompt(persona)),
+  }
+}
+
+/** 用持久化的人设提示词和指定父预设工具行构造定义（重启冷恢复兜底注册用）。 */
+export async function personaPresetFromShell(
+  roster: PresetRoster,
+  parentPresetId: string,
+  personaName: string,
+  presetId: string,
+  promptText: string,
+): Promise<PresetDefinition> {
+  const document = await roster.readDocument!(parentPresetId)
+  const parsed = document && typeof document.content === 'string' ? load(document.content, { schema: entryListSchema }) : null
+  if (!Array.isArray(parsed)) throw new Error(`failed to read preset shell "${parentPresetId}"`)
+  const plugins = removePersonaRows(parsed)
+  plugins.unshift({
+    id: 'tool-management-child-persona',
+    name: '@deepseek-ai/dsh-persona',
+    config: { prefix: promptText },
+  })
+  return {
+    id: presetId,
+    name: `tool-management: ${personaName}`,
+    description: `Persona subagent (${parentPresetId})`,
+    order: 1_000_000,
+    plugins: plugins as PresetDefinition['plugins'],
   }
 }

@@ -25,7 +25,7 @@ import {
   RESULT_MAX,
   textOfBlocks,
 } from './persona-parse.js'
-import { childPresetDefinition, personaPresetId } from './child-preset.js'
+import { childPresetDefinition, personaPresetFromShell, personaPresetId } from './child-preset.js'
 import type { PersonaDoc, ToolFilter } from './persona-types.js'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 
@@ -237,6 +237,8 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
         try { stopCreatedListener?.() } catch { /* 已释放 */ }
         stopCreatedListener = undefined
         presetRegistrations.clear()
+        presetPrompts.clear()
+        presetNames.clear()
         pendingSpecs.clear()
         sessionSpecs.clear()
         const unregisters = [...presetUnregisters.values()]
@@ -255,7 +257,54 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
   // 子会话日志里记录的 `agent-preset/selected` 仍能命中，冷恢复找到预设。
   const presetRegistrations = new Map<string, string>()
   const presetUnregisters = new Map<string, () => Promise<void>>()
+  /** 本进程注册过的固定 id 预设对应的最新人设提示词（用于重建预设壳时保持人设不变）。 */
+  const presetPrompts = new Map<string, string>()
+  const presetNames = new Map<string, string>()
+  /** 同一个预设 id 的注册/替换串行执行，避免并发委派同时 register 同一 id 报 Duplicate。 */
+  let presetRegisterTail: Promise<unknown> = Promise.resolve()
+  function withPresetRegisterLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = presetRegisterTail.then(fn, fn)
+    presetRegisterTail = next.then(() => undefined, () => undefined)
+    return next
+  }
   installLifecycleCleanup()
+
+  function defaultRosterShellId(): Promise<string | undefined> {
+    const roster = deps.ctx.get?.('agentPresets')
+    if (!roster || typeof roster.list !== 'function') return Promise.resolve(undefined)
+    return Promise.resolve(roster.list()).then((rows: any) => {
+      if (!Array.isArray(rows)) return undefined
+      const usable = rows.filter((r: any) => r && typeof r.id === 'string' && !String(r.id).startsWith('tool-management-child-') && r.broken === undefined)
+      return String((usable.find((r: any) => r.isDefault === true) ?? usable[0])?.id ?? '') || undefined
+    }).catch(() => undefined)
+  }
+
+  /** 注册或更新固定 id 预设；`forceIdempotent` 为 true 时若定义已在官方表中就只补记句柄。 */
+  function registerPresetDefinition(roster: any, definition: PresetDefinition, promptText: string): Promise<void> {
+    return withPresetRegisterLock(async () => {
+      const id = definition.id
+      const fingerprint = JSON.stringify(definition.plugins)
+      if (presetRegistrations.get(id) === fingerprint && presetUnregisters.has(id)) return
+      const oldUnregister = presetUnregisters.get(id)
+      if (oldUnregister) {
+        presetUnregisters.delete(id)
+        presetRegistrations.delete(id)
+        await oldUnregister().catch(() => undefined)
+      } else if (typeof roster.list === 'function') {
+        // 重启预热或多方并发时官方表里可能已有同 id（不是我们这句柄注册的）：先拿已有读文档确认，避免重复 id 报错。
+        const existing = await Promise.resolve(roster.list()).then((rows: any) => Array.isArray(rows) ? rows.find((r: any) => r && r.id === id) : undefined).catch(() => undefined)
+        if (existing && typeof roster.readDocument === 'function') {
+          presetPrompts.set(id, promptText)
+          // 官方表已有同 id 但非本进程句柄：不重复注册，保留它供冷恢复挂载。
+          return
+        }
+      }
+      const unregister = await roster.register(definition)
+      presetRegistrations.set(id, fingerprint)
+      presetUnregisters.set(id, unregister)
+      presetPrompts.set(id, promptText)
+    })
+  }
 
   async function ensurePersonaPreset(parentAgent: any, p: PersonaDoc): Promise<string> {
     const presetId = personaPresetId(p.name)
@@ -264,24 +313,82 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
       throw new Error('the agentPresets service is unavailable: cannot register the subagent persona preset')
     }
     const definition = await childPresetDefinition(parentAgent, p, presetId)
-    const fingerprint = JSON.stringify(definition.plugins)
-    if (presetRegistrations.get(presetId) === fingerprint && presetUnregisters.has(presetId)) return presetId
-    // 先注销同 id 旧定义：官方 unregister 只标记退役，不阻塞正在运行的子代理。
-    const oldUnregister = presetUnregisters.get(presetId)
-    if (oldUnregister) {
-      presetUnregisters.delete(presetId)
-      presetRegistrations.delete(presetId)
-      await oldUnregister().catch(() => undefined)
-    }
-    let unregister: () => Promise<void>
-    try {
-      unregister = await roster.register(definition as PresetDefinition)
-    } catch (error) {
-      throw new Error(`failed to register the subagent persona preset: ${deps.message(error)}`)
-    }
-    presetRegistrations.set(presetId, fingerprint)
-    presetUnregisters.set(presetId, unregister)
+    presetNames.set(presetId, p.name)
+    await registerPresetDefinition(roster, definition, renderPersonaPrompt(p))
     return presetId
+  }
+
+  /** 插件启动预热：按默认预设为当前人设注册固定 id 预设，保证重启后从官方面板继续旧会话也能挂载。 */
+  async function warmPresets(personas: PersonaDoc[]): Promise<void> {
+    const roster = deps.ctx.get?.('agentPresets')
+    if (!roster || typeof roster.register !== 'function') return
+    const shellId = await defaultRosterShellId()
+    if (!shellId || typeof roster.readDocument !== 'function') return
+    for (const p of personas) {
+      if (!p || !p.name) continue
+      const presetId = personaPresetId(p.name)
+      try {
+        const promptText = renderPersonaPrompt(p)
+        const definition = await personaPresetFromShell(roster, shellId, p.name, presetId, promptText)
+        presetNames.set(presetId, p.name)
+        await registerPresetDefinition(roster, definition, promptText)
+      } catch (error) {
+        deps.ctx.logger?.warn?.(`persona preset warm-up failed for "${p.name}": ${deps.message(error)}`)
+      }
+    }
+  }
+
+  /**
+   * 继续子会话前的兜底：若子会话日志记录的 `agentPreset` 在本进程官方表里尚未注册
+   *（例如进程重启后预热尚未覆盖到），用持久化的人设提示词 + 默认工具壳补注册后再交给官方恢复。
+   */
+  async function ensurePresetForChild(childId: string): Promise<void> {
+    const roster = deps.ctx.get?.('agentPresets')
+    if (!roster || typeof roster.register !== 'function' || typeof roster.list !== 'function') return
+    const rows = await Promise.resolve(roster.list()).catch(() => [])
+    const list = Array.isArray(rows) ? rows : []
+
+    let presetId = ''
+    let promptText = ''
+    try {
+      const query = deps.ctx.get?.('sessionQuery')
+      if (query && typeof query.observeSession === 'function') {
+        const obs = await query.observeSession(childId, {})
+        try {
+          presetId = String(obs?.header?.agentPreset ?? '')
+          if (!presetId && Array.isArray(obs?.events)) {
+            for (const e of obs.events) {
+              if (e?.type === 'agent-preset/selected' && e.data?.agentPreset) presetId = String(e.data.agentPreset)
+            }
+          }
+          if (Array.isArray(obs?.events)) {
+            const api = sessionStoreApi()
+            for (const e of obs.events) {
+              const rec = api && typeof api.pluginRecordOf === 'function'
+                ? (api.pluginRecordOf as (x: unknown) => { type: string; data?: any } | undefined)(e)
+                : undefined
+              if (rec && rec.type === PERSONA_RECORD_TYPE && typeof rec.data?.prompt === 'string') promptText = rec.data.prompt
+            }
+          }
+        } finally {
+          if (typeof obs?.dispose === 'function') await obs.dispose().catch(() => undefined)
+        }
+      }
+    } catch { /* 读不到观察结果时按内存映射尝试 */ }
+
+    if (!presetId || !presetId.startsWith('tool-management-child-')) return
+    if (list.some((r: any) => r && r.id === presetId)) return
+    if (!promptText) promptText = presetPrompts.get(presetId) || ''
+    if (!promptText) return
+    const shellId = (await defaultRosterShellId()) || ''
+    if (!shellId || typeof roster.readDocument !== 'function') return
+    try {
+      const name = presetNames.get(presetId) || childId
+      const definition = await personaPresetFromShell(roster, shellId, name, presetId, promptText)
+      await registerPresetDefinition(roster, definition, promptText)
+    } catch (error) {
+      deps.ctx.logger?.warn?.(`persona preset restore fallback failed for "${presetId}": ${deps.message(error)}`)
+    }
   }
 
   /** 把 `{ prompt, filter }` 写进子会话自己的日志，供跨进程重启冷恢复读取。 */
@@ -398,6 +505,7 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
       : undefined
 
     const timeZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return undefined } })()
+    await ensurePresetForChild(childId)
     await runtime.prompt({
       requestId: randomUUID(),
       childSessionId: childId,
@@ -537,6 +645,6 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
     PROVIDER_PACKAGES, providerMounts, hasProvider, ensureProvider,
     runOnce: (parentAgent: any, p: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean) =>
       runSerial(parentAgent, p, task, signal, toolFilter, inherit),
-    runSerial, continueSerial,
+    runSerial, continueSerial, warmPresets,
   }
 }
