@@ -136,8 +136,10 @@ export interface OfficialMcpBridge {
   setManagerServerEnabled(serverName: string, enabled: boolean): Promise<void>
   /** 从 manager 的 `config.servers` 删除一台。 */
   removeManagerServer(serverName: string): Promise<void>
-  /** 插入一条 `@deepseek-ai/dsh-mcp-manager/server` 行（config 不含 `enabled`）。 */
-  insertServerRow(serverName: string, config: Record<string, unknown>): Promise<string>
+  /** 当前宿主能否创建 server row；默认禁用需要 `pluginManager` 在插入后关闭行。 */
+  canInsertServerRow(enabled?: boolean): boolean
+  /** 插入一条 `@deepseek-ai/dsh-mcp-manager/server` 行（config 不含 `enabled`）；`enabled: false` 会在插入后立刻关闭，关闭失败回滚。 */
+  insertServerRow(serverName: string, config: Record<string, unknown>, options?: { enabled?: boolean }): Promise<string>
   /** 改一条 server row 的配置（保留行 id）。 */
   updateServerRow(id: string, serverName: string, config: Record<string, unknown>): Promise<void>
   /** 用官方插件管理器开关一条 server row。 */
@@ -409,9 +411,15 @@ export function createOfficialMcpBridge(source: OfficialMcpServiceSource): Offic
         delete servers[serverName]
       })
     },
-    async insertServerRow(serverName, config) {
+    canInsertServerRow(enabled = false) {
+      if (!editor() || !manager()) return false
+      return enabled || !!source.pluginManager()
+    },
+    async insertServerRow(serverName, config, options = {}) {
       const ed = editor()
       if (!ed) throw new Error('宿主未提供 configEditor')
+      const enabled = options.enabled !== false
+      if (!enabled && !source.pluginManager()) throw new Error('宿主未提供 pluginManager，无法创建默认关闭的服务器行')
       const baseId = 'mcp-server-' + serverName.toLowerCase().replace(/[^a-z0-9_-]/g, '-')
       const ids = new Set(ed.configuration().map((row) => row.entry.options.id))
       let id = baseId
@@ -420,6 +428,18 @@ export function createOfficialMcpBridge(source: OfficialMcpServiceSource): Offic
       const nextConfig: Record<string, unknown> = { ...config, serverName }
       delete nextConfig.enabled
       await ed.insert({ id, name: OFFICIAL_MCP_SERVER_ROW_MODULE, config: nextConfig })
+      if (!enabled) {
+        try {
+          await this.setServerRowEnabled(id, false)
+        } catch (e) {
+          // 新行已启动但关闭失败：删除刚插入的行，避免留下用户未要求启用的服务器。
+          try {
+            const inserted = findServerRow(ed, id)
+            if (inserted) await ed.remove(inserted.entry)
+          } catch { /* 回滚尽力而为，保留原始关闭错误 */ }
+          throw e
+        }
+      }
       return id
     },
     async updateServerRow(id, serverName, config) {

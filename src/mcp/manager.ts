@@ -1579,12 +1579,55 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
       row.env = sanitize(parseKv(args.env))
     }
     const officialBridge = deps.officialMcp
-    if (officialBridge && officialBridge.available()) {
+    const wantEnabled = args.enabled === true
+    const officialReady = !!officialBridge && officialBridge.available()
+    // 默认写入官方 server row：官方 Connectors 开启时可见可改，未开启时仍由
+    // mcpManager 管理；要求默认禁用而宿主缺 pluginManager 时退回 manager 配置。
+    if (officialBridge && officialReady && officialBridge.canInsertServerRow(wantEnabled)) {
       const entry = buildOfficialEntry(
         transport === 'streamable-http'
           ? { transport, url: row.url, headers: row.headers }
           : { transport, command: row.command, args: row.args, env: row.env },
-        { enabled: args.enabled === true, forRow: false },
+        { forRow: true },
+      )
+      return withWriteLock(async () => {
+        let officialId: string
+        try {
+          officialId = await officialBridge.insertServerRow(serverName, entry, { enabled: wantEnabled })
+        } catch (e) {
+          return { ok: false, error: '写入官方 MCP 配置失败: ' + message(e) }
+        }
+        const out: any = {
+          ok: true,
+          row: {
+            id: officialId,
+            serverName,
+            transport,
+            url: row.url ?? null,
+            command: row.command ?? null,
+            args: row.args ?? null,
+            env: row.env ?? null,
+            headers: row.headers ?? null,
+            level: 'project',
+            disabled: !wantEnabled,
+            source: OFFICIAL_ROW_SOURCE,
+          },
+          ...(guardNotes.length ? { warning: guardNotes.join('；') } : {}),
+        }
+        const note = String((args && args.note) == null ? '' : args.note).trim()
+        if (note) {
+          const noted = await writeNoteUnderLock(officialId, note)
+          if (!noted.ok) out.warning = out.warning ? out.warning + '；' + noted.error : noted.error
+        }
+        return out
+      })
+    }
+    if (officialBridge && officialReady) {
+      const entry = buildOfficialEntry(
+        transport === 'streamable-http'
+          ? { transport, url: row.url, headers: row.headers }
+          : { transport, command: row.command, args: row.args, env: row.env },
+        { enabled: wantEnabled, forRow: false },
       )
       const officialId = officialManagerRowId(serverName)
       return withWriteLock(async () => {
@@ -1605,7 +1648,7 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
             env: row.env ?? null,
             headers: row.headers ?? null,
             level: 'global',
-            disabled: args.enabled !== true,
+            disabled: !wantEnabled,
             source: OFFICIAL_MANAGER_SOURCE,
           },
           ...(guardNotes.length ? { warning: guardNotes.join('；') } : {}),
