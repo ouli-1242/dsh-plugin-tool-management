@@ -431,7 +431,7 @@
         "compat.update.available": "插件有兼容更新：{current} → {best}", "compat.update.current": "插件已是最新兼容版本（{current}）",
         "compat.update.localAhead": "本地版本 {current} 比 registry 上兼容的最高版 {best} 更新", "compat.update.none": "registry 上没有与宿主 {host} 兼容的版本",
         "compat.update.incompatible": "当前插件版本 {current} 与本宿主 {host} 不兼容", "compat.update.hostUnknown": "取不到宿主版本，已跳过更新检查",
-        "compat.update.proxy": "检测到代理环境，已跳过更新检查（不穿透代理）", "compat.update.unknown": "更新检查暂不可用",
+        "compat.update.proxy": "检测到代理环境，已跳过更新检查（不穿透代理）", "compat.update.notUpdatable": "当前插件不是从官方 registry 安装的（例如本地路径 / file: 链接），官方插件管理器不能直接升级", "compat.update.unknown": "更新检查暂不可用",
         // 顶部栏那颗「检查更新」键：结论句复用上面那批 compat.update.*，这里只补键本身的
         // 标签、进行态与重试提示。
         "update.check": "检查更新", "update.checking": "正在检查更新…", "update.recheck": "点击重新检查",
@@ -439,10 +439,13 @@
         // 有兼容更新时那颗键**外观不变**（只多一个红点），但无障碍名换成「更新」——
         // 读屏该读到"有更新"，而不是泛泛的"检查"。
         "update.action": "更新",
-        // 升级入口只给命令，不在界面内安装：插件不能自我安装，宿主也没有更新已装插件的接口。
-        // 命令里的版本由服务端固定，不出现 @latest。
-        "update.install.open": "查看升级命令", "update.install.title": "升级到 {version}",
-        "update.install.body": "插件不能自我安装，宿主也没有“更新已装插件”的接口。复制下面的命令到终端执行（当前 {current}，命令固定到 {version}，不会使用 @latest），完成后重启 DSH。",
+        // 官方 pluginManager 在场时直接一键更新；不可用时退回固定版本的手动命令（不出现 @latest）。
+        "update.install.open": "查看升级方式", "update.install.title": "升级到 {version}",
+        "update.install.body": "当前宿主或安装方式不支持由官方插件管理器直接更新。复制下面的命令到终端执行（当前 {current}，命令固定到 {version}，不会使用 @latest），完成后重启 DSH。",
+        "update.install.hostBody": "宿主插件管理器会下载并安装 {version}（当前 {current}）。安装期间插件可能短暂重载；完成后请重启 DSH 或刷新页面。",
+        "update.install.run": "立即更新", "update.install.running": "正在更新…",
+        "update.install.done": "已安装 {version}。请重启 DSH 或刷新页面让新版本生效。",
+        "update.install.failed": "更新失败", "update.install.failedWith": "更新失败：{error}",
         "update.install.after": "命令执行完再重启 DSH：运行中的仍是旧版本。",
         "update.install.copy": "复制命令", "update.install.copied": "已复制升级命令",
         // 仅更新模式：宿主版本超出完整功能范围，面板只保留升级入口。
@@ -1552,12 +1555,16 @@
         "compat.update.available": "Compatible update available: {current} → {best}", "compat.update.current": "Already on the newest compatible version ({current})",
         "compat.update.localAhead": "Local version {current} is newer than the newest compatible release ({best})", "compat.update.none": "No release on the registry is compatible with host {host}",
         "compat.update.incompatible": "Plugin {current} is not compatible with this host ({host})", "compat.update.hostUnknown": "Host version unavailable — update check skipped",
-        "compat.update.proxy": "Proxy environment detected — update check skipped (no proxy bypass)", "compat.update.unknown": "Update check unavailable",
+        "compat.update.proxy": "Proxy environment detected — update check skipped (no proxy bypass)", "compat.update.notUpdatable": "This plugin is not installed from a registry (for example a local path / file: link), so the host plugin manager cannot upgrade it directly", "compat.update.unknown": "Update check unavailable",
         "update.check": "Check for updates", "update.checking": "Checking for updates…", "update.recheck": "Click to check again",
         "update.failed": "Update check failed: {error}",
         "update.action": "Update",
-        "update.install.open": "View upgrade command", "update.install.title": "Upgrade to {version}",
-        "update.install.body": "The plugin cannot install itself, and the host exposes no 'update installed plugin' API. Copy the command below into a terminal (you are on {current}; it is pinned to {version}, never @latest), then restart DSH.",
+        "update.install.open": "View upgrade options", "update.install.title": "Upgrade to {version}",
+        "update.install.body": "This host or installation does not support one-click updates through the host plugin manager. Copy the command below into a terminal (you are on {current}; it is pinned to {version}, never @latest), then restart DSH.",
+        "update.install.hostBody": "The host plugin manager will download and install {version} (you are on {current}). The plugin may briefly reload during installation; restart DSH or refresh the page when it finishes.",
+        "update.install.run": "Update now", "update.install.running": "Updating…",
+        "update.install.done": "Installed {version}. Restart DSH or refresh the page to activate it.",
+        "update.install.failed": "Update failed", "update.install.failedWith": "Update failed: {error}",
         "update.install.after": "Restart DSH after running the command; the running copy is still the old version.",
         "update.install.copy": "Copy command", "update.install.copied": "Upgrade command copied",
         "updateOnly.checking": "Checking host compatibility…",

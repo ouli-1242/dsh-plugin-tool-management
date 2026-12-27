@@ -1,17 +1,18 @@
 // 更新检查—— 只读、可缓存、绝不自动更新。
 //
-// 判据只有一条：**每个候选版本自己的 `engines.dsh`**。插件版本号与宿主版本号之间没有可推导的
-// 对应关系（本仓库的版本约定是人工映射），拿 `latest` 或"版本号更大"当兼容结论都会把人带到
-// 一个装不上的版本上。所以：
-//   · 只从 registry 的 `versions` 里挑 `engines.dsh` 满足当前宿主的；
-//   · 挑不出来就说 `no-compatible-version`，不给"最新版"这种没有意义的答案；
-//   · 命令固定 `dsh plugin --profile <p> add <pkg>@<version>`，**绝不出现 `@latest`**。
+// 优先走官方 `pluginManager.listVersions()`：宿主已经按运行中的宿主版本筛好每个候选的
+// 兼容性（`incompatible` / `bundle` / `deprecated`），并沿用宿主配置的下载源与代理。
+// 官方不可用（旧宿主 / 回退）时才走内置的 npm registry 检查，判据仍是每个候选版本自己的
+// `engines.dsh`（插件版本号与宿主版本号之间没有可推导的对应关系）。
+//   · 挑不出兼容版本就说 `no-compatible-version`，不给"最新版"这种没有意义的答案；
+//   · 真正安装走官方 `pluginManager.updateBundle()`；手工回退命令固定到具体版本，绝不出现 `@latest`。
+//   · 本地 / file: / git 安装由官方返回 `not-updatable`，如实告诉用户不能一键升级。
 //
 // 下载源跟宿主走，不自己再定一套：`pluginManager.registries()` 给出配置的第一源与 fallback，
 // `pluginRegistryProbe.fastest()` 是宿主自己的双源测速；两个都取不到时退回 npm 官方单源。
 // 这里只把宿主的顺序落成请求顺序 —— 私有源优先是用户明确配置的意图，测速结果不许把它挤后。
 //
-// 网络策略：只请求 npm registry（不穿透代理）；首源 3 秒、回退源 4 秒——镜像的元数据可能比
+// 网络策略（内置回退路径）：只请求 npm registry（不穿透代理）；首源 3 秒、回退源 4 秒——镜像的元数据可能比
 // `/ping` 慢得多，3 秒会把能通的路判死；检测到代理环境变量直接返回 `proxy-unsupported`，
 // 不尝试穿透（穿透失败会挂住启动流程，而这件事本来就不该阻塞任何东西）。
 import { mkdir, readFile } from 'node:fs/promises'
@@ -52,6 +53,7 @@ export type UpdateStatus =
   | 'no-compatible-version'
   | 'current-incompatible'
   | 'local-ahead'
+  | 'not-updatable'
   | 'host-unknown'
   | 'proxy-unsupported'
   | 'unknown'
@@ -72,6 +74,12 @@ export interface UpdateCheckResult {
   source: string | null
   /** 可直接复制的安装命令（`bestCompatible` 为空时是 null）。 */
   command: string | null
+  /** 是否可由官方 `pluginManager.updateBundle()` 直接升级。 */
+  canInstall?: boolean
+  /** 结论来源：官方插件管理器或内置 registry 检查。 */
+  via?: 'plugin-manager' | 'registry'
+  /** 官方版本列表回答的 registry（null = pnpm 默认源）。 */
+  registry?: string | null
   checkedAt: string
   fromCache: boolean
   error?: string
@@ -89,6 +97,10 @@ export interface UpdateCheckerOptions {
   currentEngines?: string | null
   /** 安装命令里的 profile 名；未知时命令里写 `<profile>`。 */
   profile?: string | (() => string | undefined)
+  /** 官方插件管理器的版本列表（`pluginManager.listVersions(PACKAGE_NAME)`）；在场时优先使用。 */
+  listVersions?: () => Promise<OfficialVersionList>
+  /** 等官方版本列表的上限（默认 10s）：不走内置 fetch 的 3 秒预算。 */
+  listTimeoutMs?: number
   /** 宿主的下载源登记（`pluginManager.registries()`）；取不到 = null，退回单源。 */
   registries?: () => Promise<HostRegistries | null>
   /** 宿主双源测速（`pluginRegistryProbe.fastest()`）；返回命中的源或 null。 */
@@ -131,6 +143,46 @@ interface RegistryVersion {
 interface RegistryMeta {
   'dist-tags'?: { latest?: string }
   versions?: Record<string, RegistryVersion>
+}
+
+/** 官方 `pluginManager.listVersions()` 里一个候选版本的最小结构。 */
+export interface OfficialPluginVersion {
+  version: string
+  bundle?: boolean
+  deprecated?: string
+  prerelease?: boolean
+  tags?: readonly string[]
+  /** 官方按运行中的宿主版本算出的不兼容信息；缺席 = 兼容。 */
+  incompatible?: unknown
+}
+
+/** 官方 `pluginManager.listVersions()` 的返回（结构化投影，不引入官方包依赖）。 */
+export type OfficialVersionList =
+  | {
+    status: 'listed'
+    installed: string
+    registry: string | null
+    versions: readonly OfficialPluginVersion[]
+    omitted?: number
+  }
+  | {
+    status: 'refused'
+    problem: 'not-updatable' | 'not-found' | 'network' | 'unknown'
+    reason: string
+  }
+
+/** 官方 `pluginManager.updateBundle()` 结果的结构化投影。 */
+export interface UpdateInstallResult {
+  ok: boolean
+  from?: string
+  to?: string
+  step?: string
+  application?: string
+  restartRequired?: boolean
+  error?: string
+  restored?: boolean
+  restoreError?: string
+  warnings?: string[]
 }
 
 /** 代理环境变量：命中任意一个就当作"网络路径不确定"，不尝试请求。 */
@@ -287,6 +339,27 @@ export function pickBestCompatible(versions: RegistryVersion[] | Record<string, 
   return semver.rsort(compatible)[0] ?? null
 }
 
+/**
+ * 从官方 `listVersions()` 的候选里挑最高兼容版本。
+ *
+ * 官方已按运行中的宿主版本判好 `incompatible`；这里只剔除不兼容、被弃用、非 bundle 或
+ * 版本号不合法的条目。有稳定版时优先稳定版，避免把普通用户升到预发布。
+ */
+export function pickBestOfficialVersion(versions: readonly OfficialPluginVersion[]): string | null {
+  const compatible: string[] = []
+  for (const item of versions || []) {
+    if (!item || typeof item.version !== 'string' || !semver.valid(item.version)) continue
+    if (item.bundle === false) continue
+    if (item.incompatible !== undefined && item.incompatible !== null) continue
+    if (typeof item.deprecated === 'string' && item.deprecated.trim() !== '') continue
+    compatible.push(item.version)
+  }
+  if (!compatible.length) return null
+  const stable = compatible.filter((version) => semver.prerelease(version) === null)
+  const pool = stable.length ? stable : compatible
+  return semver.rsort(pool)[0] ?? null
+}
+
 /** 由"当前 / 宿主 / 最高兼容版本"三个事实得出状态（纯函数，便于测试）。 */
 export function updateStatusOf(input: {
   current: string
@@ -323,6 +396,7 @@ export function createUpdateChecker(options: UpdateCheckerOptions): UpdateChecke
   const fallbackTimeoutMs = options.fallbackTimeoutMs ?? 4000
   const planTimeoutMs = options.planTimeoutMs ?? 2500
   const probeTimeoutMs = options.probeTimeoutMs ?? 2000
+  const listTimeoutMs = options.listTimeoutMs ?? 10000
   const env = options.env ?? process.env
   const now = options.now ?? Date.now
   const cacheFile = join(options.stateDir, UPDATE_CHECK_FILE)
@@ -348,7 +422,9 @@ export function createUpdateChecker(options: UpdateCheckerOptions): UpdateChecke
   const finish = (status: UpdateStatus, extra: Partial<UpdateCheckResult> = {}): UpdateCheckResult => {
     const result: UpdateCheckResult = {
       // `host-unknown` 是"这一拍读不到宿主版本"，不是结论：按失败 TTL 缓存，等宿主就绪后重试。
-      ok: status !== 'unknown' && status !== 'host-unknown',
+      // `not-updatable` 也按失败 TTL 缓存：用户改用 registry 安装后不必等满 12h 才重新检查。
+      ok: status !== 'unknown' && status !== 'host-unknown' && status !== 'not-updatable',
+      via: 'registry',
       ...base(),
       status,
       checkedAt: new Date(now()).toISOString(),
@@ -370,6 +446,8 @@ export function createUpdateChecker(options: UpdateCheckerOptions): UpdateChecke
       if (!raw || typeof raw !== 'object') return null
       if (raw.current !== options.current) return null
       if ((raw.host || null) !== base().host) return null
+      // 旧版缓存没有 `via`：升级插件后必须重查一次，否则会继续沿用旧口径的结论。
+      if (raw.via !== 'plugin-manager' && raw.via !== 'registry') return null
       const age = now() - Date.parse(String(raw.checkedAt || ''))
       if (!Number.isFinite(age) || age < 0) return null
       const ttl = raw.ok === false ? failureTtlMs : ttlMs
@@ -411,10 +489,61 @@ export function createUpdateChecker(options: UpdateCheckerOptions): UpdateChecke
 
   const run = async (): Promise<UpdateCheckResult> => {
     const b = base()
-    if (proxyDetected(env)) return finish('proxy-unsupported')
     if (!b.host) return finish('host-unknown')
+    // 官方插件管理器优先：兼容性由宿主按运行中的宿主版本判定，下载源与代理也跟宿主走。
+    // 官方拒绝 `not-updatable`（本地路径 / file: 链接 / git 安装）时仍继续走内置 registry
+    // 检查，让用户看得到新版本；只是 `canInstall` 保持 false，升级卡退回固定版本命令。
+    let notUpdatableReason: string | null = null
+    if (typeof options.listVersions === 'function') {
+      let list: OfficialVersionList | null = null
+      try {
+        list = await settleWithin(async () => await options.listVersions!() as OfficialVersionList | null, listTimeoutMs)
+      } catch { list = null }
+      if (list && list.status === 'refused' && list.problem === 'not-updatable') {
+        notUpdatableReason = list.reason || 'not-updatable'
+      }
+      if (list && list.status === 'listed') {
+        const versions = Array.isArray(list.versions) ? list.versions : []
+        const validVersions = versions
+          .map((item) => (item && typeof item.version === 'string' ? item.version : ''))
+          .filter((version) => semver.valid(version))
+        const newest = validVersions.length ? (semver.rsort(validVersions)[0] ?? null) : null
+        const bestCompatible = pickBestOfficialVersion(versions)
+        const status = versions.length === 0
+          ? updateStatusOf({
+            current: options.current,
+            host: b.host,
+            bestCompatible: options.current,
+            currentEngines: options.currentEngines ?? null,
+          })
+          : updateStatusOf({
+            current: options.current,
+            host: b.host,
+            bestCompatible,
+            currentEngines: options.currentEngines ?? null,
+          })
+        const registry = typeof list.registry === 'string' ? list.registry : null
+        return finish(status, {
+          newest,
+          bestCompatible: versions.length === 0 ? null : bestCompatible,
+          source: registry,
+          via: 'plugin-manager',
+          canInstall: status === 'update-available' && bestCompatible !== null,
+          registry,
+        })
+      }
+    }
+    if (proxyDetected(env)) {
+      return notUpdatableReason !== null
+        ? finish('not-updatable', { via: 'plugin-manager', canInstall: false, error: notUpdatableReason })
+        : finish('proxy-unsupported')
+    }
     const fetchImpl = options.fetchImpl ?? globalThis.fetch
-    if (typeof fetchImpl !== 'function') return finish('unknown', { ok: false, error: 'fetch unavailable' })
+    if (typeof fetchImpl !== 'function') {
+      return notUpdatableReason !== null
+        ? finish('not-updatable', { via: 'plugin-manager', canInstall: false, error: notUpdatableReason })
+        : finish('unknown', { ok: false, error: 'fetch unavailable' })
+    }
     const plan = await resolveSources()
     // 最多试两个：首项（通常已经过测速）失败时用回退源兜一次，再多只是把等待拖长。
     const sources = plan.length ? plan.slice(0, 2) : [DEFAULT_REGISTRY]
@@ -430,7 +559,12 @@ export function createUpdateChecker(options: UpdateCheckerOptions): UpdateChecke
         lastError = e instanceof Error ? e.message : String(e)
       }
     }
-    if (!meta) return finish('unknown', { ok: false, error: lastError || 'registry unreachable' })
+    if (!meta) {
+      if (notUpdatableReason !== null) {
+        return finish('not-updatable', { via: 'plugin-manager', canInstall: false, error: notUpdatableReason })
+      }
+      return finish('unknown', { ok: false, error: lastError || 'registry unreachable' })
+    }
     const versions = meta && meta.versions && typeof meta.versions === 'object' ? meta.versions : {}
     const all = Object.keys(versions).filter((v) => semver.valid(v))
     const newest = all.length ? semver.rsort(all)[0] : (meta && meta['dist-tags'] && meta['dist-tags'].latest) || null

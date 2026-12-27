@@ -349,6 +349,9 @@ export const OP_REGISTRY: Readonly<Record<string, OpClass>> = Object.freeze({
   'injection-live': { readonly: true },
   // 更新检查：只读 registry 元数据并读/写自己的缓存，不改宿主与外部系统状态。
   'update-status': { readonly: true },
+  // 通过官方 pluginManager.updateBundle 替换已安装插件：改的是宿主 profile 依赖与磁盘文件，
+  // 按写门禁、不冻结（场景锁不是用来拦插件自身升级的）。
+  'update-install': { write: true },
   'backups-list': { readonly: true },
   // 注入设置（各域开关 / 压制型预设口径）写侧车。它是"配置"不是"宿主状态"，但改的是
   // 投递语义，按写操作门禁。读侧（不带 `set:true`）只回当前设置，是纯读。

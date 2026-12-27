@@ -25,7 +25,7 @@ import { MCP_TOOL_PREFIX, toolSchemasOf } from '../host-names.js'
 import { assessPresetReach, readPatchCarrierPresence, type PresetRosterLike, type ReachContext } from '../compat/preset-reach.js'
 import { runtimeNotes, type RuntimeNote } from '../compat/runtime-notes.js'
 import { AGENTS_MD_REFRESH_PACKAGE } from '../compat/host-contracts.js'
-import type { UpdateCheckResult } from '../update-check.js'
+import type { UpdateCheckResult, UpdateInstallResult } from '../update-check.js'
 import { pluginLog } from '../skills/service.js'
 import type { InjectSettings, LiveInjectionSnapshot } from '../context-inject.js'
 import type { SlashSettings } from '../slash-settings.js'
@@ -92,6 +92,8 @@ export interface CompatOpsDeps {
     check(force?: boolean): Promise<UpdateCheckResult>
     peek(): UpdateCheckResult | null
   }
+  /** 官方 pluginManager 更新入口：`update-install` 用来安装目标版本。 */
+  installUpdate?: (version: string) => Promise<UpdateInstallResult>
   /** 本插件声明的 inject 服务数（INJECT_SERVICES.length）：挂载行的依据文案用。 */
   injectServiceCount: number
   message(e: unknown): string
@@ -644,6 +646,18 @@ export function buildCompatOps(deps: CompatOpsDeps): Record<string, (args: any) 
         return { ...(await checker.check(Boolean(args && args.refresh))), ok: true, ...modeFields }
       } catch (e) {
         return { ok: true, status: 'unknown', current: null, host: null, newest: null, bestCompatible: null, source: null, command: null, checkedAt: null, fromCache: false, error: deps.message(e), ...modeFields }
+      }
+    },
+    // 通过官方 pluginManager.updateBundle 安装已检查到的目标版本（写操作，需带访问令牌）。
+    'update-install': async (args: any) => {
+      const installer = deps.installUpdate
+      if (!installer) return { ok: false, error: '宿主未提供 pluginManager 更新接口' }
+      const version = String(args && args.version || '').trim()
+      if (!version) return { ok: false, error: '缺少目标版本' }
+      try {
+        return await installer(version)
+      } catch (e) {
+        return { ok: false, error: deps.message(e) }
       }
     },
   }

@@ -18,7 +18,7 @@ import { hubPath } from './hub.js'
 import { installHttpApi, type WebServerService } from './http-api.js'
 import { createAccessToken } from './request-gate.js'
 import { createUpdateChecker } from './update-check.js'
-import { hostUpdateSources } from './update-sources.js'
+import { hostOfficialUpdates, hostUpdateSources } from './update-sources.js'
 import { writeFileAtomically } from './memories/index-io.js'
 import { runningHostVersion, type HostModeInfo } from './compat/host-mode.js'
 
@@ -103,6 +103,7 @@ export function applyUpdateOnly(options: UpdateOnlySurfaceOptions): void {
     + `${options.host.supportedRange}; running in update-only mode.`,
   )
 
+  const officialUpdates = hostOfficialUpdates(options.ctx)
   const checker = createUpdateChecker({
     stateDir: hubPath(),
     current: version,
@@ -151,10 +152,21 @@ export function applyUpdateOnly(options: UpdateOnlySurfaceOptions): void {
         }
       }
     },
+    'update-install': async (args: any) => {
+      const target = String(args && args.version || '').trim()
+      if (!target) return { ok: false, error: '缺少目标版本' }
+      try {
+        return await officialUpdates.install(target)
+      } catch (e) {
+        return { ok: false, error: message(e) }
+      }
+    },
   }
 
   const token = createAccessToken({ config: options.config })
-  const noWrites = new Set<string>()
+  // 仅更新模式唯一允许的写操作；与完整模式同一套访问令牌门禁。
+  const writeOps = new Set<string>(['update-install'])
+  const noSensitive = new Set<string>()
   installHttpApi({
     ctx: options.ctx,
     config: options.config,
@@ -178,9 +190,8 @@ export function applyUpdateOnly(options: UpdateOnlySurfaceOptions): void {
     BOOT_ID: token.BOOT_ID,
     markAccepted: token.markAccepted,
     unmarkAccepted: token.unmarkAccepted,
-    // 没有写 op；即便将来误加，令牌门禁仍按白名单生效（这里空集 = 不要求令牌）。
-    WRITE_OPS: noWrites,
-    SENSITIVE_OPS: noWrites,
+    WRITE_OPS: writeOps,
+    SENSITIVE_OPS: noSensitive,
   })
 
   writeMountHeartbeat(options, version)

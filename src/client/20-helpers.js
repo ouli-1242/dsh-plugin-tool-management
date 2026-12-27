@@ -969,5 +969,6 @@
       if (st === 'current-incompatible') return t('compat.update.incompatible', { current: cur, host: host })
       if (st === 'host-unknown') return t('compat.update.hostUnknown')
       if (st === 'proxy-unsupported') return t('compat.update.proxy')
+      if (st === 'not-updatable') return t('compat.update.notUpdatable')
       return t('compat.update.unknown')
     }

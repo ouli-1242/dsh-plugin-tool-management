@@ -79,7 +79,7 @@ import { installSceneLinkage } from './scene-linkage.js'
 import { createTokenConfig } from './token-config.js'
 import { hostModeInfo, runningHostVersion } from './compat/host-mode.js'
 import { applyUpdateOnly } from './update-only.js'
-import { hostUpdateSources } from './update-sources.js'
+import { hostOfficialUpdates, hostUpdateSources } from './update-sources.js'
 import { clearRuntimeNote, noteRuntime } from './compat/runtime-notes.js'
 import { presetRosterOf, reachNoticeForAgent } from './compat/preset-reach.js'
 import { installHttpApi, type WebServerService } from './http-api.js'
@@ -3778,6 +3778,7 @@ export default {
     // 更新检查：只读、后台预热、绝不自动更新。宿主版本在**请求时**才探测 ——
     // 启动期做一次全量能力探测不划算，而且探测结果本来就可能随装配阶段变化。
     // 缓存落 hub 根，`update-status` 与启动预热共用同一个 in-flight 请求。
+    const officialUpdates = hostOfficialUpdates(ctx)
     const updateChecker = createUpdateChecker({
       stateDir: hubPath(),
       current: PKG_VERSION,
@@ -4434,6 +4435,7 @@ export default {
       // 依赖显式传参，不再靠闭包隐式捕获。
       ...buildCompatOps({
         updateChecker,
+        installUpdate: officialUpdates.install,
         getSessionsRegistry: history.getSessionsRegistry,
         tools,
         readInjectSettings,

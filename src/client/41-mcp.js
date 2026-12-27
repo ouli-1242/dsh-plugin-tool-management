@@ -11,11 +11,10 @@
         //
         // 交互约定：
         //   · 没有更新时点击 = 查一次（只读 op `update-status` + `refresh:true`）；
-        //   · 有更新时点击 = 打开升级卡，展示**固定版本**的 CLI 命令供复制。
-        //     插件跑在宿主的 node_modules 里，不能自我安装；宿主也没有"更新已装插件"的接口
-        //     （`installBundle` 对已在 profile 依赖里的包在 HMR 下必拒），所以这里只给命令，
-        //     不承诺在界面内完成安装，也不出现 `@latest`。
-        //   · 检查结论用 toast 说（一句话结论，不必弹窗）；只有要给人抄命令时才弹卡。
+        //   · 有更新时点击 = 打开升级卡。官方 pluginManager 在场且 `canInstall` 为真时
+        //     直接调用 `update-install`（宿主 `pluginManager.updateBundle`）安装固定版本；
+        //     否则退回复制固定版本的 CLI 命令，不出现 `@latest`。
+        //   · 检查结论用 toast 说（一句话结论，不必弹窗）；只有要升级时才弹卡。
         //
         // 结果存**会话级**（`updateProbe`）：设置面板每次打开都会重挂本组件，重挂不该把
         // 「更新」抹掉，也不该每次都去读一遍盘。
@@ -32,10 +31,17 @@
           var cardOpen = co[0], setCardOpen = co[1]
           var cp = React.useState(false)
           var copied = cp[0], setCopied = cp[1]
+          var ib = React.useState(false)
+          var installBusy = ib[0], setInstallBusy = ib[1]
+          var ie = React.useState(null)
+          var installError = ie[0], setInstallError = ie[1]
+          var ir = React.useState(null)
+          var installResult = ir[0], setInstallResult = ir[1]
           var busy = state.busy === true
           var info = state.info
           var hasUpdate = !!info && String(info.status || '') === 'update-available'
           var targetVersion = String((info && info.bestCompatible) || '')
+          var canInstall = hasUpdate && !!info && info.canInstall === true
           // 服务端按当前 profile 拼好的命令；缓存读数读到 old cache 时也会重建（见 update-check.ts）。
           var command = String((info && info.command) || '')
 
@@ -94,16 +100,35 @@
             fail()
           }
 
+          /**
+           * 通过官方 pluginManager 安装固定版本。成功后不自动刷新整页：新版本可能已由 HMR
+           * 加载，页面重载交给用户（或宿主重连）决定；失败把原因留在卡里。
+           */
+          var runInstall = function () {
+            if (installBusy || !canInstall) return
+            setInstallError(null)
+            setInstallResult(null)
+            setInstallBusy(true)
+            apiCall('update-install', { version: targetVersion }).then(function (r) {
+              if (!r || r.ok !== true) throw new Error(String((r && r.error) || t('update.install.failed')))
+              setInstallResult(r)
+              showPluginToast(t('update.install.done', { version: String(r.to || targetVersion) }), 'ok')
+            }).catch(function (e) {
+              setInstallError(errMsg(e))
+              showPluginToast(t('update.install.failedWith', { error: errMsg(e) }), 'err')
+            }).then(function () { setInstallBusy(false) })
+          }
+
           var onUpdateClick = function () {
             if (busy) return
-            if (hasUpdate) { setCopied(false); setCardOpen(true); return }
+            if (hasUpdate) { setCopied(false); setInstallError(null); setCardOpen(true); return }
             check()
           }
 
           // 标题就是"这一下会做什么"：没答案时"查一次"，有答案时"再查一遍"，
-          // 有更新时"查看升级命令"。
+          // 有更新时"立即更新"或"查看升级方式"。
           var tip = busy ? t('update.checking')
-            : hasUpdate ? updateStatusText(info, t) + ' · ' + t('update.install.open')
+            : hasUpdate ? updateStatusText(info, t) + ' · ' + (canInstall ? t('update.action') : t('update.install.open'))
               : info ? updateStatusText(info, t) + ' · ' + t('update.recheck')
                 : t('update.check')
           var label = hasUpdate ? t('update.action') : t('update.check')
@@ -139,23 +164,29 @@
               onClose: function () { setCardOpen(false) },
               className: 'dsm-modal-sm',
             },
-              React.createElement('p', { className: 'dsm-help' }, t('update.install.body', {
-                current: String((info && info.current) || '?'),
-                version: targetVersion,
-              })),
+              React.createElement('p', { className: 'dsm-help' }, canInstall
+                ? t('update.install.hostBody', { current: String((info && info.current) || '?'), version: targetVersion })
+                : t('update.install.body', { current: String((info && info.current) || '?'), version: targetVersion })),
+              canInstall && installError ? React.createElement('div', { className: 'dsm-feedback dsm-error', role: 'alert' }, t('update.install.failedWith', { error: installError })) : null,
+              canInstall && installResult ? React.createElement('div', { className: 'dsm-feedback dsm-warning' }, t('update.install.done', { version: String(installResult.to || targetVersion) })) : null,
               command !== ''
                 ? React.createElement('pre', { className: 'dsm-code' }, command)
                 : React.createElement('p', { className: 'dsm-help' }, t('update.install.noCommand')),
-              React.createElement('div', { className: 'dsm-feedback dsm-warning' }, t('update.install.after')),
+              !canInstall ? React.createElement('div', { className: 'dsm-feedback dsm-warning' }, t('update.install.after')) : null,
               React.createElement('div', { className: 'dsm-modal-actions' },
                 React.createElement('button', {
                   type: 'button', className: 'dsm-btn dsm-btn-secondary',
                   onClick: function () { setCardOpen(false) },
                 }, t('btn.close')),
-                React.createElement('button', {
-                  type: 'button', className: 'dsm-btn', disabled: command === '',
+                command !== '' ? React.createElement('button', {
+                  type: 'button', className: canInstall ? 'dsm-btn dsm-btn-quiet' : 'dsm-btn',
+                  disabled: installBusy,
                   onClick: copyCommand,
-                }, copied ? t('update.install.copied') : t('update.install.copy'))))
+                }, copied ? t('update.install.copied') : t('update.install.copy')) : null,
+                canInstall && !installResult ? React.createElement('button', {
+                  type: 'button', className: 'dsm-btn', disabled: installBusy,
+                  onClick: runInstall,
+                }, installBusy ? t('update.install.running') : t('update.install.run')) : null))
               : null)
         }
 
