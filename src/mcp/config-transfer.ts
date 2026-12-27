@@ -35,7 +35,12 @@ export interface McpConfigTransferDeps {
   writePatch(abs: string, content: string): Promise<void>
   writeJsonFile(abs: string, data: any): Promise<void>
   mcpmList(): Promise<any>
-  collectAll(): Promise<{ rows: Array<{ id: string; serverName: string; level: string; disabled: boolean; config?: any }> }>
+  collectAll(): Promise<{ rows: Array<{ id: string; serverName: string; level: string; disabled: boolean; source?: string; config?: any }> }>
+  /**
+   * 官方来源路由：返回 `null` 表示该条仍走旧补丁路径；返回结果表示已由官方接口处理
+   *（失败时 `ok:false`，本条计入 `skipped`，不再回退去写补丁）。
+   */
+  importOfficial?(row: any, prevRow: any, notes: string[]): Promise<{ ok: true; id: string } | { ok: false; error: string } | null>
   normalizeImportItem(item: unknown): { ok: true; row: any } | { ok: false; error: string }
   duplicateGuard(before: string, after: string): { ok: false; error: string } | null
 }
@@ -170,6 +175,29 @@ export function createMcpConfigTransfer(deps: McpConfigTransferDeps): McpConfigT
           }
           row.url = urlGuard.value
           if (urlGuard.restored) importNotes.push(row.serverName + '：URL 未改动，已保留原值')
+        }
+        if (typeof deps.importOfficial === 'function') {
+          let handled: { ok: true; id: string } | { ok: false; error: string } | null = null
+          try {
+            handled = await deps.importOfficial(row, idTaken ? prevRow : null, importNotes)
+          } catch (e) {
+            handled = { ok: false, error: message(e) }
+          }
+          if (handled !== null) {
+            if (!handled.ok) {
+              skipped.push({ id: row.id, reason: handled.error })
+              continue
+            }
+            const prev = byId.get(row.id)
+            if (prev) byName.delete(prev.serverName)
+            byId.delete(row.id)
+            const nextSnapshot = { ...row, id: handled.id }
+            byId.set(handled.id, nextSnapshot)
+            byName.set(nextSnapshot.serverName, nextSnapshot)
+            added.push(handled.id)
+            if (idTaken && overwrite) overwritten.push(handled.id)
+            continue
+          }
         }
         // 覆盖：先把这个 id 从**两份**补丁里彻底清掉，再按它自己的层级插入导入行。
         // 清理与插入不是原子的，所以留住两份文件的清理前内容，插入失败就还原 ——

@@ -2397,8 +2397,82 @@ export function createMcpManager(deps: McpManagerDeps): McpManager {
   }
 
   // ---------- 配置的导出 / 导入 ----------
+  /**
+   * 导入写入路由：官方服务可用时新条目默认写官方 server row；覆盖已有官方条目时保持其来源。
+   * 返回 `null` 交给旧补丁路径（覆盖旧补丁行、或宿主不支持安全写官方来源时）。
+   */
+  async function importOfficial(
+    row: any,
+    prevRow: { id: string; serverName: string; disabled: boolean; source?: string; config?: Record<string, unknown> } | null,
+    notes: string[],
+  ): Promise<{ ok: true; id: string } | { ok: false; error: string } | null> {
+    const bridge = deps.officialMcp
+    if (!bridge || !bridge.available()) return null
+    const prevSource = prevRow && (prevRow.source === OFFICIAL_MANAGER_SOURCE || prevRow.source === OFFICIAL_ROW_SOURCE)
+      ? prevRow.source
+      : null
+    const prevConfig = prevRow?.config || {}
+    if (!prevRow) {
+      const form = row.transport === 'streamable-http'
+        ? { transport: row.transport, url: row.url, headers: row.headers }
+        : { transport: row.transport, command: row.command, args: row.args, env: row.env }
+      if (bridge.canInsertServerRow(!row.disabled)) {
+        const entry = buildOfficialEntry(form, { forRow: true })
+        const newId = await bridge.insertServerRow(row.serverName, entry, { enabled: !row.disabled })
+        return { ok: true, id: newId }
+      }
+      if (row.disabled) {
+        const entry = buildOfficialEntry(form, { enabled: false, forRow: false })
+        await bridge.addManagerServer(row.serverName, entry)
+        return { ok: true, id: officialManagerRowId(row.serverName) }
+      }
+      return null
+    }
+    if (!prevSource) return null
+    return withWriteLock(async () => {
+      const renaming = row.serverName !== prevRow.serverName
+      try {
+        if (prevSource === OFFICIAL_MANAGER_SOURCE) {
+          const entry = buildOfficialEntry(
+            row.transport === 'streamable-http'
+              ? { transport: row.transport, url: row.url, headers: row.headers }
+              : { transport: row.transport, command: row.command, args: row.args, env: row.env },
+            { previous: prevConfig, enabled: !row.disabled, forRow: false },
+          )
+          await bridge.updateManagerServer(prevRow.serverName, row.serverName, entry)
+          const nextId = officialManagerRowId(row.serverName)
+          if (renaming) await migrateOfficialRename(prevRow.id, nextId, prevRow.serverName, row.serverName, notes)
+          return { ok: true as const, id: nextId }
+        }
+        const entry = buildOfficialEntry(
+          row.transport === 'streamable-http'
+            ? { transport: row.transport, url: row.url, headers: row.headers }
+            : { transport: row.transport, command: row.command, args: row.args, env: row.env },
+          { previous: prevConfig, forRow: true },
+        )
+        let isDisabled = prevRow.disabled
+        // 先关再改配置：开启中的行改配置会直接重启，连不上时 editRow 会拒绝写入。
+        if (row.disabled && !isDisabled) {
+          await bridge.setServerRowEnabled(prevRow.id, false)
+          isDisabled = true
+        }
+        await bridge.updateServerRow(prevRow.id, row.serverName, entry)
+        if (!row.disabled && isDisabled) {
+          try {
+            await bridge.setServerRowEnabled(prevRow.id, true)
+          } catch (e) {
+            notes.push(row.serverName + '：配置已写入，但启用未成功（' + message(e) + '），可在列表手动重试')
+          }
+        }
+        if (renaming) await migrateOfficialRename(prevRow.id, prevRow.id, prevRow.serverName, row.serverName, notes)
+        return { ok: true as const, id: prevRow.id }
+      } catch (e) {
+        return { ok: false as const, error: '写入官方 MCP 配置失败: ' + message(e) }
+      }
+    })
+  }
   const { mcpmExport, mcpmImport, mcpmParsePatch } = createMcpConfigTransfer({
-    ensurePaths, withWriteLock, message, readPatch, writePatch, writeJsonFile, mcpmList, collectAll, normalizeImportItem, duplicateGuard,
+    ensurePaths, withWriteLock, message, readPatch, writePatch, writeJsonFile, mcpmList, collectAll, normalizeImportItem, duplicateGuard, importOfficial,
   })
 
   /**
