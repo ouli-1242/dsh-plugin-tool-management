@@ -52,6 +52,17 @@ export type SessionsGroupView = {
   dirMissing?: boolean
 }
 
+/** 公开工作区摘要（`Workspace` 接口在本域的最小投影）。 */
+export interface SessionsWorkspaceLike {
+  id?: unknown
+  title?: string
+  path?: string
+  defaultEnvironmentId?: unknown
+  sessionIds?: readonly string[]
+  /** 持久记账判据（不受 header 索引过滤影响）。 */
+  accounts?(sessionId: string): boolean
+}
+
 /** 归档工作区注册表（折叠自 dsh-archive-manager）的最小调用面。 */
 export interface SessionsRegistry {
   archiveSession(sessionId: string): Promise<void>
@@ -61,6 +72,12 @@ export interface SessionsRegistry {
   archivedSessionMetadata(): Promise<{ items: Array<{ sessionId: string; createdAt: number }> }>
   archivedSessionDetails?: () => Promise<{ items: Array<{ sessionId: string; createdAt?: number; cwd?: string; title?: string; archivedAt?: number }> }>
   archivedAt?(sessionId: string): number | undefined
+  /** 公开归档集合：优先于 `requireState()` 使用。 */
+  archivedSessionIds?: readonly string[]
+  /** 可选：公开工作区列表（新宿主 `WorkspaceRegistry.list()`；旧宿主回退 requireTable）。 */
+  list?(): readonly SessionsWorkspaceLike[]
+  /** 可选：公开按 id 取工作区；旧宿主缺该接口时回退 list/requireTable。 */
+  get?(id: string): SessionsWorkspaceLike | undefined
   /** 可选：工作区记账表（ArchiveWorkspaceRegistry 提供），history-list 用它反查会话归属与组标题。 */
   requireTable?(): { get(id: string): { title?: string; path?: string; defaultEnvironmentId?: unknown; sessionIds: string[] } | undefined; entries(): Array<[string, { title?: string; path?: string; defaultEnvironmentId?: unknown; sessionIds: string[] }]> }
   /** 可选：按工作区记录解析主目录（新宿主经默认环境读取目录，旧宿主退回记录上的 `path`）。 */
@@ -338,37 +355,67 @@ export function createHistoryDomain(deps: HistoryDomainDeps): HistoryDomain {
         dirExistsCache.set(k, ok)
         return ok
       }
-      const table = typeof registry.requireTable === 'function' ? registry.requireTable() : undefined
-      const state = typeof registry.requireState === 'function' ? registry.requireState() : undefined
-      if (table) {
-        const ids = state && Array.isArray(state.workspaceIds) && state.workspaceIds.length
-          ? state.workspaceIds
-          : [...table.entries()].map(([id]) => id)
-        for (const wid of ids) {
-          const rec = table.get(wid)
-          if (!rec || !Array.isArray(rec.sessionIds)) continue
-          const resolvedPath = typeof registry.workspaceMainDirectory === 'function'
-            ? registry.workspaceMainDirectory(rec)
-            : undefined
-          const path = resolvedPath ?? (typeof rec.path === 'string' && rec.path ? rec.path : undefined)
-          const title = (rec.title && String(rec.title)) || (path ? workspaceBaseName(path) : String(wid))
-          for (const sid of rec.sessionIds) if (!owned.has(sid)) owned.set(sid, wid)
-          if (path) {
-            liveByPath.set(workspacePathKey(path), wid)
-            liveRecords.push({ id: String(wid), path, title })
-          }
-          // 活登记也要探一次盘：登记还在、但磁盘上的工作区文件夹被删掉时，界面必须能及时
-          // 标出来（用户 ：「要怎么及时知道这个工作区实际文件夹已经被删除了」）。
-          const liveDirMissing = path !== undefined && !(await directoryExists(path))
-          const view: SessionsGroupView = {
-            id: 'ws:' + wid, title, kind: 'live', registered: true,
-            ...(path ? { path } : {}),
-            ...(liveDirMissing ? { dirMissing: true } : {}),
-          }
-          groupsById.set(view.id, view)
-          groups.push(view)
-          workspaces[wid] = { title, ...(path ? { path } : {}) }
+      // 优先公开 list()（新宿主 / 门面）；旧宿主缺 list() 时再读私有记账表与状态。
+      const publicList = typeof registry.list === 'function' ? registry.list() : undefined
+      const liveWorkspaces: Array<SessionsWorkspaceLike & { id: string }> = []
+      if (Array.isArray(publicList)) {
+        for (const ws of publicList) {
+          if (!ws || typeof ws.id !== 'string' || !ws.id) continue
+          // 官方 Workspace 是类实例，字段多在原型 getter 上；显式取值而不是展开。
+          liveWorkspaces.push({
+            id: ws.id,
+            ...(typeof ws.title === 'string' ? { title: ws.title } : {}),
+            ...(typeof ws.path === 'string' ? { path: ws.path } : {}),
+            defaultEnvironmentId: ws.defaultEnvironmentId,
+            ...(ws.sessionIds !== undefined ? { sessionIds: ws.sessionIds } : {}),
+            ...(typeof ws.accounts === 'function' ? { accounts: (sessionId: string) => ws.accounts!(sessionId) } : {}),
+          })
         }
+      } else {
+        const table = typeof registry.requireTable === 'function' ? registry.requireTable() : undefined
+        const state = typeof registry.requireState === 'function' ? registry.requireState() : undefined
+        if (table) {
+          const ids = state && Array.isArray(state.workspaceIds) && state.workspaceIds.length
+            ? state.workspaceIds
+            : [...table.entries()].map(([id]) => id)
+          for (const wid of ids) {
+            const rec = table.get(wid)
+            if (!rec) continue
+            liveWorkspaces.push({ ...rec, id: String(wid) })
+          }
+        }
+      }
+      for (const rec of liveWorkspaces) {
+        const wid = rec.id
+        // 公开 list() 的 sessionIds 已按 header 索引过滤；有 accounts 判据时以它为准，
+        // 避免旧宿主漏掉尚未被索引的归档会话归属。
+        if (typeof rec.accounts === 'function') {
+          for (const it of items) {
+            if (!owned.has(it.sessionId) && rec.accounts(it.sessionId)) owned.set(it.sessionId, wid)
+          }
+        } else if (Array.isArray(rec.sessionIds)) {
+          for (const sid of rec.sessionIds) if (!owned.has(sid)) owned.set(sid, wid)
+        }
+        const resolvedPath = typeof registry.workspaceMainDirectory === 'function'
+          ? registry.workspaceMainDirectory(rec)
+          : undefined
+        const path = resolvedPath ?? (typeof rec.path === 'string' && rec.path ? rec.path : undefined)
+        const title = (rec.title && String(rec.title)) || (path ? workspaceBaseName(path) : String(wid))
+        if (path) {
+          liveByPath.set(workspacePathKey(path), wid)
+          liveRecords.push({ id: String(wid), path, title })
+        }
+        // 活登记也要探一次盘：登记还在、但磁盘上的工作区文件夹被删掉时，界面必须能及时
+        // 标出来（用户 ：「要怎么及时知道这个工作区实际文件夹已经被删除了」）。
+        const liveDirMissing = path !== undefined && !(await directoryExists(path))
+        const view: SessionsGroupView = {
+          id: 'ws:' + wid, title, kind: 'live', registered: true,
+          ...(path ? { path } : {}),
+          ...(liveDirMissing ? { dirMissing: true } : {}),
+        }
+        groupsById.set(view.id, view)
+        groups.push(view)
+        workspaces[wid] = { title, ...(path ? { path } : {}) }
       }
       // 「见过的登记」快照：登记被删后仍能给出原命名，并区分「已移除」与「从未登记」。
       const snapshot = typeof registry.workspaceSnapshot === 'function' ? await registry.workspaceSnapshot() : undefined

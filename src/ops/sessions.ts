@@ -9,8 +9,8 @@
 // history-import / bundle-export / history-export / history-retention-get /
 // history-retention-set。
 //
-// 归档（archive）不在这里：那是宿主的原生入口（官方侧栏），本插件只经 `domain/changed`
-// 事件同步归档时刻（见 src/sessions/bridge.ts），不替用户发起归档。
+// 归档（archive）不在这里：那是宿主的原生入口（官方侧栏），本插件经官方 workspace 事件与
+// `domain/changed` 同步归档时刻（见 src/sessions/bridge.ts），不替用户发起归档。
 
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -34,11 +34,13 @@ interface SessionsRegistryLike {
   archivedSessionMetadata(): Promise<{ items: Array<{ sessionId: string; createdAt: number }> }>
   archivedSessionDetails?(): Promise<{ items: Array<{ sessionId: string; createdAt?: number; cwd?: string; title?: string; archivedAt?: number }> }>
   archivedAt?(sessionId: string): number | undefined
+  /** 公开归档集合（优先）：`archivedSessionIds` 为权威集合。 */
+  archivedSessionIds?: readonly string[]
   /**
-   * 注册表状态：`archivedSessionIds` 是**权威归档集合**（`workspaceIds` 为权威显示顺序）。
+   * 旧宿主兼容的注册表状态：`archivedSessionIds` 是**权威归档集合**（`workspaceIds` 为权威显示顺序）。
    *
    * `archivedSessionMetadata().items` 只是它的**有损投影**（读不到头部的会被跳过），
-   * 判「能不能删」必须用这里。宿主契约由 `compat/probe.ts` 的
+   * 判「能不能删」必须用公开 getter 或这里。宿主契约由 `compat/probe.ts` 的
    * `workspace-registry-state` 探针核对（两个字段都必须是数组）。
    */
   requireState?(): { workspaceIds: string[]; archivedSessionIds: string[] }
@@ -257,11 +259,14 @@ export function buildSessionOps(deps: SessionOpsDeps): Record<string, (args: any
       // 回一句「只能删除已归档的会话：请先归档，再删除」——**诊断是错的**（真因是读失败）。
       // 而批量路径（`deleteArchivedSessions` → `archivedSessionIdsForTarget`）用的是
       // `requireState().archivedSessionIds`，同一份数据两条路给出相反结论。
-      // 这里改成与批量路径同源；`requireState` 缺失（旧宿主）才退回投影 —— 投影只会**更小**，
-      // 方向仍是 fail-closed（宁可这次删不掉，也不要凭未知状态做不可逆操作）。
+      // 这里改成与批量路径同源：先读公开 getter，旧宿主缺 getter 再退 `requireState()`；
+      // 两者都缺失才退回投影 —— 投影只会**更小**，方向仍是 fail-closed。
       let archived: Set<string>
       try {
-        const authoritative = typeof registry.requireState === 'function' ? registry.requireState() : undefined
+        const direct = registry.archivedSessionIds
+        const authoritative = Array.isArray(direct)
+          ? { archivedSessionIds: direct }
+          : (typeof registry.requireState === 'function' ? registry.requireState() : undefined)
         if (authoritative && Array.isArray(authoritative.archivedSessionIds)) {
           archived = new Set(authoritative.archivedSessionIds.map((id) => String(id)))
         } else {

@@ -68,6 +68,7 @@ interface WorkspaceLike {
 	/** 新宿主提供的持久记账判据（不受 header 索引过滤影响）。 */
 	accounts?(sessionId: string): boolean;
 	attachSession?(sessionId: string): Promise<void>;
+	detachSession?(sessionId: string): Promise<void>;
 }
 
 /** 工作区归属恢复结果。 */
@@ -150,6 +151,8 @@ interface ArchiveWorkspaceConfig {
 interface HostWorkspaceRegistryInput {
 	archivedSessionIds: readonly string[];
 	archiveSession?(sessionId: string): Promise<void>;
+	list?(): readonly WorkspaceLike[];
+	get?(id: string): WorkspaceLike | undefined;
 	resolveByPath?(path: string): Promise<WorkspaceLike | undefined>;
 	create?(path: string, title?: string): Promise<WorkspaceLike>;
 }
@@ -176,6 +179,8 @@ interface HostWorkspaceRegistry extends RegistryLike {
 	 */
 	unarchiveSession?(sessionId: string): Promise<void>;
 	unarchiveSessions?(target: ArchivedBatchTarget): Promise<{ archivedSessionIds: string[]; unarchivedSessionIds: string[] }>;
+	list?(): readonly WorkspaceLike[];
+	get?(id: string): WorkspaceLike | undefined;
 	resolveByPath?(path: string): Promise<WorkspaceLike | undefined>;
 	create?(path: string, title?: string): Promise<WorkspaceLike>;
 }
@@ -396,6 +401,43 @@ var ArchiveWorkspaceRegistry = class {
 			} catch { /* 环境记录缺失时退回记录里的 path */ }
 		}
 		return typeof workspace?.path === "string" && workspace.path ? workspace.path : undefined;
+	}
+	/** 公开列出当前工作区；旧宿主缺 `list()` 时由记账表与状态按显示顺序重建。 */
+	list(): WorkspaceLike[] {
+		if (typeof this.registry.list === "function") {
+			const rows = this.registry.list();
+			if (Array.isArray(rows)) return [...rows];
+		}
+		const table = this.requireTable();
+		const state = this.requireState();
+		const workspaces: WorkspaceLike[] = [];
+		for (const workspaceId of state.workspaceIds) {
+			const record = table.get(workspaceId);
+			if (record === void 0) continue;
+			workspaces.push({
+				id: workspaceId,
+				...(typeof record.title === "string" ? { title: record.title } : {}),
+				...(typeof record.path === "string" ? { path: record.path } : {}),
+				defaultEnvironmentId: record.defaultEnvironmentId,
+				sessionIds: Array.isArray(record.sessionIds) ? record.sessionIds : [],
+				accounts: (sessionId: string) => Array.isArray(record.sessionIds) && record.sessionIds.includes(sessionId),
+			});
+		}
+		return workspaces;
+	}
+	/** 公开按 id 取工作区；旧宿主缺 `get()` 时退回记账表。 */
+	get(workspaceId: string): WorkspaceLike | undefined {
+		if (typeof this.registry.get === "function") return this.registry.get(workspaceId);
+		return this.list().find((workspace) => String(workspace.id ?? "") === workspaceId);
+	}
+	/**
+	 * 读权威归档集合。优先公开 getter，旧宿主缺 getter 时退回 `requireState()`；
+	 * 非数组直接抛错，调用方按 fail-closed 处理（宁可不删，也不凭未知状态做破坏性操作）。
+	 */
+	archivedIds(): string[] {
+		const raw = this.registry.archivedSessionIds as unknown;
+		if (Array.isArray(raw)) return [...new Set(raw.map((id) => String(id)))];
+		return [...new Set(this.requireState().archivedSessionIds)];
 	}
 	recordArchive(id: string, at: number | null) {
 		const task = this.ledgerTail.then(async () => {
@@ -728,7 +770,7 @@ var ArchiveWorkspaceRegistry = class {
 		}
 		const items: ArchivedSessionDetail[] = [];
 		const readTitle = createProjectionTitleReader((name) => this.ctx.get(name));
-		for (const sessionId of [...new Set(this.requireState().archivedSessionIds)]) {
+		for (const sessionId of this.archivedIds()) {
 			const entry: ArchivedSessionDetail = { sessionId, archivedAt: this.archivedAtMap.get(sessionId) };
 			try {
 				const header = await this.readSessionHeader(sessionId);
@@ -755,9 +797,7 @@ var ArchiveWorkspaceRegistry = class {
 	async archivedSessionMetadata(): Promise<{ items: Array<{ sessionId: string; createdAt: number }>; repairedSessionIds?: string[] }> {
 		const items: Array<{ sessionId: string; createdAt: number }> = [];
 		const repairedSessionIds: string[] = [];
-		for (const sessionId of [
-			...new Set(this.requireState().archivedSessionIds),
-		]) {
+		for (const sessionId of this.archivedIds()) {
 			try {
 				const header = await this.readSessionHeader(sessionId);
 				if (await this.repairArchivedProjection(header))
@@ -832,7 +872,7 @@ var ArchiveWorkspaceRegistry = class {
 			if (added === undefined) throw new Error(`unknown workspace "${workspaceId}"`);
 			await this.reconcileArchiveLedger();
 			return {
-				archivedSessionIds: [...this.requireState().archivedSessionIds],
+				archivedSessionIds: this.archivedSetResult().archivedSessionIds,
 				archivedSessionIdsAdded: [...added],
 			};
 		}
@@ -979,39 +1019,45 @@ var ArchiveWorkspaceRegistry = class {
 		}
 		await this.cleanSpill(sessionId);
 		await this.removeFromWorkspaceAccounts(sessionId);
-		const state = this.requireState();
-		if (state.archivedSessionIds.includes(sessionId)) {
-			await this.setState({
-				...state,
-				archivedSessionIds: state.archivedSessionIds.filter(
-					(id) => id !== sessionId,
-				),
-			});
-		}
+		await this.clearArchivedMarker(sessionId);
 		await this.recordArchive(sessionId, null);
+	}
+	/** 从归档集合移除标记；仍在官方写队列内，因此走现有 setState 回退而不是再入队 unarchive。 */
+	async clearArchivedMarker(sessionId: string) {
+		if (!this.archivedIds().includes(sessionId)) return;
+		const state = this.requireState();
+		if (!state.archivedSessionIds.includes(sessionId)) return;
+		await this.setState({
+			...state,
+			archivedSessionIds: state.archivedSessionIds.filter(
+				(id) => id !== sessionId,
+			),
+		});
 	}
 	/** 以归档集合顺序解析批量目标，避免依赖浏览器尚未加载完整的摘要投影。 */
 	archivedSessionIdsForTarget(target: ArchivedBatchTarget): string[] {
 		target = archivedBatchTargetSchema.parse(target);
-		const state = this.requireState();
-		const archivedSessionIds = [...new Set(state.archivedSessionIds)];
+		const archivedSessionIds = this.archivedIds();
 		if (target.scope === "all") return archivedSessionIds;
 		if (target.scope === "sessions") {
 			const selected = new Set(target.sessionIds);
 			return archivedSessionIds.filter((id) => selected.has(id));
 		}
+		const accountedFor = (workspace: WorkspaceLike, sessionId: string): boolean =>
+			typeof workspace.accounts === "function"
+				? workspace.accounts(sessionId)
+				: Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId);
 		if (target.scope === "workspace") {
-			const workspace = this.requireTable().get(target.workspaceId);
+			const workspace = this.get(target.workspaceId);
 			if (workspace === void 0)
 				throw new Error(`unknown workspace "${target.workspaceId}"`);
-			const accounted = new Set(workspace.sessionIds);
-			return archivedSessionIds.filter((id) => accounted.has(id));
+			return archivedSessionIds.filter((id) => accountedFor(workspace, id));
 		}
-		const accounted = /* @__PURE__ */ new Set();
-		const table = this.requireTable();
-		for (const workspaceId of state.workspaceIds) {
-			for (const sessionId of table.get(workspaceId)?.sessionIds ?? [])
-				accounted.add(sessionId);
+		const accounted = new Set<string>();
+		for (const workspace of this.list()) {
+			for (const sessionId of archivedSessionIds) {
+				if (accountedFor(workspace, sessionId)) accounted.add(sessionId);
+			}
 		}
 		return archivedSessionIds.filter((id) => !accounted.has(id));
 	}
@@ -1104,15 +1150,7 @@ var ArchiveWorkspaceRegistry = class {
 		await this.removeTranscriptDirectory(sessionId);
 		// 只有物理工件删除成功后才能提交记账清理；否则批量目标会因归档标记
 		// 或工作区记账提前消失而无法重试。
-		const state = this.requireState();
-		if (state.archivedSessionIds.includes(sessionId)) {
-			await this.setState({
-				...state,
-				archivedSessionIds: state.archivedSessionIds.filter(
-					(id) => id !== sessionId,
-				),
-			});
-		}
+		await this.clearArchivedMarker(sessionId);
 		await this.removeFromWorkspaceAccounts(sessionId);
 		// 物理删除已成功：此时再清父类索引。后续记账失败时保留索引，便于重试。
 		this.forgetIndexedSession(sessionId);
@@ -1328,6 +1366,19 @@ var ArchiveWorkspaceRegistry = class {
 	}
 	/** 把 id 从每个工作区记录中移除，并刷新实体快照。 */
 	async removeFromWorkspaceAccounts(sessionId: string) {
+		// 新宿主有公开的 Workspace.detachSession（内部同样落记账表并刷新实体），优先走它。
+		if (typeof this.registry.list === "function") {
+			let legacyNeeded = false;
+			for (const workspace of this.list()) {
+				const accounted = typeof workspace.accounts === "function"
+					? workspace.accounts(sessionId)
+					: Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId);
+				if (!accounted) continue;
+				if (typeof workspace.detachSession !== "function") { legacyNeeded = true; continue; }
+				await workspace.detachSession(sessionId);
+			}
+			if (!legacyNeeded) return;
+		}
 		const table = this.requireTable();
 		const state = this.requireState();
 		for (const workspaceId of state.workspaceIds) {
@@ -1368,7 +1419,7 @@ var ArchiveWorkspaceRegistry = class {
 	 * 这条路：级联发生在删除主体内部，不经过任何 op 门禁。现在把不变量落到这里，而不是只写在
 	 * 注释里 —— 未归档的一律**保留**（之后可单独归档再删），并记一条日志说明保留了哪些。
 	 *
-	 * 归档集合取 `requireState().archivedSessionIds`（权威），不取 `archivedSessionMetadata()`
+	 * 归档集合取宿主公开的 `archivedSessionIds` getter（权威；旧宿主再退 `requireState()`），不取 `archivedSessionMetadata()`
 	 * 那份有损投影；`requireState()` 抛错时**一个都不删**（fail-closed：宁可不级联，也不凭未知
 	 * 状态做不可逆操作）。
 	 * @param storedIndex - 可选的批首 `id → header` 快照，见 {@link storedHeaderIndex}。
@@ -1398,7 +1449,7 @@ var ArchiveWorkspaceRegistry = class {
 					descendants.push(header.id);
 			}
 			// 先取归档集合再动手：它抛错时一个子会话都不会被删（fail-closed）。
-			const archived = new Set(this.requireState().archivedSessionIds);
+			const archived = new Set(this.archivedIds());
 			for (const childId of descendants) {
 				if (!archived.has(childId)) {
 					kept.push(childId);

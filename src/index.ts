@@ -3512,9 +3512,9 @@ export default {
      * 认领也按它跳过。
      *
      * 归档集合优先读**公开 getter** `archivedSessionIds`：`requireState()` 是宿主私有成员，
-     * 缺它时整条归档判定会静默失效（所有归档会话都漏进下拉）。表格也按 `history-list`
-     * 同一条取法（`requireState().workspaceIds` → `table.entries()`）兜底；两样都读不到时
-     * 不按成员过滤，宁可多列也不把该显示的会话藏起来。
+     * 缺它时整条归档判定会静默失效（所有归档会话都漏进下拉）。成员优先读公开 `list()`
+     * （旧宿主再按 `history-list` 同一条取法 `requireState().workspaceIds` → `table.entries()` 兜底）；
+     * 两样都读不到时不按成员过滤，宁可多列也不把该显示的会话藏起来。
      */
     async function scopeSessionRows(): Promise<ScopeSessionRow[]> {
       const registry = history.getSessionsRegistry()
@@ -3530,21 +3530,38 @@ export default {
           else archived = new Set((await registry.archivedSessionMetadata()).items.map((i) => String(i.sessionId)))
         }
       } catch { /* 归档集合读不到 → 全按未归档（宁可多列一条，也不把该显示的会话藏起来） */ }
-      // 当前会话区成员（工作区记账表里的 sessionIds 并集）。
+      // 当前会话区成员（优先公开 list()，旧宿主再取工作区记账表里的 sessionIds 并集）。
       let owned: Set<string> | null = null
       try {
-        const table = typeof registry.requireTable === 'function'
-          ? registry.requireTable() as { entries?(): Array<[string, { sessionIds?: readonly string[] }]>; get?(id: string): { sessionIds?: readonly string[] } | undefined }
-          : undefined
-        if (table) {
-          const state = typeof registry.requireState === 'function' ? registry.requireState() : undefined
-          const ids = state && Array.isArray(state.workspaceIds) && state.workspaceIds.length
-            ? state.workspaceIds.map((id) => String(id))
-            : (typeof table.entries === 'function' ? [...table.entries()].map(([id]) => String(id)) : [])
+        const listFn = (registry as { list?: unknown }).list
+        const publicList = typeof listFn === 'function' ? (listFn as () => unknown).call(registry) : undefined
+        if (Array.isArray(publicList)) {
           owned = new Set<string>()
-          for (const wid of ids) {
-            const rec = typeof table.get === 'function' ? table.get(wid) : undefined
-            for (const sid of rec && Array.isArray(rec.sessionIds) ? rec.sessionIds : []) owned.add(String(sid))
+          for (const ws of publicList as Array<{ accounts?: (sessionId: string) => boolean; sessionIds?: readonly string[] }>) {
+            if (!ws) continue
+            if (typeof ws.accounts === 'function') {
+              for (const header of headers) {
+                const id = header && typeof (header as { id?: unknown }).id === 'string' ? String((header as { id: string }).id) : ''
+                if (id !== '' && ws.accounts(id)) owned.add(id)
+              }
+            } else if (Array.isArray(ws.sessionIds)) {
+              for (const sid of ws.sessionIds) owned.add(String(sid))
+            }
+          }
+        } else {
+          const table = typeof registry.requireTable === 'function'
+            ? registry.requireTable() as { entries?(): Array<[string, { sessionIds?: readonly string[] }]>; get?(id: string): { sessionIds?: readonly string[] } | undefined }
+            : undefined
+          if (table) {
+            const state = typeof registry.requireState === 'function' ? registry.requireState() : undefined
+            const ids = state && Array.isArray(state.workspaceIds) && state.workspaceIds.length
+              ? state.workspaceIds.map((id) => String(id))
+              : (typeof table.entries === 'function' ? [...table.entries()].map(([id]) => String(id)) : [])
+            owned = new Set<string>()
+            for (const wid of ids) {
+              const rec = typeof table.get === 'function' ? table.get(wid) : undefined
+              for (const sid of rec && Array.isArray(rec.sessionIds) ? rec.sessionIds : []) owned.add(String(sid))
+            }
           }
         }
       } catch { owned = null }

@@ -353,18 +353,62 @@ export function createSessionsBridge(
     observe() {
       if (stopObserving) return;
       let previous = new Set(registry.archivedSessionIds);
-      // 官方的持久域通知也覆盖从官方侧栏或外部归档工具发起的归档操作。所以不 monkey patch
-      // `archiveSession`，也不去当它那本账的第二个写者。
-      stopObserving = ctx.on("domain/changed", (change) => {
-        // 官方事件类型把 value 声明为 unknown（载荷形状由 workspace 域规范决定）。
-        const payload = change.value as { archivedSessionIds?: readonly string[] } | undefined;
-        if (change?.domain !== workspaceDomainSpec.name || change.table !== "" || !Array.isArray(payload?.archivedSessionIds)) return;
-        const next = new Set(payload.archivedSessionIds);
+      let stopped = false;
+      const recordArchive = (id: string, at: number | null) => {
+        void onArchive(id, at).catch((error) => ctx.logger.warn(String(error)));
+      };
+      const syncFromRegistry = () => {
+        if (stopped) return;
+        const raw = registry.archivedSessionIds as unknown;
+        if (!Array.isArray(raw)) return;
+        const next = new Set(raw.map((id) => String(id)));
         const at = Date.now();
-        for (const id of next) if (!previous.has(id)) void onArchive(id, at).catch((error) => ctx.logger.warn(String(error)));
-        for (const id of previous) if (!next.has(id)) void onArchive(id, null).catch((error) => ctx.logger.warn(String(error)));
+        for (const id of next) if (!previous.has(id)) recordArchive(id, at);
+        for (const id of previous) if (!next.has(id)) recordArchive(id, null);
         previous = next;
-      });
+      };
+      // 官方事件与持久域通知都监听：前者覆盖官方归档 / 删除的最新语义，后者兜底旧宿主与
+      // 外部归档工具。两边都走 `previous` 差分，先后触发不会重复记账。
+      const onAny = (event: string, listener: (...args: any[]) => unknown): (() => void) => {
+        const service = ctx as unknown as { on(event: string, fn: (...args: any[]) => unknown): (() => void) | void };
+        const dispose = service.on(event, listener);
+        return typeof dispose === "function" ? dispose : () => { /* 宿主未返回撤销函数 */ };
+      };
+      const disposers: Array<() => void> = [];
+      disposers.push(onAny("domain/changed", (change: { domain?: string; table?: string; value?: { archivedSessionIds?: readonly string[] } }) => {
+        // 官方事件类型把 value 声明为 unknown（载荷形状由 workspace 域规范决定）。
+        const payload = change?.value;
+        if (change?.domain !== workspaceDomainSpec.name || change.table !== "" || !Array.isArray(payload?.archivedSessionIds)) return;
+        syncFromRegistry();
+      }));
+      disposers.push(onAny("workspace/session-archived", (request: { sessionId?: unknown } | undefined) => {
+        const id = typeof request?.sessionId === "string" ? request.sessionId : "";
+        if (!id) return;
+        if (!previous.has(id)) {
+          previous.add(id);
+          recordArchive(id, Date.now());
+        }
+      }));
+      disposers.push(onAny("workspace/session-unarchiving", () => {
+        // 事件在归档标记真正移除之前发出（监听者拒绝会保留归档态），此时读 getter 可能仍是
+        // 旧集合；延后一拍再同步，真正的移除状态由随后写入触发的 domain/changed 保证。
+        setTimeout(syncFromRegistry, 0);
+      }));
+      disposers.push(onAny("workspace/session-deleted", (request: { sessionIds?: readonly unknown[] } | undefined) => {
+        if (!request || !Array.isArray(request.sessionIds)) return;
+        for (const raw of request.sessionIds) {
+          const id = typeof raw === "string" ? raw : "";
+          if (!id) continue;
+          previous.delete(id);
+          recordArchive(id, null);
+        }
+      }));
+      stopObserving = () => {
+        stopped = true;
+        for (const dispose of disposers) {
+          try { dispose(); } catch { /* 作用域已释放 */ }
+        }
+      };
     },
     checkWorkspace,
     checkIndexShape,
