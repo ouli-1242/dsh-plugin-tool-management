@@ -276,7 +276,7 @@ export function createSubagentService(ctx: any, opts?: {
   // 正文 整段搬到 ./run-provider.js（一字未改，只把 ctx / req / message 三个
   // 闭包名字改走 deps）。`req` 由**这里**造好再传过去：provider 包是按 service.js 自己的
   // 位置解析的，把 createRequire 那行搬走等于换解析基准。
-  const { runSerial } = createRunProvider({ ctx, req, message })
+  const { runSerial, continueSerial } = createRunProvider({ ctx, req, message })
 
   /** 写操作 op 名集合（HTTP 端 WRITE_OPS 由它派生）。 */
   const writeOps = new Set([
@@ -538,6 +538,6 @@ export function createSubagentService(ctx: any, opts?: {
       }))
     },
   }
-  return { list, runSerial, ops, enabledStore, writeOps }
+  return { list, runSerial, continueSerial, ops, enabledStore, writeOps }
 }
-
+

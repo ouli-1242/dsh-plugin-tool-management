@@ -1,30 +1,55 @@
-// 人设的**运行侧**：官方 provider 包是否挂载、按需取用，以及在父 agent 上跑一次委派。
+// 人设的**运行侧**：官方 provider 包是否挂载、按需取用，以及在父 agent 上跑一次或继续一次委派。
 //
-// 正文从 subagents/service.ts 的 createSubagentService 闭包里整段搬来，一字未改 ——
-// 只把三个闭包作用域的名字改走 deps（moved-verify 按这一类容差机检，容差之外一字不同就报错）。
+// 运行模型（只有一种）：
+//   · 每次委派都同步跑完这一轮、返回子代理的最终输出文本；
+//   · 子会话本身是官方的持久可继续会话（`continuable`），跑完由官方回收运行时实例与并发名额，
+//     持久会话保留在磁盘与父会话的子智能体目录里；
+//   · 想接着聊：`continueRun` 经官方 `ctx.subagents.prompt` 投递到同一个子会话（冷子会话自动恢复），
+//     等到它就绪后取这一轮新增的 assistant 输出返回。
 //
-// 为什么是这一刀：`createRequire(import.meta.url)` 造出来的那个 `req` **留在 service.ts**
-// 并由 deps 传进来 —— provider 包是按 service.js 自己的位置解析的，把造 req 的那行搬走
-// 就等于换了解析基准。传引用才谈得上逐字不变。
-// 运行侧不碰人设清单的那份缓存（`cache` / `enabledCache` 都在 service.ts 那一层），
-// 所以它只需要 ctx / req / message 三件。
+// 人设与工具限制的持久化（不依赖进程内状态）：
+//   · 挂载在子会话自己的 `agent.ctx` 上（`systemPrompt.section` 覆盖 `deployment:persona-prefix`，
+//     `tools.restrict` 施加限制）—— 离会话最近的这层作用域在官方 `chainLayers` 里优先级最高；
+//   · 首次启动时同时用官方 `appendPluginRecord` 把 `{ prompt, filter }` 写进子会话日志
+//     （`plugin:` 命名空间 + `ignorable: true`，不进入模型上下文，fork / resume 自动携带）；
+//   · 进程重启后的冷恢复：`agents.resume` 同样触发 `agent/created`（官方 `serial` 会 await 监听器后才放行
+//     第一条 prompt），全局监听读回子会话日志里这条记录重新挂载，人设与工具限制不会因重启丢失。
 
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
 import { EXPECTED_MIN_HOST_VERSION } from '../compat/probe.js'
-// 深度探针与注入通道共用一份实现（口径分叉就会出现"目录说不能、工具却能"的错配）。
-// 方向是 service → context-inject，单向：context-inject 不 import 本模块。
 import {
   emptyResultNote,
   renderPersonaPrompt,
   RESULT_MAX,
   textOfBlocks,
 } from './persona-parse.js'
-import { childPresetDefinition } from './child-preset.js'
+import { childPresetDefinition, personaPresetId } from './child-preset.js'
 import type { PersonaDoc, ToolFilter } from './persona-types.js'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 
-// 拆出四层后 subagents/service.js 的公开面照旧（index.ts、ops/sessions.ts、scenes/candidates.ts、
-// subagents/tools.ts 与契约测试都按这个路径引）。
+const PERSONA_RECORD_TYPE = 'plugin:tool-management/persona'
+const PERSONA_SECTION_NAME = 'deployment:persona-prefix'
+
+interface PersonaRuntimeSpec {
+  prompt: string
+  filter: ToolFilter | null
+}
+
+/** 懒取官方 `dsh-session-store` 的插件记录读写函数；拿不到时退回进程内 Map 兜底。 */
+let sessionStoreModule: { appendPluginRecord?: unknown; pluginRecordOf?: unknown } | null | undefined
+function sessionStoreApi(): { appendPluginRecord?: unknown; pluginRecordOf?: unknown } | undefined {
+  if (sessionStoreModule !== undefined) return sessionStoreModule ?? undefined
+  try {
+    const req = createRequire(import.meta.url)
+    sessionStoreModule = req('@deepseek-ai/dsh-session-store')
+  } catch {
+    sessionStoreModule = null
+  }
+  return sessionStoreModule ?? undefined
+}
+
 export {
   catalogInjectedAt,
   catalogDepthOf,
@@ -51,7 +76,14 @@ export interface RunProviderDeps {
   message(e: unknown): string
 }
 
-/** 子智能体运行侧：按 `spawn` / `fork` 挂 provider，并负责一次委派的人设与工具限制。 */
+export interface RunOutcome {
+  text: string
+  /** 持久子会话 id，可直接作为 `agent_id` 继续追问。 */
+  runId: string
+  stopReason: string
+}
+
+/** 子智能体运行侧：按 `spawn` / `fork` 挂 provider，统一以可持续会话执行委派。 */
 export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
   const PROVIDER_PACKAGES = {
     spawn: { pkg: '@deepseek-ai/dsh-subagent-spawn-in-process', label: 'spawn (fresh session)' },
@@ -62,8 +94,7 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
   /**
    * provider 是否已在宿主运行时里注册。
    *
-   * 按名字查（`getProvider`）：两代宿主都有这个只读入口，而「枚举全部名字」的那份接口只在一代
-   * 上有 —— 拿它当判据会让另一代永远判成「没挂上」，于是重复挂载同名 provider 直接撞官方报错。
+   * 按名字查（`getProvider`）：宿主公开只读入口，避免在已注册时重复挂载同名 provider。
    */
   function hasProvider(runtime: any, kind: ProviderKind): boolean {
     const getProvider = runtime?.getProvider
@@ -81,8 +112,6 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
       )
     }
     if (hasProvider(runtime, kind)) return runtime
-    // 宿主既没有 getProvider() 也没有 list()：探测不了注册状态。不重复挂载（避免同名 provider
-    // 二次注册），交给 start 报官方错误兜底。
     if (typeof runtime.getProvider !== 'function' && typeof runtime.list !== 'function') return runtime
     if (!providerMounts[kind]) {
       const { pkg, label } = PROVIDER_PACKAGES[kind]
@@ -105,323 +134,409 @@ export function createRunProvider(deps: RunProviderDeps): Record<string, any> {
     return runtime
   }
 
-  /**
-   * 把某个人设的可选工具掩码装到**恰好那一个**子作用域上。
-   *
-   * 官方请求已不接受 toolFilter，所以这是唯一能在不放宽子会话继承工具的前提下装掩码的地方。
-   * 必须在那个子会话的 `agent/created` 里装：官方工厂会先 await 所有串行
-   * `agent/created` 监听器，**之后**才放行排队的第一条提示词
-   *（`dsh-agent/lib/types/index.js:334` → `announce`），所以在这里装上的限制在子会话第一次
-   * 调工具时已经生效。等到 `startActivation()` resolve 之后再装就有竞态：第一轮可能已经
-   * 带着继承来的工具跑完了。
-   */
-  function restrictChildTools(childAgent: any, filter: ToolFilter): () => void {
-    const tools = childAgent?.ctx?.get?.('tools')
-    if (!tools || typeof tools.restrict !== 'function') {
-      throw new Error('the subagent tool scope lacks tools.restrict(); cannot apply a tool restriction')
+  /** 把人设提示词与工具限制装到恰好那一个子会话作用域上（幂等）。 */
+  function applySpecToAgent(agent: any, spec: PersonaRuntimeSpec): void {
+    if (!agent?.ctx) throw new Error('subagent agent context is unavailable: cannot apply persona')
+    const systemPrompt = agent.ctx.get?.('systemPrompt')
+    if (!systemPrompt || typeof systemPrompt.section !== 'function') {
+      throw new Error('the subagent context lacks systemPrompt.section(): cannot apply persona prompt')
     }
-    const dispose = tools.restrict(filter)
-    return typeof dispose === 'function' ? dispose : () => undefined
-  }
-
-  /**
-   * 临时子预设的引用计数表：同一份定义（父预设 + 人设）只注册一次。
-   *
-   * 三件事逼着它存在（0.2.1）：
-   *   ① 复用 —— 同一个 (父预设, 人设) 反复委派时重复 `register()` 会因官方
-   *      `Duplicate agent preset` 直接失败；
-   *   ② 失败路径释放 —— 启动失败还留着定义，会在宿主 registry 里堆一份永久的插件树，
-   *      还会出现在 `agentPresets.list()` 的名单里；
-   *   ③ 追问子代理**不能**在启动后立刻注销 —— 冷恢复按 `agent-preset/selected` 投影找预设
-   *      （`dsh-subagent/lib/index.js` → `NOT_RESUMABLE`），提前注销会让后续追问失败。
-   * 引用归零才真正注销；插件卸载时统一释放（见 installChildPresetCleanup）。
-   */
-  const presetLeases = new Map<string, { refs: number }>()
-  /** 已注册的临时预设 → 官方返回的注销函数。 */
-  const presetUnregisters = new Map<string, () => Promise<void>>()
-
-  /**
-   * 取（必要时注册）一份临时子预设的引用；返回的 release 由调用方在 finally 里调。
-   */
-  async function acquireChildPreset(definition: PresetDefinition): Promise<() => Promise<void>> {
-    const id = definition.id
-    const existing = presetLeases.get(id)
-    if (existing !== undefined) {
-      existing.refs += 1
-      return async () => {
-        const lease = presetLeases.get(id)
-        if (lease === undefined || lease !== existing) return
-        lease.refs -= 1
-        if (lease.refs > 0) return
-        presetLeases.delete(id)
-        const unregister = presetUnregisters.get(id)
-        if (unregister === undefined) return
-        presetUnregisters.delete(id)
-        await unregister().catch(() => undefined)
+    systemPrompt.section({
+      name: PERSONA_SECTION_NAME,
+      order: typeof systemPrompt.getSectionOrder === 'function'
+        ? systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX')
+        : 0,
+      text: spec.prompt,
+    })
+    if (spec.filter) {
+      const tools = agent.ctx.get?.('tools')
+      if (!tools || typeof tools.restrict !== 'function') {
+        throw new Error('the subagent tool scope lacks tools.restrict(); cannot apply a tool restriction')
       }
-    }
-    const roster = deps.ctx.get?.('agentPresets')
-    if (!roster || typeof roster.register !== 'function') {
-      throw new Error('the agentPresets service is unavailable: cannot register the subagent persona preset')
-    }
-    let unregister: () => Promise<void>
-    try {
-      unregister = await roster.register(definition)
-    } catch (error) {
-      throw new Error(`failed to register the subagent persona preset: ${deps.message(error)}`)
-    }
-    presetLeases.set(id, { refs: 1 })
-    presetUnregisters.set(id, unregister)
-    return async () => {
-      const lease = presetLeases.get(id)
-      if (lease === undefined) return
-      lease.refs -= 1
-      if (lease.refs > 0) return
-      presetLeases.delete(id)
-      presetUnregisters.delete(id)
-      // 释放失败只影响清理，绝不让它盖住主路径的错误（调用方一律 catch 掉）。
-      await unregister().catch(() => undefined)
+      tools.restrict(spec.filter)
     }
   }
 
-  /** 插件卸载（HMR / 停用 / 更新）时释放全部临时预设。 */
-  function installChildPresetCleanup(): void {
+  const appliedAgents = new WeakSet<object>()
+  /** 首轮新建时按预留 childId 预存的运行参数（在 `agent/created` 里同步挂载，早于首条 prompt）。 */
+  const pendingSpecs = new Map<string, PersonaRuntimeSpec>()
+  /** 已挂载规格缓存（本进程内的会话 id → 规格），日志记录读取失败时的兜底。 */
+  const sessionSpecs = new Map<string, PersonaRuntimeSpec>()
+  const SESSION_SPEC_CACHE_LIMIT = 500
+  function rememberSessionSpec(id: string, spec: PersonaRuntimeSpec): void {
+    if (sessionSpecs.has(id)) sessionSpecs.delete(id)
+    sessionSpecs.set(id, spec)
+    while (sessionSpecs.size > SESSION_SPEC_CACHE_LIMIT) {
+      const oldest = sessionSpecs.keys().next().value
+      if (oldest === undefined) break
+      sessionSpecs.delete(oldest)
+    }
+  }
+
+  async function readPersistedSpec(session: any): Promise<PersonaRuntimeSpec | undefined> {
+    const api = sessionStoreApi()
+    if (!api || typeof api.pluginRecordOf !== 'function' || !session) return undefined
+    try {
+      const events = await session.readEvents()
+      if (!Array.isArray(events)) return undefined
+      let found: PersonaRuntimeSpec | undefined
+      for (const event of events) {
+        const record = (api.pluginRecordOf as (e: unknown) => { type: string; data?: unknown } | undefined)(event)
+        if (!record || record.type !== PERSONA_RECORD_TYPE) continue
+        const data = record.data as { prompt?: unknown; filter?: unknown } | undefined
+        if (!data || typeof data.prompt !== 'string' || !data.prompt.trim()) continue
+        const filter = normalizeFilter(data.filter)
+        found = { prompt: data.prompt, filter }
+      }
+      return found
+    } catch {
+      return undefined
+    }
+  }
+
+  function normalizeFilter(value: unknown): ToolFilter | null {
+    if (!value || typeof value !== 'object') return null
+    const v = value as { allow?: unknown; deny?: unknown }
+    const allow = Array.isArray(v.allow) ? v.allow.map(String) : undefined
+    const deny = Array.isArray(v.deny) ? v.deny.map(String) : undefined
+    if (!allow?.length && !deny?.length) return null
+    return { ...(allow?.length ? { allow } : {}), ...(deny?.length ? { deny } : {}) }
+  }
+
+  // 在 root ctx 监听 `agent/created`：新建、resume、官方冷恢复都会触发；官方 `announce` 以 `serial`
+  // await 所有监听器跑完，才向子会话 inbox 放行第一条 prompt，因此这里挂载一定早于首轮模型请求。
+  let stopCreatedListener: (() => void) | undefined
+  try {
+    if (typeof deps.ctx?.on === 'function') {
+      const dispose = deps.ctx.on('agent/created', async (payload: { agent?: unknown } | undefined) => {
+        const agent = payload?.agent as { id?: unknown; session?: unknown; ctx?: unknown } | undefined
+        if (!agent || !agent.ctx) return
+        const agentKey = agent as object
+        if (appliedAgents.has(agentKey)) return
+        const id = String(agent.id ?? '')
+        const pending = id ? pendingSpecs.get(id) : undefined
+        let spec: PersonaRuntimeSpec | undefined = pending
+        if (!spec) {
+          spec = (await readPersistedSpec(agent.session)) ?? sessionSpecs.get(id)
+        }
+        if (!spec) return
+        // 挂载前先标记，监听器失败由外层 catch 记录，不让半挂载状态重复叠加
+        appliedAgents.add(agentKey)
+        applySpecToAgent(agent, spec)
+        if (pending && id) pendingSpecs.delete(id)
+        rememberSessionSpec(id, spec)
+      })
+      stopCreatedListener = typeof dispose === 'function' ? dispose : undefined
+    }
+  } catch { /* ctx.on 不可用时启动路径仍按预留 childId 兜底 */ }
+
+  function installLifecycleCleanup(): void {
     if (typeof deps.ctx?.effect !== 'function') return
     try {
       deps.ctx.effect(() => () => {
-        presetLeases.clear()
+        try { stopCreatedListener?.() } catch { /* 已释放 */ }
+        stopCreatedListener = undefined
+        presetRegistrations.clear()
+        pendingSpecs.clear()
+        sessionSpecs.clear()
         const unregisters = [...presetUnregisters.values()]
         presetUnregisters.clear()
-        // 串行释放：官方 unregister 会 retire 一代并等它被收集，并发会互相踩代数。
+        // 串行注销：官方 unregister 会退役一代并回收不再被引用的插件树。
         let chain: Promise<void> = Promise.resolve()
         for (const unregister of unregisters) {
           chain = chain.then(() => Promise.resolve(unregister()).catch(() => undefined))
         }
         void chain
-      }, 'dsh-plugin-tool-management: child preset cleanup')
-    } catch { /* effect 不可用 → 只影响清理，不影响本次委派 */ }
+      }, 'dsh-plugin-tool-management: persona runtime cleanup')
+    } catch { /* effect 不可用时进程退出自然回收 */ }
   }
-  installChildPresetCleanup()
-  /**
-   * 一次委派的启动句柄。
-   *
-   * `continuable` 那支没有等待段：子代理在后台跑，产出由官方结算通知送回父代理。
-   */
-  type RunHandle =
-    | { continuable: true; runId: string }
-    | { continuable: false; activation: any; releasePreset: (() => Promise<void>) | undefined }
+
+  // 固定 id 预设缓存：按人设名固定 id，内容对应当前父预设组合。进程重启后按同 id 重新注册，
+  // 子会话日志里记录的 `agent-preset/selected` 仍能命中，冷恢复找到预设。
+  const presetRegistrations = new Map<string, string>()
+  const presetUnregisters = new Map<string, () => Promise<void>>()
+  installLifecycleCleanup()
+
+  async function ensurePersonaPreset(parentAgent: any, p: PersonaDoc): Promise<string> {
+    const presetId = personaPresetId(p.name)
+    const roster = parentAgent?.ctx?.get?.('agentPresets') ?? deps.ctx.get?.('agentPresets')
+    if (!roster || typeof roster.register !== 'function') {
+      throw new Error('the agentPresets service is unavailable: cannot register the subagent persona preset')
+    }
+    const definition = await childPresetDefinition(parentAgent, p, presetId)
+    const fingerprint = JSON.stringify(definition.plugins)
+    if (presetRegistrations.get(presetId) === fingerprint && presetUnregisters.has(presetId)) return presetId
+    // 先注销同 id 旧定义：官方 unregister 只标记退役，不阻塞正在运行的子代理。
+    const oldUnregister = presetUnregisters.get(presetId)
+    if (oldUnregister) {
+      presetUnregisters.delete(presetId)
+      presetRegistrations.delete(presetId)
+      await oldUnregister().catch(() => undefined)
+    }
+    let unregister: () => Promise<void>
+    try {
+      unregister = await roster.register(definition as PresetDefinition)
+    } catch (error) {
+      throw new Error(`failed to register the subagent persona preset: ${deps.message(error)}`)
+    }
+    presetRegistrations.set(presetId, fingerprint)
+    presetUnregisters.set(presetId, unregister)
+    return presetId
+  }
+
+  /** 把 `{ prompt, filter }` 写进子会话自己的日志，供跨进程重启冷恢复读取。 */
+  async function persistSpecToSession(childId: string, spec: PersonaRuntimeSpec): Promise<void> {
+    rememberSessionSpec(childId, spec)
+    const api = sessionStoreApi()
+    if (!api || typeof api.appendPluginRecord !== 'function') return
+    try {
+      const agents = deps.ctx.get?.('agents')
+      const session = agents?.get?.(childId)?.session
+      if (!session) return
+      ;(api.appendPluginRecord as (s: unknown, t: string, d: unknown) => number)(session, PERSONA_RECORD_TYPE, {
+        prompt: spec.prompt,
+        filter: spec.filter,
+      })
+    } catch (error) {
+      deps.ctx.logger?.warn?.(`subagent "${childId}" persona record persistence failed (in-memory fallback kept): ${deps.message(error)}`)
+    }
+  }
 
   /**
-   * 一次委派的**启动**阶段：走到子代理跑起来为止，不等它跑完。
-   *
-   * 为什么要拆成两段：等待段（`activation.result`）是纯等待，而启动段会碰共享状态
-   * （provider 挂载、临时子预设的注册、官方 `startActivation`）。串行只该护住启动段 ——
-   * 整趟串行会让"同时派三个人设"退化成排队，而那正是并行派活要解决的问题。
+   * 一次委派的启动阶段：串行只护住启动段（provider 挂载检查、预设注册、子会话创建），
+   * 启动完成后子代理各自并行跑。
    */
-  async function startRun(parentAgent: any, p: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean): Promise<RunHandle> {
-    // 这里**刻意没有**"预算用尽就拒绝"的前置检查：宿主统一决定委派深度
-    // （当前默认 maxDepth=1），本工具不传 maxDepth，也不自行判断能否继续委派。
-    //
-    // 通道选择：`inherit` → 官方 fork provider（子会话被**本次会话已完成的
-    // 对话**播种，`task` 只需写新增部分）；默认 → spawn（全新会话，任务必须自包含）。
-    // 为什么必须有这一档：官方的 `subagent_fork` 靠"继承上下文"赢走过模型的选择 —— 实测中
-    // 上下文里明明有「先在这里选人设…用 subagent_manager_run 执行」与
-    // `code-review` 人设，模型在**读进 README 之后**仍选了 `subagent_fork`：那能把已读内容带过去、
-    // 不必复述。人设通道缺这一档时，"贴合人设的任务"会持续被官方工具抢走 —— 补齐能力比改文案
-    // 更根本（模型选的是省力，不是没看见）。
+  async function startRun(parentAgent: any, p: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean): Promise<{ childId: string; result: Promise<any> }> {
     const kind: ProviderKind = inherit === true ? 'fork' : 'spawn'
     const runtime = await ensureProvider(kind)
-    // 工具限制三态：对象 = 调用方已按当前预设决定；null = 调用方明确决定不加限制；
-    // undefined = 调用方没决定（如别的入口直接调 runSerial）→ 回落人设里的旧格式全局名单。
     const legacyFilter: ToolFilter | null = (p.tools?.length || p.toolsDeny?.length)
       ? { ...(p.tools?.length ? { allow: p.tools } : {}), ...(p.toolsDeny?.length ? { deny: p.toolsDeny } : {}) }
       : null
     const resolved = toolFilter === undefined ? legacyFilter : toolFilter
-    // provider 与 model 是模型路由的两半：DSH 的 resolveModel(provider, model) 不做
-    // `provider/model` 字符串拆分，只改 model 会落在**主会话的 provider** 上——跨来源
-    // 指定模型（如 sensenova 的 sensenova-6.8-flash-lite）必须两个键一起给。
-    // 把这个对象发出去，否则那一格永远不生效。官方合并语义（`dsh-subagent/lib/index.js:471-483`）
-    // 是"先继承主会话的三项、再用这里的覆盖"，所以只给 reasoningEffort 时 provider/model
-    // 照旧继承；反过来，改了 provider/model 而没给 reasoningEffort 时，**继承来的那一档会被
-    // 删掉**（回落到该模型自己的默认）—— 那不是 bug，是官方的显式语义。
-    // 两条通道（一次性 / 可继续）共用这一段，所以提出来只写一次。
     const routeOptions = (p.provider || p.model || p.reasoningEffort)
       ? {
           agentOptions: {
             ...(p.provider ? { provider: p.provider } : {}),
             ...(p.model ? { model: p.model } : {}),
-            // 类型是官方的品牌串 `ReasoningEffortId`；我们的值本来就是 adapter 自己给的
-            // opaque id（界面从 `resolveModelInfo` 的清单里选出来的），所以这里只做归一、
-            // 不重新校验 —— 不支持的档位由官方在 provider I/O 之前拒。
             ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort as never } : {}),
           },
         }
       : {}
 
-    // 0.2.1 起 persona/toolFilter 不再属于 SubagentStartRequest。fork 明确不支持独立
-    // Agent Preset，因此带工具限制的 fork 必须在启动前报错，不能静默放宽权限。
-    if (kind === 'fork' && resolved !== null) {
-      throw new Error(
-        'fork does not support its own tool restriction: remove the tools/toolsDeny/toolsByPreset restriction this persona carries in this preset, '
-        + 'then use inherit=true; if the tool restriction is required, switch back to the default spawn (inherit=false).',
-      )
+    const spec: PersonaRuntimeSpec = {
+      prompt: renderPersonaPrompt(p),
+      filter: resolved && (resolved.allow?.length || resolved.deny?.length) ? resolved : null,
     }
+    const childId = 'tool-management-child-' + randomUUID()
+    pendingSpecs.set(childId, spec)
+    rememberSessionSpec(childId, spec)
 
-    let releasePreset: (() => Promise<void>) | undefined
+    const request = {
+      parent: parentAgent,
+      prompt: [{ type: 'text', text: task }],
+      ...routeOptions,
+    }
     let agentPreset: string | undefined
     if (kind === 'spawn') {
-      const definition = await childPresetDefinition(parentAgent, p)
-      releasePreset = await acquireChildPreset(definition)
-      agentPreset = definition.id
-    }
-
-    const childFilter = kind === 'spawn' ? resolved : null
-
-    // 带工具限制的 spawn：`childId` 由我们预留，并在父 scope 的 `agent/created` 上按
-    // **精确 id** 施加限制。
-    //
-    // 为什么必须这么做（0.2.1 的启动顺序）：官方本地激活的首条 prompt 在 `startLocal()`
-    // 里就入 inbox（`dsh-subagent/lib/index.js` 的 `submitMaterialized`），而 announce 是
-    // **串行 `agent/created` 监听全部完成后才放行收件箱**（`dsh-agent/lib/types/index.js`
-    // 的 `announce` → `await this.ctx.serial(entry.carrier, 'agent/created', …)`）。
-    // 所以在这里施加 = 首轮工具调用之前已生效；等 `startActivation()` 返回再
-    // `restrict()` 就慢了一步 —— 首轮看到的还是继承来的工具集，人设的工具限制形同虚设。
-    //
-    // 监听器里取不到 child 或没有 `restrict()` 时**明确抛错**：监听器抛出会让官方把这次
-    // 创建判失败并回滚（fail-closed），绝不静默放宽。
-    // `childFilter` 只在 !== null 时进入下面的分支，但 TS 的收窄在这里失效（闭包捕获 +
-    // 外层 `const childId` 的推导），所以显式把非空那份收窄出来。
-    const childFilterValue: ToolFilter | null = childFilter
-    const childId = childFilterValue === null ? undefined : 'tool-management-child-' + randomUUID()
-    let stopWatching: (() => void) | undefined
-    let restrictionFailure: Error | undefined
-    if (childId !== undefined) {
-      const parentCtx = parentAgent?.ctx
-      if (typeof parentCtx?.on !== 'function') {
-        await releasePreset?.().catch(() => undefined)
-        throw new Error('the parent agent scope is unavailable: cannot apply the tool restriction before the subagent is created')
+      try {
+        agentPreset = await ensurePersonaPreset(parentAgent, p)
+      } catch (error) {
+        pendingSpecs.delete(childId)
+        throw error
       }
-      const onCreated = (payload: any): void => {
-        const agent = payload && payload.agent
-        if (!agent || String(agent.id) !== String(childId)) return
-        try {
-          restrictChildTools(agent, childFilterValue as ToolFilter)
-        } catch (error) {
-          restrictionFailure = error instanceof Error ? error : new Error(String(error))
-          throw restrictionFailure
-        }
-      }
-      // `ctx.on` 没返回 disposer（老宿主 / 异常）→ 用恒空函数兜底：监听会随父 scope
-      // 生命周期结束，调用侧只需保证自己调 `stopWatching()` 时不再抛。
-      const stop = (parentCtx.on as (event: string, cb: (payload: any) => void) => (() => void) | void)('agent/created', onCreated)
-      stopWatching = typeof stop === 'function' ? stop : () => undefined
+      Object.assign(request, { agentPreset })
     }
 
     const startSignal = signal ?? new AbortController().signal
-    // 激活请求的任务字段平铺在**最外层**（`SubagentActivationSpec extends Omit<SubagentStartRequest,
-    // 'label' | 'signal'>`：`cwd` / `prompt` / `parent` / `agentPreset` / `agentOptions` / `maxDepth`）。
-    // rc.1 及更早把它们装在嵌套的 `request` 里，本插件不支持那种形状。所以这里拼成一份
-    // 扁平载荷。
-    const request = {
-      parent: parentAgent,
-      prompt: [{ type: 'text', text: kind === 'fork' ? renderPersonaPrompt(p) + '\n\n' + task : task }],
-      ...(agentPreset === undefined ? {} : { agentPreset }),
-      ...routeOptions,
-    }
-    const base = {
-      provider: kind,
-      label: p.name,
-      ...(childId === undefined ? {} : { childId }),
-      signal: startSignal,
-      delivery: p.continuable === true ? 'parent' : 'caller',
-    }
     let activation: any
     try {
-      activation = await runtime.startActivation({ ...base, ...request })
+      activation = await runtime.startActivation({
+        provider: kind,
+        label: p.name,
+        childId,
+        signal: startSignal,
+        // caller 投递：不往父会话塞“去 send_message”的指引、不发结算通知，结果由我们直接 await 返回。
+        delivery: 'caller',
+        ...request,
+      })
     } catch (error) {
-      try { stopWatching?.() } catch { /* ignore */ }
-      await releasePreset?.().catch(() => undefined)
-      // 失败可能就是我们自己的监听器抛的（fail-closed 那条）：那句话更接近根因，
-      // 别让官方的通用报错把它盖掉。
-      if (restrictionFailure !== undefined) {
-        throw new Error(`failed to apply the subagent tool restriction: ${restrictionFailure.message}`, { cause: error })
-      }
+      pendingSpecs.delete(childId)
       throw error
     }
+    const resolvedChildId = String(activation.childId ?? childId)
+    // 首条 prompt 在 startActivation resolve 时已经入 inbox，全局 agent/created 监听已在 announce
+    // 阶段挂载过 spec；这里再保险挂载一次（幂等由调用语义保证）并持久化到会话日志。
+    await persistSpecToSession(resolvedChildId, spec)
+    return { childId: resolvedChildId, result: activation.result }
+  }
 
-    // 创建窗口结束，监听器摘掉（它只服务这一个 child id）。
-    try { stopWatching?.() } catch { /* ignore */ }
-    if (restrictionFailure !== undefined) {
-      // 监听器抛了但激活仍然建立（理论竞态）：撤掉这次激活，绝不让一个限制没生效的
-      // 子代理继续跑。
-      await activation.dispose().catch(() => undefined)
-      await releasePreset?.().catch(() => undefined)
-      throw new Error(`failed to apply the subagent tool restriction: ${restrictionFailure.message}`)
+  async function finishNewRun(started: { childId: string; result: Promise<any> }): Promise<RunOutcome> {
+    const result = await started.result
+    const output = result?.output
+    const text = textOfBlocks(output, 'text')
+    const diagnostic = result?.diagnostic ? `\n\n[provider] ${String(result.diagnostic)}` : ''
+    const stopReason = String(result?.stopReason ?? 'completed')
+    // 不在跑完后 dispose：continuable 子会话由官方在空闲时回收运行时资源并保留持久会话。
+    return {
+      text: ((text || emptyResultNote(output, stopReason)) + diagnostic).slice(0, RESULT_MAX),
+      runId: started.childId,
+      stopReason,
     }
-    if (p.continuable === true) {
-      // 允许追问的子代理是**后台**跑的：产出不在这里，启动完就交回控制权。
-      // 这次激活不 dispose、临时预设也不释放 —— 追问要靠它们恢复（见 presetLeases 的注释）。
-      return { continuable: true, runId: String(activation.childId ?? '') }
+  }
+
+  /** 同一子会话的追问串行执行，避免两次并发追问互相把对方的回复取走。 */
+  const continueChains = new Map<string, Promise<unknown>>()
+
+  async function continueRun(_parentAgent: any, childId: string, task: string, signal: AbortSignal | undefined): Promise<RunOutcome> {
+    const runtime = await ensureProvider('spawn')
+    if (typeof runtime.prompt !== 'function') throw new Error('ctx.subagents lacks prompt(): this host cannot continue subagent conversations')
+    const signalObj = signal ?? new AbortController().signal
+    const agentsService = deps.ctx.get?.('agents')
+    let attachedAgent: any = agentsService?.get?.(childId)
+    const beforeSeq: number | undefined = attachedAgent?.session && Number.isInteger(attachedAgent.session.seq)
+      ? Number(attachedAgent.session.seq)
+      : undefined
+
+    const timeZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return undefined } })()
+    await runtime.prompt({
+      requestId: randomUUID(),
+      childSessionId: childId,
+      delivery: 'queue',
+      content: [{ type: 'text', text: task }],
+      ...(timeZone ? { clientTimeZone: timeZone } : {}),
+    }, signalObj)
+
+    // prompt resolve 表示消息已被 inbox 受理（冷恢复场景此刻 handle 已建立）。
+    if (!attachedAgent) {
+      const deadline = Date.now() + 5000
+      while (!attachedAgent && Date.now() < deadline) {
+        attachedAgent = agentsService?.get?.(childId)
+        if (!attachedAgent) await new Promise((r) => setTimeout(r, 50))
+      }
     }
-    return { continuable: false, activation, releasePreset }
+    if (!attachedAgent) {
+      throw new Error(`continued subagent "${childId}" is not live in ctx.agents after prompt acceptance`)
+    }
+    if (typeof attachedAgent.whenIdle === 'function') {
+      await attachedAgent.whenIdle()
+    }
+
+    const finalAssistantOutput = foldAssistantOutput
+    let output: unknown[] = []
+    try {
+      const events = await attachedAgent.session?.readEvents?.()
+      if (Array.isArray(events) && events.length) {
+        const startOffset = findTurnStartIndex(events, beforeSeq, task)
+        output = (finalAssistantOutput(events.slice(startOffset)) as any[]) ?? []
+      }
+    } catch { /* 下面走日志快照兜底 */ }
+    if (!output.length && typeof attachedAgent.session?.snapshotEvents === 'function') {
+      try {
+        const events = attachedAgent.session.snapshotEvents()
+        if (Array.isArray(events) && events.length) {
+          output = (finalAssistantOutput(events.slice(findTurnStartIndex(events, beforeSeq, task))) as any[]) ?? []
+        }
+      } catch { /* ignore */ }
+    }
+    const text = textOfBlocks(output, 'text')
+    const reasoning = textOfBlocks(output, 'reasoning')
+    // stopReason 尽量取自本轮最后一条 turn/end（区分 completed / max-tokens / aborted / error）。
+    let stopReason = 'completed'
+    let diagnostic = ''
+    try {
+      const events = await attachedAgent.session?.readEvents?.()
+      if (Array.isArray(events)) {
+        for (let i = events.length - 1; i >= findTurnStartIndex(events, beforeSeq, task); i--) {
+          if (events[i]?.type === 'turn/end') {
+            const reason = events[i].data?.reason
+            const kind = typeof reason === 'string' ? reason : (reason?.kind ?? reason?.type ?? 'completed')
+            stopReason = String(kind)
+            if (stopReason === 'error' && reason?.error?.code) diagnostic = '\n\n[provider] ' + String(reason.error.code)
+            break
+          }
+        }
+      }
+    } catch { /* 读不到时按 completed */ }
+    const fallback = reasoning ? '(the subagent returned no text — only reasoning)' : emptyResultNote(output, stopReason)
+    const finalBody = (text || fallback) + diagnostic
+    return { text: finalBody.slice(0, RESULT_MAX), runId: childId, stopReason }
+  }
+
+  /** 定位本轮开始位置：优先投递前会话末尾序号，其次最后一个匹配本轮文本的用户消息。 */
+  function findTurnStartIndex(events: any[], beforeSeq: number | undefined, taskText: string): number {
+    if (beforeSeq !== undefined) {
+      const idx = events.findIndex((e) => e && Number(e.seq) >= beforeSeq)
+      if (idx >= 0) return idx
+    }
+    const head = taskText.trim().slice(0, 40)
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]
+      if (!e || e.type !== 'user/message') continue
+      if (!head) return i
+      const msg = e.data?.message ?? e.data
+      const content = msg?.content
+      const text = textOfBlocks(content, 'text')
+      if (!text || text.includes(head)) return i
+    }
+    return 0
   }
 
   /**
-   * 一次委派的**等待**阶段：等子代理跑完，取结果并收尾。
-   *
-   * 与启动段分开，是为了让多次委派的**等待**能重叠：等待是纯等待，不碰共享状态。
+   * 与官方 `AssistantOutputFold`（`@deepseek-ai/dsh-subagent`）同口径的纯函数：取最后一条非空
+   * assistant 消息内容，没有时回退累计的流式 text 块。本地实现避免新增 peer 依赖。
    */
-  async function finishRun(handle: RunHandle): Promise<{ text: string; runId: string; stopReason: string; continuable?: true }> {
-    if (handle.continuable === true) {
-      return { text: '', runId: handle.runId, stopReason: 'started', continuable: true }
-    }
-    const activation = handle.activation
-    const releasePreset = handle.releasePreset
-    try {
-      const result = await activation.result   // 官方契约：child 级失败不 reject（stopReason 体现）
-      // 只取 `text` 块（见 textOfBlocks）。此前这里只判了 `typeof b.text === 'string'`，
-      // 于是 `reasoning` 块被当成正文 —— 子代理返回的正文里混着它的思考（计数、自我校验），
-      // 只有思考时整段返回思考。本机 298 条终局消息里 98.7% 命中。
-      const text = textOfBlocks(result.output, 'text')
-      // 官方 SubagentResult 的诊断字段是 `diagnostic`（旧代码读 .detail 恒空 → 失败时模型只见空输出）。
-      const diagnostic = (result as any).diagnostic ? `\n\n[provider] ${String((result as any).diagnostic)}` : ''
-      const stopReason = String((result as any).stopReason ?? 'completed')
-      return {
-        text: ((text || emptyResultNote(result.output, stopReason)) + diagnostic).slice(0, RESULT_MAX),
-        runId: String(activation.childId ?? ''),
-        stopReason,
+  function foldAssistantOutput(events: readonly any[]): readonly any[] | undefined {
+    let message: any[] | undefined
+    const partial: string[] = []
+    for (const event of events) {
+      if (!event || typeof event.type !== 'string') continue
+      if (event.type === 'assistant/message') {
+        const content = event.data?.message?.content
+        if (Array.isArray(content) && content.length > 0) {
+          message = content
+          partial.length = 0
+        }
       }
-    } finally {
-      await activation.dispose().catch(() => {})   // 官方前台语义：collection 后即弃
-      // 一次性子代理走完即弃：这一轮没人再需要这份预设定义。释放失败只影响清理，
-      // 所以 catch 掉 —— 它绝不能盖住上面已经算出 / 抛出的结果。
-      await releasePreset?.().catch(() => undefined)
+      if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+        try {
+          const text = joinAssistantStreamText(event.data?.stream ?? [])
+          if (message === undefined && typeof text === 'string' && text.length > 0) partial.push(text)
+        } catch { /* 畸形 stream 忽略，不影响正文消息 */ }
+      }
     }
-  }
-
-  /** 启动 + 等待走一遍（不重叠的那条路；并行通道见 runSerial）。 */
-  async function runOnce(parentAgent: any, p: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean): Promise<{ text: string; runId: string; stopReason: string; continuable?: true }> {
-    return finishRun(await startRun(parentAgent, p, task, signal, toolFilter, inherit))
+    if (message !== undefined) return message
+    const text = partial.join('')
+    return text.length > 0 ? [{ type: 'text', text }] : undefined
   }
 
   // 启动串行、等待重叠：同一时刻至多一次**启动**在途，启动完之后子代理们各自跑各自的。
-  // ⚠️ 这条不等于"至多一个子代理在跑"：允许追问（`continuable`）的子代理在 `startActivation()`
-  // 返回后仍在后台运行，而这里只串行化"启动"这一步。这是官方通道的固有语义（后台子级本来就
-  // 允许并存），不是本插件放宽了限制。
-  // 串行只护住启动段，是因为它会碰共享状态：provider 挂载（`ensureProvider` 的检查-执行不是
-  // 原子的）、临时子预设的注册（官方对重名直接报 `Duplicate agent preset`）、官方
-  // `startActivation`。等待段是纯等待，挂在链上只会让"同时派三个人设"退化成排队。
-  // `continuable: true` 的返回值是 `{ text: '', stopReason: 'started' }` —— 产出不在这里，
-  // 而由官方的结算通知在子代理结束时送到父代理（见 persona-types.ts 的 continuable 注释）。
   let chain: Promise<unknown> = Promise.resolve()
-  const runSerial = (parentAgent: any, p: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean) => {
+  const runSerial = (parentAgent: any, p: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean): Promise<RunOutcome> => {
     const start = () => startRun(parentAgent, p, task, signal, toolFilter, inherit)
     const started = chain.then(start, start)
-    // 链上只挂**启动**这一段：等待不占链（否则并行批次里的第二个人设仍要排队等第一个跑完）。
-    // 失败不污染链：启动抛错与等待抛错都不该让后面的委派一起挂掉。
     chain = started.then(() => undefined, () => undefined)
-    return started.then(finishRun)
+    return started.then(finishNewRun)
   }
 
-  return { PROVIDER_PACKAGES, providerMounts, hasProvider, ensureProvider, runOnce, runSerial }
+  const continueSerial = (parentAgent: any, childId: string, task: string, signal: AbortSignal | undefined): Promise<RunOutcome> => {
+    const key = String(childId)
+    const prev = continueChains.get(key) ?? Promise.resolve()
+    const run = prev.then(
+      () => continueRun(parentAgent, key, task, signal),
+      () => continueRun(parentAgent, key, task, signal),
+    )
+    const settled = run.then(() => undefined, () => undefined)
+    continueChains.set(key, settled)
+    void settled.then(() => {
+      if (continueChains.get(key) === settled) continueChains.delete(key)
+    })
+    return run
+  }
+
+  return {
+    PROVIDER_PACKAGES, providerMounts, hasProvider, ensureProvider,
+    runOnce: (parentAgent: any, p: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean) =>
+      runSerial(parentAgent, p, task, signal, toolFilter, inherit),
+    runSerial, continueSerial,
+  }
 }

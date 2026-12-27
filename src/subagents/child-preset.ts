@@ -75,8 +75,23 @@ function removePersonaRows(rows: unknown[]): unknown[] {
   return kept
 }
 
-/** 读父预设声明的那几行，拼出一份子预设定义。 */
-export async function childPresetDefinition(parentAgent: any, persona: PersonaDoc): Promise<PresetDefinition> {
+/** 人设名对应的稳定预设 id（ASCII 短串直接用，含中文等再哈希兜底；重启后可重现）。 */
+export function personaPresetId(personaName: string): string {
+  const safe = personaName.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)
+  if (safe) return CHILD_PRESET_PREFIX + safe
+  return CHILD_PRESET_PREFIX + createHash('sha256').update(personaName).digest('hex').slice(0, 24)
+}
+
+/** 预设组合内容指纹：父预设正文 + 人设提示词，判断固定 id 预设是否需要更新。 */
+export function presetFingerprint(parentPresetId: string, content: string, prompt: string): string {
+  return createHash('sha256').update(parentPresetId).update('\0').update(content).update('\0').update(prompt).digest('hex').slice(0, 16)
+}
+
+/**
+ * 读父预设声明的那几行，拼出一份子预设定义（保留父预设的工具/技能组合，人设行换成指定人设）。
+ * 预设 id 固定可重现，保证重启后冷恢复仍能按 id 挂载；工具限制另随子会话日志持久化。
+ */
+export async function childPresetDefinition(parentAgent: any, persona: PersonaDoc, presetId?: string): Promise<PresetDefinition> {
   const parentCtx = parentAgent?.ctx
   const roster = presetRosterOf(parentCtx)
   if (!roster || typeof roster.composedPreset !== 'function' || typeof roster.readDocument !== 'function' || typeof roster.register !== 'function') {
@@ -101,29 +116,45 @@ export async function childPresetDefinition(parentAgent: any, persona: PersonaDo
     throw new Error(`the composition of the parent agent preset "${parentPresetId}" is not a list of plugin rows; cannot clone it`)
   }
 
+  const plugins = withPersonaRow(parsed, persona)
+  return {
+    id: presetId ?? personaPresetId(persona.name),
+    name: `tool-management: ${persona.name}`,
+    description: `Persona subagent (${parentPresetId})`,
+    order: 1_000_000,
+    plugins,
+  }
+}
+
+function withPersonaRow(parsed: unknown[], persona: PersonaDoc): PresetDefinition['plugins'] {
   const plugins = removePersonaRows(parsed)
   plugins.unshift({
     id: 'tool-management-child-persona',
     name: '@deepseek-ai/dsh-persona',
     config: { prefix: renderPersonaPrompt(persona) },
   })
+  return plugins as PresetDefinition['plugins']
+}
 
-  // hash 必须覆盖**父预设的组合正文**：同一个 id 的内容可以被 profile 补丁改写，只按
-  // id + 人设定哈希会让改过的内容继续复用旧定义（冷恢复/追问时加载的是上一次构建的插件树）。
-  const hash = createHash('sha256')
-    .update(parentPresetId)
-    .update('\0')
-    .update(document.content)
-    .update('\0')
-    .update(persona.name)
-    .update('\0')
-    .update(renderPersonaPrompt(persona))
-    .digest('hex')
-    .slice(0, 16)
+/** 读一份指定父预设克隆出的定义与其内容指纹（供预设缓存比对）。 */
+export async function childPresetFromRoster(
+  roster: PresetRoster,
+  parentPresetId: string,
+  persona: PersonaDoc,
+  presetId: string,
+): Promise<{ definition: PresetDefinition; fingerprint: string }> {
+  const document = await roster.readDocument!(parentPresetId)
+  if (!document || typeof document.content !== 'string') throw new Error(`failed to read agent preset "${parentPresetId}"`)
+  const parsed = load(document.content, { schema: entryListSchema })
+  if (!Array.isArray(parsed)) throw new Error(`preset "${parentPresetId}" composition is not a list`)
   return {
-    id: CHILD_PRESET_PREFIX + hash,
-    name: `persona:${persona.name}`,
-    description: `Ephemeral child preset cloned from ${parentPresetId}`,
-    plugins: plugins as PresetDefinition['plugins'],
+    definition: {
+      id: presetId,
+      name: `tool-management: ${persona.name}`,
+      description: `Persona subagent (${parentPresetId})`,
+      order: 1_000_000,
+      plugins: withPersonaRow(parsed, persona),
+    },
+    fingerprint: presetFingerprint(parentPresetId, document.content, renderPersonaPrompt(persona)),
   }
 }

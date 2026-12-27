@@ -70,29 +70,8 @@ export interface PersonaDoc {
    */
   catalogDepth?: number
   /**
-   * **允许追问**（frontmatter `continuable: true`；缺省 = 一次性）。
-   *
-   * 一次性（默认）：`ctx.subagents.start()` 跑一轮就结算，产出作为**工具返回值**回到父代理，
-   * 子会话随即 `dispose()` —— 父代理此后再也找不到它。
-   * 可继续：`ctx.subagents.startContinuable()` 建一个**持久子会话**，在**收件箱受理时**即兑现
-   * （不是跑完），返回稳定 `childId`，子代理在后台继续跑。父代理之后用宿主自带的全局
-   * `send_message` / `interrupt_agent`（`@deepseek-ai/dsh-tool-subagent-control` 注册，与创建它的
-   * 工具无关）追问或中止 —— 所以本插件**不新增追问工具**。
-   *
-   * ⚠️ 三条官方语义决定了这条通道的结果是**异步**的（0.2.1 核实）：
-   *   · 启动时（`delivery: 'parent'` 且子代理手里有 `send_message`）会被追加一句返回指引
-   *     （`withContinuableReturnGuidance`），要求它**自己**把自包含结果 `send_message` 给父代理
-   *     —— 父代理不会自动收到它的转录、工具输出或思考；
-   *   · 结算时父代理**一定**收到一条 `subagent-settled` 通知（`notifySettlement` →
-   *     `createSettlementMessage`）：收尾一行（按 stopReason 措辞）+ 子代理的收尾正文，
-   *     有结构化结果或诊断时一并带上；`delivery: 'caller'` 的那一次不发；
-   *   · `interrupt_agent` / `send_message` 是全局工具，与创建它的工具无关。
-   * 于是 `subagent_manager_run` 对这类人设只回执一个 id，不再是最终产出。
-   *
-   * 前置条件（缺任一，官方在启动时抛错，见 `index.js:1986-1997` / `3161`）：
-   *   · 宿主加载了 session persistence 与 session query（`CONTINUATION_UNAVAILABLE` / `PERSISTENCE_UNAVAILABLE`）；
-   *   · provider 声明了 `continuable`（两个进程内 provider 都是）；
-   *   · 未超过容量上限 `maxActiveSubagents`（宿主 `dsh-subagent` 配置，默认 8）。
+   * @deprecated 兼容旧人设文件的 `continuable` 字段：现在每次委派默认都是可继续会话，
+   * 运行与界面均不再读取该字段。
    */
   continuable?: boolean
   body: string
@@ -128,15 +107,14 @@ export interface ToolFilterDecision {
 export interface SubagentService {
   list(): Promise<PersonaDoc[]>
   /**
-   * 场景绑定校验 + 委派一个子代理（结果文本截断 ≤16 KiB）。`inherit` = 用 fork 通道（见 runOnce）。
+   * 场景绑定校验 + 委派一个子代理（结果文本截断 ≤16 KiB）。`inherit` = 用 fork 通道继承父会话已完成的轮次。
    *
-   * **启动串行、等待可重叠**：同一时刻至多一次启动在途，启动完之后子代理们各自跑各自的 ——
-   * 所以多个委派可以并行（宿主按工具的并发准入标志分组）。
-   *
-   * `continuable: true` = 这次走的是**允许追问通道**：没有产出文本，`runId` 是持久子会话 id，
-   * `stopReason` 固定为 `'started'`，产出稍后由子代理自己 `send_message` 回来（见 PersonaDoc.continuable）。
+   * 每次委派都会同步返回这一轮结果，同时留下持久子会话（`runId` 即会话 id），
+   * 之后可经 `continueSerial` 继续追问。**启动串行、等待可重叠**：启动段串行，子代理之间并行跑。
    */
-  runSerial(parentAgent: any, persona: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean): Promise<{ text: string; runId: string; stopReason: string; continuable?: true }>
+  runSerial(parentAgent: any, persona: PersonaDoc, task: string, signal: AbortSignal | undefined, toolFilter?: ToolFilter | null, inherit?: boolean): Promise<{ text: string; runId: string; stopReason: string }>
+  /** 继续一个已存在的子会话（`childId` 来自上次委派的 `runId`），同步返回这一轮的新增结果。 */
+  continueSerial?(parentAgent: any, childId: string, task: string, signal: AbortSignal | undefined): Promise<{ text: string; runId: string; stopReason: string }>
   ops: Record<string, (args: any) => Promise<any>>
   /** 写操作 op 名集合（HTTP 端 WRITE_OPS 由它派生）。 */
   writeOps: ReadonlySet<string>
