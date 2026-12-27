@@ -84,7 +84,7 @@ Scenes work in all three scopes. Under per-conversation, conversation A can sit 
 <table>
 <tr><th width="15%" align="left">Tab</th><th align="left">What it does</th></tr>
 <tr><td><b>Scenes</b></td><td>Save the whole environment as a profile; enter and leave with one click; lock it against edits; bind a prompt preset and a model-tool table; the header’s “Linkage” button ties items into sync groups; deleting it sends its memories to the recycle bin too.</td></tr>
-<tr><td><b>MCP</b></td><td>Add, edit and remove servers; toggle individual tools; write a note the model sees; inspect the last-known tool list while a server is stopped; import/export with automatic backups.</td></tr>
+<tr><td><b>MCP</b></td><td>Manage servers on the same source as the host (new servers are written as official server rows, visible in Connectors when enabled), with per-tool toggles, model notes, import/export and last-known tool lists.</td></tr>
 <tr><td><b>Skills</b></td><td>Grouped by source; enable, remove, import, edit; same-name skills show which copy is in effect; external directories stay read-only.</td></tr>
 <tr><td><b>Subagents</b></td><td>One <code>.md</code> per persona; delegate work, limit tools, pick a model; only the result comes back, never into your History.</td></tr>
 <tr><td><b>Prompts</b></td><td>Multiple <code>AGENTS.md</code> baselines with one-click apply/undo and five generations of backups; quick prompts paste into the composer from <code>/</code>.</td></tr>
@@ -122,7 +122,7 @@ Off by default. When on, the agent records preferences, facts and corrections wo
 
 More than a version number:
 
-- **Checks**: host version, the plugin build actually loaded this run, and whether each action is native / adapted / unavailable, with reasons. Items whose names can be checked but whose timing or rendering cannot are listed under “not automatically verifiable”. If an upgrade quietly breaks something, it shows up here; the “Re-check” button re-runs the probe in place.
+- **Checks & updates**: host version, the plugin build actually loaded this run, and whether each action is native / adapted / unavailable, with reasons. When the official plugin manager supports it, **Update now** upgrades the plugin in place. Items whose names can be checked but whose timing or rendering cannot are listed under “not automatically verifiable”. If an upgrade quietly breaks something, it shows up here; the “Re-check” button re-runs the probe in place.
 - **Upgrade diff**: canaries for event names, session-directory layout, patch dialect, MCP config keys and tool argument schemas, prompt section ordering, client UI slots and official skill assets; out-of-range packages become blockers (per-package versions remain available in `compat-status` and the doctor).
 - **Access token**: set / disable / change / delete; writes and plaintext secrets go through it.
 - **Scope**: all global / per workspace / per conversation.
@@ -135,7 +135,7 @@ More than a version number:
 
 | Content                                                        | Location                                                                     |
 |:-------------------------------------------------------------- |:---------------------------------------------------------------------------- |
-| MCP definitions                                                | `~/.dsh/cordis.patch.yml` (global) · `~/.dsh/profiles/<name>/cordis.patch.yml` (current profile) |
+| MCP server definitions                                         | Profile `cordis.patch.yml` (official server rows / manager config) · `~/.dsh/cordis.patch.yml` (legacy patch rows) |
 | Skill policy / custom directories                              | `~/.dsh/tool-management/skills-state.json`                                   |
 | Skills / memories / personas / presets                         | `~/.dsh/tool-management/{skills,memories,subagents,prompts}/`                |
 | Memory index / scenes / profiles                               | `~/.dsh/tool-management/memories-index.json`                                 |
@@ -146,10 +146,10 @@ More than a version number:
 | Model-tool table / scope overrides                             | `~/.dsh/tool-management/tool-table.json` · `scope-overrides.json`            |
 | Runtime log / patch backups                                    | `~/.dsh/tool-management/tool-management.log` · `backups/`                    |
 
-- **Write scope**: skill sources are never touched; MCP changes go to the two patch files above (five backups each); applying a prompt overwrites the `~/.dsh/AGENTS.md` the host reads (the previous text is kept inside the hub); the desktop build clears `dsh-auth-*` cookies older than ten minutes at startup.
+- **Write scope**: skill sources are never touched; official MCP changes go through the official `configEditor` / `pluginManager` into profile config, and legacy MCP rows still only edit the two patch files above (five backups each); applying a prompt overwrites the `~/.dsh/AGENTS.md` the host reads (the previous text is kept inside the hub); the desktop build clears `dsh-auth-*` cookies older than ten minutes at startup.
 - **Token**: once set, every write and every plaintext secret requires `x-dsh-token`; the UI stores it in browser localStorage bound to the current boot (a restart asks again), and plaintext still needs the token.
 - **Process-level boundary is the token**: writes normally sit behind the host's browser auth; when the host fence is absent the route falls back to a loopback-only check, which any local process can pass — only the access token gives you a process-level boundary.
-- **Plaintext on disk**: masking happens in the UI only. MCP `env` / `headers` and the plugin `token` stay plaintext in the patch file, and backups are not encrypted. The token gate cannot stop disk reads — file permissions are the boundary.
+- **Plaintext on disk**: masking happens in the UI only. Literal MCP `env` / `headers` values and the plugin `token` are written to config files (except `${credential:...}` references), and legacy patch backups are not encrypted. The token gate cannot stop disk reads — file permissions are the boundary.
 - **Deletes are recoverable**: skills / memories / personas / presets / scenes go to the recycle bin (permanent session deletion excepted), with an optional retention period (keep forever by default).
 
 </details>

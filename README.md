@@ -84,7 +84,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 <table>
 <tr><th width="15%" align="left">页签</th><th align="left">做什么</th></tr>
 <tr><td><b>场景</b></td><td>把整套环境存成档案，一键进入 / 退出；可锁定防误改，可绑定提示词预设与模型工具表方案；页头「联动」可把多条配置绑成一组同步开关；删除时连同记忆进回收站。</td></tr>
-<tr><td><b>MCP</b></td><td>增删改服务器、逐工具开关、给模型写备注；没在跑也能看上次见过的工具清单；导入导出，改前自动备份。</td></tr>
+<tr><td><b>MCP</b></td><td>与官方同源管理服务器（默认写官方服务器行，Connectors 开启时两边可见可改），支持逐工具开关、写备注、导入导出与查看上次工具清单。</td></tr>
 <tr><td><b>技能</b></td><td>按来源分组，启停 / 移除 / 导入 / 编辑；同名技能标出谁在生效，外部目录只读。</td></tr>
 <tr><td><b>子智能体</b></td><td>一个人设一个 <code>.md</code>，可派活、限工具、选模型；跑完只回结果，不占你的会话记录。</td></tr>
 <tr><td><b>提示词</b></td><td>多套 <code>AGENTS.md</code> 一键应用 / 取消应用，保留 5 代备份；快捷提示词从 <code>/</code> 直接贴进输入框。</td></tr>
@@ -122,7 +122,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 
 不只是版本号：
 
-- **体检**：宿主版本、这一轮实际加载的插件版本、每个动作走原生 / 适配 / 不可用及原因。升级后哪一处悄悄失效，一眼看到；页头「重新检测」可原地复核。
+- **体检与升级**：宿主版本、这一轮实际加载的插件版本、每个动作走原生 / 适配 / 不可用及原因，页头「重新检测」可原地复核；官方支持直接更新时可用「立即更新」一键升级插件。
 - **升级差异**：事件名、会话目录布局、补丁方言、MCP 配置键与工具参数表、提示词段排序位、客户端界面槽位、官方技能资产等宿主契约的 canary 逐项列出；超出 peer 范围的包直接进阻塞项（逐包版本仍在 `compat-status` 与 doctor 里可查）。
 - **访问令牌**：设置 / 关闭 / 修改 / 删除；写操作与明文密钥都走它。
 - **生效层级**：全部全局 / 按工作区 / 按会话，一键切。
@@ -135,7 +135,7 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 
 | 内容                                        | 位置                                                              |
 |:------------------------------------------- |:----------------------------------------------------------------- |
-| MCP 定义                                    | `~/.dsh/cordis.patch.yml`（全局）· `~/.dsh/profiles/<名>/cordis.patch.yml`（当前档案） |
+| MCP 服务器定义                              | 当前档案 `cordis.patch.yml`（官方服务器行 / manager 配置）· `~/.dsh/cordis.patch.yml`（旧补丁行） |
 | 技能策略 / 自定义目录                       | `~/.dsh/tool-management/skills-state.json`                        |
 | 技能 / 记忆 / 人设 / 预设                   | `~/.dsh/tool-management/{skills,memories,subagents,prompts}/`     |
 | 记忆索引 / 场景 / 档案                      | `~/.dsh/tool-management/memories-index.json`                      |
@@ -146,10 +146,10 @@ dsh plugin --profile desktop add dsh-plugin-tool-management@latest  # 桌面版
 | 模型工具表 / 作用域覆盖                     | `~/.dsh/tool-management/tool-table.json` · `scope-overrides.json` |
 | 运行日志 / patch 备份                       | `~/.dsh/tool-management/tool-management.log` · `backups/`         |
 
-- **写入范围**：技能源文件只读；MCP 只改上面那两份 patch（各留 5 份备份）；提示词「应用」会覆盖宿主读的 `~/.dsh/AGENTS.md`（原文留在 hub 内）；桌面版启动时清掉 10 分钟前的 `dsh-auth-*` cookie。
+- **写入范围**：技能源文件只读；官方来源的 MCP 改动经官方 `configEditor` / `pluginManager` 落到档案配置，旧补丁行仍只改上面两份 patch（各留 5 份备份）；提示词「应用」会覆盖宿主读的 `~/.dsh/AGENTS.md`（原文留在 hub 内）；桌面版启动时清掉 10 分钟前的 `dsh-auth-*` cookie。
 - **令牌**：设置后所有写操作与明文密钥都要 `x-dsh-token`；界面填一次后存在浏览器 localStorage、与本次启动绑定（重启要重填），明文查看仍要令牌。
 - **进程级边界靠令牌**：写接口默认由宿主的浏览器鉴权把关；宿主栅栏缺席时退回只查回环地址的本地判定，本机其它进程即可直连——配了访问令牌才有进程级这道门。
-- **磁盘上是明文**：打码只发生在界面。MCP 的 `env` / `headers` 与插件的 `token` 在 patch 文件里始终明文，备份也不加密。令牌门禁管不到磁盘读取，防线是文件权限。
+- **磁盘上是明文**：打码只发生在界面。MCP 的 `env` / `headers` 明文值与插件的 `token` 会写进配置文件（写成 `${credential:...}` 引用的除外），旧补丁备份也不加密。令牌门禁管不到磁盘读取，防线是文件权限。
 - **删除可找回**：技能 / 记忆 / 人设 / 提示词 / 场景的删除都进回收站（会话永久删除除外），可设保留期自动清理（默认永久保留）。
 
 </details>
