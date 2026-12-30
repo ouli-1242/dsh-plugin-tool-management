@@ -3789,6 +3789,17 @@ test('记忆行：体积与附件走 nameAfter 槽且无边框，编辑/删除�
   }
 })
 
+// RowMenu 挂在带 container-type 的 .dsm-section 里时，position: fixed 会相对这个祖先
+// 重新定位；菜单必须挂到 body，且外部点击判断要同时放行菜单自身。
+test('RowMenu 菜单 portal 到 body 并保留菜单内点击', () => {
+  const clientDir = join(import.meta.dirname, '..', 'src', 'client')
+  const shared = readFileSync(join(clientDir, '42-shared-ui.js'), 'utf8')
+  assert.match(shared, /function RowMenu\(props\)/, 'RowMenu 必须还在')
+  assert.match(shared, /ReactDOM\.createPortal\(menu, document\.body\)/, 'RowMenu 菜单必须 portal 到 body，避开 container-type 祖先的 fixed 包含块')
+  assert.match(shared, /menuRef\.current && menuRef\.current\.contains\(target\)/, 'portal 后点菜单项不能先被外部点击关闭')
+  assert.match(shared, /zIndex: 1300/, '菜单必须压过设置页 sticky 头部')
+})
+
 // 用户 2026-10-14 第二轮：「先出现一个小弹窗，说明存在同名记忆/场景/……；选择确认后新建带
 // （*）的记忆/场景……」。此前撞名是在提交那一刻**静默退号**（`测` → `测（1）`）—— 用户看着
 // 输入框里写着「测」、磁盘上却叫「测（1）」，没有任何一处说过这件事。
