@@ -415,6 +415,9 @@ function runUndo(entry) {
      * 定位抄 SourceSelect：`position:fixed` + 打开时量一次 + 滚动/缩放重量 —— 分组卡带
      * `overflow:hidden`，absolute 会被裁成"点一下闪一下"（2026-10-12 那条）。菜单右缘对齐
      * 触发器右缘（往左长），因为它总贴在行的最右边。
+     * 菜单节点 portal 到 `document.body`：留在 `.dsm-rowmenu` 里时，祖先若成为 fixed 包含块
+     * （`contain` / `transform` 等）或建立层叠上下文，按视口量出来的坐标会被二次偏移或盖住。
+     * 拿不到 react-dom 时就地渲染，功能仍在。
      * 键盘：打开即聚焦第一项，↑↓ 在项间走，Esc 关掉并把焦点还给触发器。
      * props：`label`（触发器的 aria-label / title，带行名）/ `items`
      * `[{key,label,onClick,danger?,disabled?}]` / `disabled?`（整颗入口禁用）。
@@ -448,7 +451,12 @@ function runUndo(entry) {
       react.useEffect(function () {
         if (!open) return undefined
         measure()
-        function close(event) { if (!wrapRef.current || !wrapRef.current.contains(event.target)) setOpen(false) }
+        function close(event) {
+          var target = event.target
+          if (wrapRef.current && wrapRef.current.contains(target)) return
+          if (menuRef.current && menuRef.current.contains(target)) return
+          setOpen(false)
+        }
         document.addEventListener('pointerdown', close)
         window.addEventListener('resize', measure)
         window.addEventListener('scroll', measure, true)
@@ -476,14 +484,29 @@ function runUndo(entry) {
             : (at <= 0 ? nodes.length - 1 : at - 1)
         nodes[next].focus()
       }
+      // 挂到 body 后菜单与宿主浮层同层比较：1300 压过设置弹窗（1000）、租约浮窗（1200）与 toast（1250）。
       var menuStyle = pos
         ? {
-          position: 'fixed', left: pos.left + 'px', width: MENU_W + 'px',
+          position: 'fixed', zIndex: 1300, left: pos.left + 'px', width: MENU_W + 'px',
           top: pos.top === null ? 'auto' : pos.top + 'px',
           bottom: pos.bottom === null ? 'auto' : pos.bottom + 'px',
           maxHeight: pos.maxHeight + 'px',
         }
-        : { position: 'fixed', left: '-9999px', top: '-9999px', width: MENU_W + 'px', maxHeight: MENU_MAX_H + 'px' }
+        : { position: 'fixed', zIndex: 1300, left: '-9999px', top: '-9999px', width: MENU_W + 'px', maxHeight: MENU_MAX_H + 'px' }
+      var menu = open ? h('div', { className: 'dsm-select-menu', role: 'menu', ref: menuRef, style: menuStyle, onKeyDown: onMenuKeyDown },
+        items.map(function (it) {
+          return h('button', {
+            key: it.key, type: 'button', role: 'menuitem',
+            className: 'dsm-option' + (it.danger ? ' dsm-option-danger' : ''),
+            disabled: it.disabled === true, title: it.title || undefined,
+            onClick: function () { setOpen(false); if (triggerRef.current) triggerRef.current.focus(); it.onClick() },
+          }, it.label)
+        })) : null
+      // 菜单挂到 body：留在 `.dsm-rowmenu` 内会被祖先的包含块 / 层叠上下文 / 裁剪影响，
+      // fixed 菜单的视口坐标就失效了。拿不到 react-dom 时就地渲染，功能仍在。
+      if (menu && ReactDOM && typeof ReactDOM.createPortal === 'function' && typeof document !== 'undefined' && document.body) {
+        menu = ReactDOM.createPortal(menu, document.body)
+      }
       return h('div', { className: 'dsm-rowmenu', ref: wrapRef },
         h('button', {
           type: 'button', className: 'dsm-rowmenu-btn', ref: triggerRef,
@@ -491,15 +514,7 @@ function runUndo(entry) {
           disabled: props.disabled === true,
           onClick: function () { if (!open) measure(); setOpen(!open) },
         }, h(MoreIcon, { size: 14 })),
-        open ? h('div', { className: 'dsm-select-menu', role: 'menu', ref: menuRef, style: menuStyle, onKeyDown: onMenuKeyDown },
-          items.map(function (it) {
-            return h('button', {
-              key: it.key, type: 'button', role: 'menuitem',
-              className: 'dsm-option' + (it.danger ? ' dsm-option-danger' : ''),
-              disabled: it.disabled === true, title: it.title || undefined,
-              onClick: function () { setOpen(false); if (triggerRef.current) triggerRef.current.focus(); it.onClick() },
-            }, it.label)
-          })) : null)
+        menu)
     }
     /**
      * 列表四态（REDESIGN §12.2，2026-10-11 切片四）：加载 / 空 / 无结果 / 失败 / 有数据，
